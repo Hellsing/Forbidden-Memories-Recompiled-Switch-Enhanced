@@ -321,7 +321,7 @@ def main():
             # The mixer's golden stream (CMakeLists.txt pc_spu_mix): the
             # same digests on Apple Clang for arm64, with the game's -fwrapv.
             "spu-mix",
-            ["tests/pc/spu_mix_test.c", "src/pc/audio/spu.c"],
+            ["tests/pc/spu_mix_test.c", "src/pc/audio/spu.c", "src/pc/audio/spu_reverb.c"],
             ["-O2", "-fwrapv"],
             [None],
         ),

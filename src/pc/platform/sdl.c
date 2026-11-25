@@ -1516,9 +1516,17 @@ void Platform_AudioStats(int *queued_frames, unsigned *underruns)
 
 int HERE(Platform_StartAudio)(void (*mix)(int16_t *, size_t))
 {
-    const char *dump = getenv("MEMORIES_DUMP_AUDIO");
+    const char *dump = getenv("MEMORIES_DUMP_AUDIO"), *reverb = getenv("MEMORIES_DUMP_REVERB");
     SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, 44100};
     sigset_t previous;
+    if (reverb && *reverb) {
+        char events[1024];
+        FILE *frames = fopen(reverb, "wb"), *changes;
+        snprintf(events, sizeof(events), "%s.txt", reverb);
+        changes = frames ? fopen(events, "w") : NULL;
+        if (changes) Spu_SetReverbDump(frames, changes);
+        else if (frames) fclose(frames);
+    }
     if (dump || getenv("MEMORIES_NO_AUDIO") || getenv("MEMORIES_HEADLESS") || !window) {
         return Platform_StartSilentAudio(mix, dump);
     }
