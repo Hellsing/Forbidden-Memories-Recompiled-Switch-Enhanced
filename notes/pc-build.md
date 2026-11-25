@@ -555,7 +555,9 @@ forty) and `MEMORIES_DEBUG_STARCHIPS=N` (the balance, as Set StarChips puts
 it, capped at 999999 or a mod's `limits`), all once a save is live
 ([More cards](more-cards.md)),
 `MEMORIES_NO_AUDIO=1`, `MEMORIES_DUMP_AUDIO=path` (raw s16le stereo 44.1 kHz
-instead of a device),
+instead of a device), `MEMORIES_DUMP_REVERB=path` (with the reverb on, each
+frame's reverb input and output as four s16le words, and `path.txt` the mode,
+depth and enable changes by frame; see [Reverb](#reverb)),
 `MEMORIES_TEST_EXEC_GUEST=1` (guest RAM mapped executable, as without DEP,
 to check that the branch thunks carry every guest call; see "How it works";
 not in release builds),
@@ -597,6 +599,81 @@ attack), not from the mixer. Before that, two sounds keyed within one mix
 period could land on the same voice and the first never played, which
 showed as missing sound effects at 200% and above; `MEMORIES_TRACE=spu`
 logs "replaces a key-on not yet mixed" whenever it still happens.
+
+### Reverb
+
+Every one of the game's 60 songs turns the SPU's reverb on: the sequence sets
+its mode at tick 4 and its depth at tick 6 through NRPNs (`func_8004ACE4`;
+Studio C in 41 songs, Studio B in 12, Hall in 4, Space in 3; depth controller
+30-75, 23-59 %), and CC 91 or the instrument's flag routes the music voices
+(0-19) to it (`func_8004ADE8`). Sound effects and CD/XA stay dry. The port
+mixed none of it until the reverb unit (`src/pc/audio/spu_reverb.c`), which
+is psx-spx's "SPU Reverb Formula" with its 39-tap half-rate resampling FIR.
+
+- **LIBSPU** (`sdk/libspu.c`) keeps the retail library's state:
+  `SpuSetReverbModeParam` and `SpuSetReverbModeType` as `func_80075DE0` and
+  `func_80077FF0` do them. Setting a mode loads its preset and work area and
+  zeroes both depths, whatever the same call asks for (so the start-up's
+  "Studio A at full depth" is Studio A at depth 0); Echo and Delay take the
+  delay time and feedback. The presets and work-area bases are the exe's
+  `D_80093148` and `D_80093118`, copied; `pc_spu_reverb_exe` compares them
+  with the disc's exe, and `pc_spu_reverb` with psx-spx's tables: all ten
+  match, but mode 0, whose addresses are 0 in the exe and 1 in psx-spx's
+  "Reverb off". The getters answer as before.
+- **The mixer** (`audio/spu.c`) sums the voices in the reverb mask after
+  their volumes into the unit, frame by frame, and adds its output to the
+  music bus before the bus and master volumes. A mod's music mute drops the
+  send and the tail dies away. What LIBSPU sets reaches the mixer as single
+  words it takes up at its next call (the setters run in the interrupt
+  handlers; on a device the mixer is another thread), and a call of any size
+  carries the half-rate phase, the filters' histories and the buffer address
+  on, so 1-, 44-, 45- and 256-frame calls give one stream.
+- **The work area** is the unit's own, not sound RAM, and it is zeroed when a
+  mode is set. That differs from the console on purpose: the game never
+  clears its work area (`SPU_REV_MODE_CLEAR_WA`), and each song's sample
+  bank ends at or just below its mode's work area, so on hardware a song may
+  start with a moment of the last song's tail or of stale memory.
+- **Save states:** the chunks `spu-reverb` (the unit, its work area and the
+  staged words) and `libspu-reverb` (the library's mode, delay, feedback and
+  depth), apart from `spu` and `libspu`, whose layouts are unchanged. A
+  state from before them has neither; the load then resets the unit and
+  sets the mode and depth the sound driver cached for the song
+  (`D_8009B458` +0x844 and +0x845, `libspu_driver.c`), and says so on
+  stderr. That cache is not cleared at a song change, so a state saved
+  between two songs comes back with the previous song's reverb until the
+  next song sets its own.
+- **Audio > Reverb** (`audio_reverb`, `MEMORIES_AUDIO_REVERB`) turns it off:
+  the mixer then skips the unit altogether, and the output is byte for byte
+  the port's before it (`MEMORIES_DUMP_AUDIO` of a replay matches master's).
+  Turned back on, it starts from silence.
+
+Where psx-spx leaves a choice open, `spu_reverb.h` says what is done
+(rounding, where values saturate, the all-pass stage's second read, which
+frames run a step, the master enable). A second model, written in Python
+from psx-spx's text and a statement of those choices by another agent that
+never saw this C, gives the same samples for ten seconds of every mode's impulse response and for a
+song's reverb input dumped with `MEMORIES_DUMP_REVERB`. Neither has been
+compared with a console or an emulator recording yet, so the choices
+themselves are unchecked: the two agree on the code, not on the hardware.
+
+Measured from the impulse responses at full depth (time from the loudest
+50 ms to 60 dB below it; output energy over input energy): Room 0.95 s,
+-5.0 dB; Studio A 1.15 s, -0.5 dB; Studio B 1.35 s, -2.1 dB; Studio C
+2.95 s, -1.4 dB; Hall 2.45 s, -3.4 dB; Space 5.1 s, +0.2 dB; Pipe 1.55 s,
++4.1 dB; Echo repeats for about 9 s and Delay is one echo at 0.7 s. The
+songs' depths (23-59 %) scale that by -12.7 to -4.6 dB. The integer
+rounding (floor) leaves a few modes a DC level of 1-2 LSB once the tail has
+died; it is far below hearing. Cost: Spu_Mix with 16 looping voices rose
+from 178 to 228 ns a frame on this PC's i686 build (+28 %); off, 190 ns
+(the loop is inlined twice, with the reverb and without). Galaxy A22
+(simpleperf cpu-clock, a duel with its music, 30 s, 2026-11-25):
+the mixer 3.7-3.9 % of the app on master (`Spu_Mix`; audio thread
+4.2-4.5 %); with the reverb 6.0 % (`Spu_Mix` 3.2, `SpuReverb_Frame` with
+the step inlined into it 1.8-1.9, and `envelope` 0.6 and `decode_block`
+0.4, which the loop's second copy no longer inlines; audio thread
+6.5-6.6 %), about +2.2 points; off, 4.3 % (audio thread 4.9 %, one run).
+No VBlank missed in any of the runs, and the audio callbacks found the
+stream as often empty as on master. It is on by default on Android too.
 
 ### MIPS-only effects
 
@@ -1539,7 +1616,7 @@ move, Enter activates, Esc closes (with no menu open it is Exit game, asking fir
 | Menu | Items |
 |---|---|
 | File | Save/load state, slots 1-4, screenshot, reload settings, confirm before quitting, exit |
-| Audio | Master/music/SFX sliders, mute and focus-loss mute, Gaussian (console) or cubic (sharper) voice interpolation (`audio_interpolation`) |
+| Audio | Master/music/SFX sliders, mute and focus-loss mute, Gaussian (console) or cubic (sharper) voice interpolation (`audio_interpolation`), Reverb (`audio_reverb`, see [Reverb](#reverb)) |
 | Video | Window scale and Menu size submenus, window mode, scaling/aspect/filter/VSync choices |
 | View | Fusion helper (`fusion_helper`, [notes/fusion-helper.md](fusion-helper.md)), Card passwords, Library: show every card, Free Duel progress (see [View > Free Duel progress](#view--free-duel-progress)); Duel rank submenu: Off, Rank, Rank and score (`rank_meter` 0/1/2, see [Duel rank](#duel-rank)); Opponent's name for COM; Japanese buttons |
 | Game | Game speed, Frame rate and Cheats submenus (see [Cheats](#cheats)), Card drops, Deck slots, card browsing, Restart game |
@@ -5483,7 +5560,7 @@ Native pieces (all under `src/pc/`):
 | LIBGPU | `sdk/libgpu.c` | Environments, `DrawOTag` through `Memories_GpuCollect`, image transfers. `DrawOTag` snapshots the list and it is rasterized at `DrawSync` or before the next VRAM access, where the hardware would have finished it. Drawing inside `DrawOTag` put ~8 ms between `VSync` and `Input_UpdatePads`; whenever a second VBlank got in there the pad code published each press twice (two cursor steps, two sounds). `DrawSync` also runs what the cooperative clock owes, so a frame's overrun is counted before `Graphics_SyncFrame` reads the game's VBlank counter (see "VSync(0)" under the clock) |
 | LIBGS | `sdk/libgs.c` | Ported from the resident assembly against the library's guest globals (`GsDRAWENV` `0x800FE048`, `GsDISPENV` `0x800FE0A8`, ...): graph init, display-buffer swap, OT clear/sort, `GsSortSprite`/`FastSprite`/`FlipSprite`/`Poly`/`BoxFill` |
 | LIBDS/LIBCD | `sdk/libds.c` | ISO9660 lookup and sector delivery from the disc image on the VBlank tick (8 sectors per tick; faster than hardware). Resolved LBAs equal `disc_layout.json`. XA "play" only advances the head |
-| SPU | `audio/spu.c`, `sdk/libspu.c`, `platform/audio_alsa.c` | 24 ADPCM voices, hardware ADSR, pitch, volumes, Gaussian interpolation, CD/XA input, mixed on an ALSA thread at 44.1 kHz. The menu's output volume is a separate gain the mixer walks to its target over about 36 ms, because stepping it mid-waveform is an audible click and dragging the slider made a burst of them. No reverb, noise, sweeps or pitch modulation. Key on/off cross threads as atomic bit sets (a key-off after a still-pending key-on is applied after it); no locks where a signal handler runs. `SpuSetVoiceAttr` follows the decompiled library (`tmp/port-research/psyz/decomp/src/libspu/sr_sv.c`): pitch, then sample note, then note, so a note overrides a pitch in the same call, with the library's integer note-to-pitch; ADSR modes are written only with their rates. The sound-effect voice sends mask `0xFFFF` with pitch `0x1000` and note `0x2400` against sample note `0x3C00`; applying the pitch last played every effect two octaves high. `pc_spu_mix` (`tests/pc/spu_mix_test.c`; `test_native.py` on macOS) holds the mixer to two SHA-256 digests over ten minutes of a seeded register schedule: each call's output, envelopes and key status, and every 16th call's `spu` chunk; the second pass restarts from a state, then saves, scrambles, loads and saves again mid-stream and requires the same bytes. The digests are the same on GCC and Clang, x86-64, i386 and arm64; spu.c is built with `-fwrapv` there as in the game, whose master-volume product wraps when two dozen loud voices overflow it |
+| SPU | `audio/spu.c`, `sdk/libspu.c`, `platform/audio_alsa.c` | 24 ADPCM voices, hardware ADSR, pitch, volumes, Gaussian interpolation, CD/XA input, mixed on an ALSA thread at 44.1 kHz. The menu's output volume is a separate gain the mixer walks to its target over about 36 ms, because stepping it mid-waveform is an audible click and dragging the slider made a burst of them. The reverb is psx-spx's (see [Reverb](#reverb)); no noise, sweeps or pitch modulation. Key on/off cross threads as atomic bit sets (a key-off after a still-pending key-on is applied after it); no locks where a signal handler runs. `SpuSetVoiceAttr` follows the decompiled library (`tmp/port-research/psyz/decomp/src/libspu/sr_sv.c`): pitch, then sample note, then note, so a note overrides a pitch in the same call, with the library's integer note-to-pitch; ADSR modes are written only with their rates. The sound-effect voice sends mask `0xFFFF` with pitch `0x1000` and note `0x2400` against sample note `0x3C00`; applying the pitch last played every effect two octaves high. `pc_spu_mix` (`tests/pc/spu_mix_test.c`; `test_native.py` on macOS) holds the mixer to two SHA-256 digests over ten minutes of a seeded register schedule: each call's output, envelopes and key status, and every 16th call's `spu` chunk; the second pass restarts from a state, then saves, scrambles, loads and saves again mid-stream and requires the same bytes. The digests are the same on GCC and Clang, x86-64, i386 and arm64; spu.c is built with `-fwrapv` there as in the game, whose master-volume product wraps when two dozen loud voices overflow it |
 | Modules | `guest/modules.c`, `MODULES` in `tools/pc/build_game32.py` | Modules built for the shared `0x80168000` bank are all linked in. Clashing symbols become `<module>__<name>`, their variables move to `ovl_<module>_data/bss` and are restored from a startup copy when the module's first sector lands on the bank (`CdGetSector` reports loader writes), and guest-address calls are resolved against the identifier word at the start of the loaded image. Data the module's C leaves undefined is pinned to the guest addresses the loader fills. Linked so far: `password` (`0x15`, also name entry) |
 | Interrupts | `sdk/libetc.c`, `platform/x11.c` | A 1 kHz `SIGALRM` drives VBlank (59.94 Hz), root counter 2 (the sequencer: `SetRCnt` without the system-clock flag selects sysclk/8, so `0xE000` is 73.8 Hz), disc delivery and MDEC completion. Critical sections defer them |
 | XA/STR/MDEC | `sdk/libds.c`, `sdk/libpress.c` | XA ADPCM sectors decode into the SPU's CD input; streaming reads run at the drive's real rate (75/150 sectors per second). `St*` assembles STR frames in host slots; `DecDCTvlc2` emits genuine MDEC run-level words (bitstream v2), and the software MDEC fills each `DecDCTout` strip and then runs the game's callback. Floating-point IDCT; 15- and 24-bit output; 24-bit display mode is presented |
