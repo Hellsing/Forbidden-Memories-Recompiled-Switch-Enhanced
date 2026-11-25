@@ -208,7 +208,8 @@ static Menu menus[MENU_COUNT] = {
                {"Mute all", "M", ITEM_CHECK, CHECK_MUTE, -1},
                {"Mute on focus loss", 0, ITEM_CHECK, 0, SET_MUTE_ON_FOCUS_LOSS},
                {"Console sound (Gaussian)", 0, ITEM_RADIO, 0, SET_AUDIO_INTERPOLATION, 0, ITEM_GROUP_BREAK},
-               {"Sharper sound (cubic)", 0, ITEM_RADIO, 0, SET_AUDIO_INTERPOLATION, 1}}, 8},
+               {"Sharper sound (cubic)", 0, ITEM_RADIO, 0, SET_AUDIO_INTERPOLATION, 1},
+               {"Reverb", 0, ITEM_CHECK, 0, SET_AUDIO_REVERB, 0, ITEM_GROUP_BREAK}}, 9},
     /* Game speed scales the game clock (music keeps its tempo); the frame
      * rate is how many of those game frames reach the window. Tab holds 400%. */
     {"Game", {{"Controls...", 0, ITEM_ACTION, ACT_CONTROLS, -1},
@@ -1001,6 +1002,7 @@ void Menu_LoadSettingsWithoutMods(void)
     Spu_SetBusVolume(SPU_BUS_SFX, Settings_Get(SET_SFX_VOLUME));
     Spu_SetBusVolume(SPU_BUS_STREAM, Settings_Get(SET_STREAM_VOLUME));
     Spu_SetInterpolation((SpuInterpolation)Settings_Get(SET_AUDIO_INTERPOLATION));
+    Spu_SetReverbOutput(Settings_Get(SET_AUDIO_REVERB));
     Platform_SetScale(Settings_Get(SET_SCALE));
     Memories_SetInternalScale(Settings_Get(SET_INTERNAL_SCALE));
     Platform_SetClockRate(Settings_Get(SET_SPEED));
@@ -1046,6 +1048,7 @@ static void setting_changed(SettingId id, int value)
     case SET_SFX_VOLUME: Spu_SetBusVolume(SPU_BUS_SFX, value); break;
     case SET_STREAM_VOLUME: Spu_SetBusVolume(SPU_BUS_STREAM, value); break;
     case SET_AUDIO_INTERPOLATION: Spu_SetInterpolation((SpuInterpolation)value); break;
+    case SET_AUDIO_REVERB: Spu_SetReverbOutput(value); break;
     case SET_SCALE: Platform_SetScale(value); break;
     case SET_INTERNAL_SCALE: Memories_SetInternalScale(value); update_hd_items(); break;
     case SET_SPEED: Platform_SetClockRate(value); break;
