@@ -176,13 +176,33 @@ def deck_slots_from_the_game(work: Path) -> None:
         game.step(120)   # the list is open, the game waits behind it
         opened = game.info()["frame"]
         game.press("down", hold=6, after=40)
-        assert game.info()["frame"] < cross - 10, f"the list opened too late ({opened}) for the recorded answer"
+
+        def run_to(frame: int) -> None:
+            while game.info()["frame"] < frame:
+                game.step(1)
+
+        run_to(cross - 4)
+        assert game.info()["frame"] < cross, f"the list opened too late ({opened}) for the recorded answer"
+        # D_8009B26C is the mode: 0x40 is Build Deck set up, which it is not until the list is answered.
+        assert not game.u8("D_8009B26C") & 0x40, "Build Deck went on before the recorded answer"
+        run_to(cross + 40)
+        assert game.u8("D_8009B26C") & 0x40, "the recorded Cross did not answer the list: Build Deck never set up"
         game.step(300)
         game.quit()
     finally:
         game.close()
-    by_frame = {frame: value for (_, frame), value in replay.parse(recording)["H"].items()}
-    assert by_frame[opened + 20] != by_frame[max(by_frame)],         "the recording's Cross did not close the list: Build Deck never went on"
+
+    def held_until_the_answer(played: Path, what: str) -> None:
+        """The frames from the list's opening to the recorded Cross are the one the game holds behind the
+        list (the hash of VRAM does not move), and 40 frames after that Cross Build Deck has set up: the
+        list was answered at the file's point, not before and not never."""
+        by_frame = {frame: value for (_, frame), value in replay.parse(played)["H"].items()}
+        held = by_frame[opened + 10]
+        early = [frame for frame in range(opened + 10, cross - 2) if by_frame.get(frame, held) != held]
+        assert not early, f"{what}: the list was answered before the recorded Cross, at frame {early[0]}"
+        assert by_frame[cross + 40] != held, f"{what}: the list was not answered by the recorded Cross"
+
+    held_until_the_answer(recording, "recording")
     live = ",".join(f"{frame}:4000,{frame + 6}:0000" for frame in range(opened + 8, cross - 10, 12))
     folder = work / "deck-replay"
     replay.package_recording(folder, recording, None, 1, None, "player_replay_test")
@@ -193,6 +213,7 @@ def deck_slots_from_the_game(work: Path) -> None:
                              MEMORIES_RECORD=str(work / f"deck-{name}.txt"), **extra), work / f"deck-{name}.log")
         count = checked(folder, work / f"deck-{name}.txt", f"the deck slot list, viewer {name}")
         assert count > 1000, count
+        held_until_the_answer(work / f"deck-{name}.txt", f"play, viewer {name}")
 
 
 def stale_markers(work: Path) -> None:

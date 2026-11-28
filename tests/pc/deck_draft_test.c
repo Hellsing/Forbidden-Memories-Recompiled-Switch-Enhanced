@@ -211,6 +211,22 @@ int main(void)
         recording = 0;
         DeckMenu_HostClose();
         assert(menu.view == VIEW_CLOSED);
+        /* A recorded press goes through DeckMenu_Poll: Down in the file moves the cursor, the viewer's Up does not. */
+        recording = 1;
+        menu.view = VIEW_LIST; menu.cursor = 0; hit.valid = 0; pointer_click = 0;
+        pad = pad_fixed = 0x0010;
+        recorded_pad = 0x0040; recorded_fixed = 0;
+        DeckMenu_Poll(DECK_MENU_MAIN_LOOP);
+        assert(menu.view == VIEW_LIST && menu.cursor == 1);
+        recorded_pad = 0; /* released, then the viewer's key alone: nothing moves */
+        DeckMenu_Poll(DECK_MENU_MAIN_LOOP);
+        DeckMenu_Poll(DECK_MENU_MAIN_LOOP);
+        assert(menu.cursor == 1);
+        recorded_pad = 0x2000; /* Circle in the file closes the list; the viewer's keys do not */
+        pad = pad_fixed = 0;
+        DeckMenu_Poll(DECK_MENU_MAIN_LOOP);
+        assert(menu.view == VIEW_CLOSED);
+        recorded_pad = recorded_fixed = 0;
     }
     recording = 0;
     pad = pad_fixed = 0;
