@@ -7,6 +7,7 @@
 #include "notice_queue.h"
 #include "pc/debug/monitor.h"
 #include "pc/guest/state.h"
+#include "pc/mods/mods.h"
 #include "pc/platform/paths.h"
 #include "pc/platform/platform.h"
 #include "pc/platform/settings.h"
@@ -65,13 +66,13 @@ static size_t command_count, command_at;
 static volatile uint16_t played_fixed[2]; /* ...and the part of them the Japanese buttons leave alone */
 static volatile uint16_t played[2]; /* the bits given at the last VBlank, played or recorded */
 
-static void begin(void)
 /* Nothing held: what Recorder_Pads and the deck slot screen read before a recording's first VBlank. */
 static void clear_played(void)
 {
     played[0] = played[1] = played_fixed[0] = played_fixed[1] = 0;
 }
 
+static void begin(void)
 {
     started = 1;
     phase = RUNNING;
@@ -163,30 +164,42 @@ static void read_script(const char *path)
  * (monitor.h) that decide what a replay sees, as "F key: value" lines. */
 static void write_facts(void)
 {
-    static const char *const keys[] = {"build: ", "os: ", "mods: "};
+    static const char *const keys[] = {"build: ", "os: "};
     static char facts[MONITOR_FACTS_SIZE];
-    char *line, *next, *settings;
-    size_t i, need = Settings_Line(NULL, 0) + 1;
-    int wrote = 0;
-    /* The settings come from the settings themselves, in a buffer as long as the line, and not through the
-     * facts' block, so that a recording holds every key (the block holds only 4096 bytes for everything). */
+    char *line, *next, *settings, *mods;
+    size_t i, need = Settings_Line(NULL, 0) + 1, mods_need = Mods_EnabledLine(NULL, 0) + 1;
+    int wrote_settings = 0, wrote_mods = 0;
+    /* The settings and the mods come from their own sources, in buffers as long as the lines, and not through
+     * the facts' block, so that a recording holds every key and every mod (the block holds only 4096 bytes for
+     * everything, and cuts the last fact when it is full). If memory runs out, the block's own copy is written. */
     settings = malloc(need);
+    mods = malloc(mods_need);
     if (settings) Settings_Line(settings, need);
+    if (mods) Mods_EnabledLine(mods, mods_need);
     Monitor_Facts(facts, sizeof(facts));
     for (line = facts; line && *line; line = next) {
         next = strchr(line, '\n');
         if (next) *next++ = '\0';
         if (!strncmp(line, "settings: ", 10)) {
             if (settings) fprintf(out, "F settings: %s\n", settings);
-            wrote = 1;
+            else fprintf(out, "F %s\n", line);
+            wrote_settings = 1;
+            continue;
+        }
+        if (!strncmp(line, "mods: ", 6)) {
+            if (mods) fprintf(out, "F mods: %s\n", mods[0] ? mods : "none");
+            else fprintf(out, "F %s\n", line);
+            wrote_mods = 1;
             continue;
         }
         for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
             if (!strncmp(line, keys[i], strlen(keys[i]))) fprintf(out, "F %s\n", line);
         }
     }
-    if (settings && !wrote) fprintf(out, "F settings: %s\n", settings);
+    if (settings && !wrote_settings) fprintf(out, "F settings: %s\n", settings);
+    if (mods && !wrote_mods) fprintf(out, "F mods: %s\n", mods[0] ? mods : "none");
     free(settings);
+    free(mods);
 }
 
 static void finish(void)
@@ -199,7 +212,6 @@ static void finish(void)
 }
 
 /* A notice for the player, queued behind the ones not shown yet (notice_queue.h):
-    free(mods);
  * one that is a failure is never taken by a later one. */
 static void notify(const char *title, const char *format, const char *a, const char *b)
 {
@@ -284,6 +296,7 @@ static int end_recording(int quiet, int here)
     finish();
     recording = 0;
     started = 0;
+    clear_played();
     if (zip_path[0]) {
         struct stat info;
         unsigned long long size = !stat(out_path, &info) ? (unsigned long long)info.st_size : 0;
@@ -296,7 +309,6 @@ static int end_recording(int quiet, int here)
     }
     return failed;
 }
-    clear_played();
 
 static int stop_recording(int quiet);
 
@@ -515,6 +527,12 @@ uint16_t Recorder_HostPad(int port, uint16_t live)
 int Recorder_DeckScreenPad(uint16_t *bits, uint16_t *fixed)
 {
     if (!playing && !recording) return 0;
+    /* Until the start state is in the game gets nothing (Recorder_Pads), so the screen gets nothing: and it
+     * still does not read the keys. */
+    if (phase != RUNNING) {
+        *bits = *fixed = 0;
+        return 1;
+    }
     *bits = played[0];
     *fixed = played_fixed[0];
     return 1;
@@ -527,12 +545,6 @@ void Recorder_Point(unsigned frame)
     if (start_asked) {
         /* Game > Record replay, taken at this state point. Does not return
          * when it starts (the start state is loaded). */
-    /* Until the start state is in the game gets nothing (Recorder_Pads), so the screen gets nothing: and it
-     * still does not read the keys. */
-    if (phase != RUNNING) {
-        *bits = *fixed = 0;
-        return 1;
-    }
         char file[600], why[300];
         start_asked = 0;
         if (ReplayFile_NewName(file, sizeof(file))) {
@@ -706,6 +718,7 @@ int Recorder_Start(const char *path, char *why, size_t why_size)
     }
     write_header(packed ? "start.state" : state);
     snprintf(zip_path, sizeof(zip_path), "%s", packed ? path : "");
+    clear_played();
     recording = 1;
     player_record = 1;
     started = 0;

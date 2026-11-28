@@ -125,6 +125,11 @@ const char *Mods_Status(int mod);
  * back as applied as soon as the player applies it, because that is what the
  * settings now say; it is the next launch that puts it in place. */
 int Mods_Enabled(int mod);
+/* The ids of the mods Mods_Enabled says are applied, in order, one space apart: what the crash reports' `mods`
+ * fact and a recording's `F mods:` line say (the caller writes "none" for no id). Like snprintf: the length
+ * the whole line needs, at most size - 1 bytes written and the NUL always when size is not 0; ask with a
+ * NULL buffer to size one. */
+size_t Mods_EnabledLine(char *out, size_t size);
 /* Whether changing this mod requires a fresh game process. */
 int Mods_RequiresRestart(int mod);
 /* Apply or remove a mod: loads its code the first time it is applied,

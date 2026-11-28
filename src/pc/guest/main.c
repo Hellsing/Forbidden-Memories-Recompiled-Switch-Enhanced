@@ -164,9 +164,8 @@ static void note_settings(SettingId changed, int value)
 {
     /* Buffers as long as the lines are, so that every key is in them however many there are (a fixed buffer cut
      * the last keys off silently once the settings grew past it). Monitor_Fact holds as much as its block does. */
-    size_t need = Settings_Line(NULL, 0) + 1, used = 0;
+    size_t need = Settings_Line(NULL, 0) + 1;
     char *text = malloc(need);
-    int id;
     (void)changed;
     (void)value;
     if (text) {
@@ -174,16 +173,11 @@ static void note_settings(SettingId changed, int value)
         Monitor_Fact("settings", "%s", text);
         free(text);
     }
-    for (id = 0, need = 1; id < Mods_Count(); id++) {
-        if (Mods_Enabled(id)) need += strlen(Mods_Id(id)) + 1;
-    }
+    need = Mods_EnabledLine(NULL, 0) + 1;
     text = malloc(need);
     if (!text) return;
-    text[0] = '\0';
-    for (id = 0; id < Mods_Count(); id++) {
-        if (Mods_Enabled(id)) used += (size_t)sprintf(text + used, "%s%s", used ? " " : "", Mods_Id(id));
-    }
-    Monitor_Fact("mods", "%s", used ? text : "none");
+    Mods_EnabledLine(text, need);
+    Monitor_Fact("mods", "%s", text[0] ? text : "none");
     free(text);
 }
 
