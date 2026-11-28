@@ -54,8 +54,9 @@ Headless, on the virtual clock, with SDL's dummy sound:
      (libetc.c run_vblank), and the viewer's Cross closed the list early.
 
   9. A replay plays with the settings it was recorded with (Recorder_Prepare,
-     Settings_Override): recorded from boot with Card drops, Japanese buttons
-     and Card browse set, it plays frame for frame for a viewer whose settings
+     Settings_Override): recorded from boot with Card drops, Japanese buttons,
+     Card browse, the wide picture and no deck slots (the card shop's menu
+     shows that one), it plays frame for frame for a viewer whose settings
      have none of them, beats an environment variable of the viewer's with one
      line, leaves the viewer's settings.txt and progress byte for byte as they
      were, and the same pads on the viewer's settings are another game. A host
@@ -345,19 +346,21 @@ def settings_whole(lines: list[str], meta: dict) -> None:
     assert meta["header"]["settings"] == words, "replay.json's settings are not the recording's"
 
 
-def record_from_boot_item(work: Path, tag: str = "boot-item", game_settings: dict | None = None) -> Path:
+def record_from_boot_item(work: Path, tag: str = "boot-item", game_settings: dict | None = None,
+                          presses: str = "700:0008,706:0000,800:4000,806:0000,950:4000,956:0000",
+                          frames: int = 1500) -> Path:
     """The control channel's `record_boot`, from a game that is well into its run, with `game_settings` (by
-    key) in the player's settings.txt: the restarted game reads them and records them."""
+    key) in the player's settings.txt: the restarted game reads them and records them, pressing `presses`
+    until frame `frames`."""
     file = work / f"{tag}.yfmreplay"
     user = work / f"{tag}-player"
     (user / "decks").mkdir(parents=True)
     (user / "decks/DEADBEEF.txt").write_text("player_replay_test\n")
-    presses = "700:0008,706:0000,800:4000,806:0000,950:4000,956:0000"
     # The restarted game has the old one's environment (a restart keeps it, MEMORIES_CONTROL aside): it
     # replays these presses from its first frame and ends, closing the recording, at frame 1500.
     game = yfm_control.Game(EXE, out=work / tag, env={"MEMORIES_INPUT": presses,
                                                       "MEMORIES_USER_DIR": str(user),
-                                                      "MEMORIES_DUMP_FRAME": "1500",
+                                                      "MEMORIES_DUMP_FRAME": str(frames),
                                                       "MEMORIES_DUMP_PATH": str(work / f"{tag}.ppm"),
                                                       "SDL_AUDIODRIVER": "dummy"},
                             settings={"mod.3d-monsters": 0, "mod.hand-camera": 0, **(game_settings or {})})
@@ -387,11 +390,11 @@ def record_from_boot_item(work: Path, tag: str = "boot-item", game_settings: dic
     assert "progress/decks/DEADBEEF.txt" in names, f"{file} has not the player's progress: {sorted(names)}"
     assert "start boot" in lines[:3] and lines[-1].startswith("E "), lines[:3] + lines[-2:]
     assert not any(line.startswith(("C ", "S ")) for line in lines), "a player's recording has a C or S line"
-    frames = [line for line in lines if line.startswith("H ")]
-    assert len(frames) > 500 and frames[0].split()[1] in ("0", "1"), \
-        f"the recording does not start at the game's first frame: {frames[:1]} ({len(frames)} frames)"
+    frames_h = [line for line in lines if line.startswith("H ")]
+    assert len(frames_h) > 500 and frames_h[0].split()[1] in ("0", "1"), \
+        f"the recording does not start at the game's first frame: {frames_h[:1]} ({len(frames_h)} frames)"
     assert not (user / "replays/next-record.txt").exists(), "the request was not taken at the restart"
-    print(f"player_replay_test: recorded {file.name} from boot through the restart: {len(frames)} frames, "
+    print(f"player_replay_test: recorded {file.name} from boot through the restart: {len(frames_h)} frames, "
           f"{len(names)} files, no state")
     return file
 
@@ -662,7 +665,12 @@ def refuse_damaged_state(work: Path, file: Path) -> None:
     print("player_replay_test: a replay whose start state does not load is stopped")
 
 
-GAME_SETTINGS = {"card_drops": 3, "jp_buttons": 1, "card_browse": 1}   # not the defaults (1, 0, 0)
+# Not the defaults (1, 0, 0, 1, 0). Of these the frames show Use deck slots, which puts a fifth entry in the card
+# shop's menu (the guest's own text): the opening's pads reach the shop by frame 6000, and a play with the
+# viewer's default has another menu there. MEMORIES_INPUT's pads are exempt from the Japanese buttons (libetc.c,
+# fixed bits), nothing here duels or browses cards, and the aspect is the host's to draw: those are checked by
+# what the play says it ran with.
+GAME_SETTINGS = {"card_drops": 3, "jp_buttons": 1, "card_browse": 1, "deck_slots": 0, "aspect": 2}
 
 
 def settings_words(lines: list[str]) -> dict[str, str]:
@@ -677,13 +685,14 @@ def recorded_settings(file: Path) -> dict[str, str]:
 
 def settings_follow_the_replay(work: Path) -> Path:
     """A replay plays with the settings it was recorded with, never with the viewer's, and never writes the
-    viewer's (Recorder_Prepare, Settings_Override). Recorded from boot with Card drops 3, Japanese buttons and
-    Card browse on, played by a viewer whose settings.txt has none of it (and whose environment says Card drops
+    viewer's (Recorder_Prepare, Settings_Override). Recorded from boot with Card drops 3, Japanese buttons,
+    Card browse and the wide picture on and Use deck slots off, played by a viewer whose settings.txt has none of it (and whose environment says Card drops
     5, which the replay beats, with a line on stderr): every frame as recorded, the viewer's settings.txt and
     progress byte for byte as they were. The same recording as a plain recording (MEMORIES_PLAY of its
     recording.txt: the agents' way, with no settings of its own) played with the viewer's settings is another
     game: the settings are what the test is about."""
-    file = record_from_boot_item(work, "settings-boot", GAME_SETTINGS)
+    presses = ",".join(part for part in save_timeline().split(",") if int(part.split(":")[0]) <= 7800)
+    file = record_from_boot_item(work, "settings-boot", GAME_SETTINGS, presses, 8000)
     words = recorded_settings(file)
     assert {key: words[key] for key in GAME_SETTINGS} == {key: str(value) for key, value in GAME_SETTINGS.items()}, words
     user = work / "settings-viewer"
