@@ -18,7 +18,7 @@ void Monitor_Modal(int on)
 }
 void Monitor_Fact(const char *key, const char *format, ...)
 {
-    char value[1024], facts[MONITOR_FACTS_SIZE];
+    char value[MONITOR_FACTS_SIZE], facts[MONITOR_FACTS_SIZE]; /* a value the block cannot hold is cut at its end */
     const char *at = darwin_shared.facts;
     size_t used = 0, key_length = strlen(key);
     va_list args;
@@ -151,7 +151,7 @@ void Monitor_Modal(int on)
 
 void Monitor_Fact(const char *key, const char *format, ...)
 {
-    char value[1024], rebuilt[MONITOR_FACTS_SIZE];
+    char value[MONITOR_FACTS_SIZE], rebuilt[MONITOR_FACTS_SIZE];
     size_t key_length = strlen(key), used = 0;
     const char *at = shared->facts;
     char *scan;
@@ -173,7 +173,11 @@ void Monitor_Fact(const char *key, const char *format, ...)
         at += length;
     }
     used += (size_t)snprintf(rebuilt + used, sizeof(rebuilt) - used, "%s: %s\n", key, value);
-    if (used >= sizeof(rebuilt)) used = sizeof(rebuilt) - 1;
+    if (used >= sizeof(rebuilt)) {
+        /* The block holds the facts of every report and every recording: a fact that does not fit is cut, and said. */
+        fprintf(stderr, "memories-pc: monitor: the facts are full (%d bytes): \"%s\" is cut\n", MONITOR_FACTS_SIZE, key);
+        used = sizeof(rebuilt) - 1;
+    }
     rebuilt[used] = '\0';
     __atomic_add_fetch(&shared->facts_sequence, 1, __ATOMIC_SEQ_CST);
     memcpy(shared->facts, rebuilt, used + 1);

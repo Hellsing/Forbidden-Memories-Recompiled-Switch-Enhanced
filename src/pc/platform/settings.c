@@ -376,6 +376,20 @@ void Settings_Set(SettingId id, int value)
 }
 
 const char *Settings_Key(SettingId id) { return id >= 0 && id < SET_COUNT ? info[id].key : NULL; }
+size_t Settings_Line(char *out, size_t size)
+{
+    size_t needed = 0;
+    int id;
+    if (out && size) out[0] = '\0';
+    for (id = 0; id < SET_COUNT; id++) {
+        const char *key = info[id].key;
+        int room = out && size > needed;
+        if (!key) continue; /* a retired setting: no key, not saved */
+        needed += (size_t)snprintf(room ? out + needed : NULL, room ? size - needed : 0, "%s%s=%d", needed ? " " : "", key,
+                                   values[id]);
+    }
+    return needed;
+}
 int Settings_Min(SettingId id) { return id >= 0 && id < SET_COUNT ? info[id].min : 0; }
 int Settings_Max(SettingId id) { return id >= 0 && id < SET_COUNT ? info[id].max : 0; }
 

@@ -9,6 +9,7 @@
 #include "pc/guest/state.h"
 #include "pc/platform/paths.h"
 #include "pc/platform/platform.h"
+#include "pc/platform/settings.h"
 #include "pc/sdk/display.h"
 #include "pc/tower/tower.h"
 #include "pc/compat/signal.h"
@@ -61,8 +62,8 @@ typedef struct {
 } Command;
 static Command *commands;
 static size_t command_count, command_at;
-static volatile uint16_t played[2]; /* the bits given at the last VBlank, played or recorded */
 static volatile uint16_t played_fixed[2]; /* ...and the part of them the Japanese buttons leave alone */
+static volatile uint16_t played[2]; /* the bits given at the last VBlank, played or recorded */
 
 static void begin(void)
 {
@@ -156,18 +157,30 @@ static void read_script(const char *path)
  * (monitor.h) that decide what a replay sees, as "F key: value" lines. */
 static void write_facts(void)
 {
-    static const char *const keys[] = {"build: ", "os: ", "settings: ", "mods: "};
-    static char facts[4096];
-    char *line, *next;
-    size_t i;
+    static const char *const keys[] = {"build: ", "os: ", "mods: "};
+    static char facts[MONITOR_FACTS_SIZE];
+    char *line, *next, *settings;
+    size_t i, need = Settings_Line(NULL, 0) + 1;
+    int wrote = 0;
+    /* The settings come from the settings themselves, in a buffer as long as the line, and not through the
+     * facts' block, so that a recording holds every key (the block holds only 4096 bytes for everything). */
+    settings = malloc(need);
+    if (settings) Settings_Line(settings, need);
     Monitor_Facts(facts, sizeof(facts));
     for (line = facts; line && *line; line = next) {
         next = strchr(line, '\n');
         if (next) *next++ = '\0';
+        if (!strncmp(line, "settings: ", 10)) {
+            if (settings) fprintf(out, "F settings: %s\n", settings);
+            wrote = 1;
+            continue;
+        }
         for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
             if (!strncmp(line, keys[i], strlen(keys[i]))) fprintf(out, "F %s\n", line);
         }
     }
+    if (settings && !wrote) fprintf(out, "F settings: %s\n", settings);
+    free(settings);
 }
 
 static void finish(void)
@@ -439,6 +452,7 @@ void Recorder_Pads(uint16_t bits[2], uint16_t fixed[2], int *pad2_connected)
     if (phase != RUNNING) {
         /* Until the start state is in: the same nothing, recording or playing. */
         bits[0] = bits[1] = fixed[0] = fixed[1] = 0, *pad2_connected = 0;
+        played[0] = played[1] = played_fixed[0] = played_fixed[1] = 0;
         return;
     }
     index = Platform_VBlankCount() - start_vblank;
@@ -452,7 +466,6 @@ void Recorder_Pads(uint16_t bits[2], uint16_t fixed[2], int *pad2_connected)
             fixed[1] = event->fixed[1];
             *pad2_connected = event->pad2;
         } else {
-        played[0] = played[1] = played_fixed[0] = played_fixed[1] = 0;
             bits[0] = bits[1] = fixed[0] = fixed[1] = 0;
             *pad2_connected = 0;
         }
@@ -461,6 +474,8 @@ void Recorder_Pads(uint16_t bits[2], uint16_t fixed[2], int *pad2_connected)
      * same bits (Recorder_HostPad). */
     played[0] = bits[0];
     played[1] = bits[1];
+    played_fixed[0] = fixed[0];
+    played_fixed[1] = fixed[1];
     if (recording) {
         PadEvent event;
         event.index = index;
@@ -474,8 +489,6 @@ void Recorder_Pads(uint16_t bits[2], uint16_t fixed[2], int *pad2_connected)
     }
 }
 
-    played_fixed[0] = fixed[0];
-    played_fixed[1] = fixed[1];
 void Recorder_Command(const char *line)
 {
     if (player_record || player_play) {
@@ -491,6 +504,14 @@ uint16_t Recorder_HostPad(int port, uint16_t live)
     return playing || (recording && phase == RUNNING) ? played[port & 1] : live;
 }
 
+int Recorder_DeckScreenPad(uint16_t *bits, uint16_t *fixed)
+{
+    if (!playing && !recording) return 0;
+    *bits = played[0];
+    *fixed = played_fixed[0];
+    return 1;
+}
+
 void Recorder_Point(unsigned frame)
 {
     unsigned index, i;
@@ -504,14 +525,6 @@ void Recorder_Point(unsigned frame)
             notify("Recording not started", "No name could be made for the replay in %s.", Paths_UserDir(), NULL);
         } else if (Recorder_Start(file, why, sizeof(why))) {
             notify("Recording not started", "%s", why, NULL);
-int Recorder_DeckScreenPad(uint16_t *bits, uint16_t *fixed)
-{
-    if (!playing && !recording) return 0;
-    *bits = played[0];
-    *fixed = played_fixed[0];
-    return 1;
-}
-
         }
     }
     if (!recording && !playing) return;

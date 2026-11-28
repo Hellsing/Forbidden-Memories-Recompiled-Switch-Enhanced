@@ -295,6 +295,18 @@ def wait_for_package(game: yfm_control.Game, file: Path, timeout: float = 600) -
     assert code == 0, f"the restarted game ended with {code}; see {game.log_path}"
 
 
+def settings_whole(lines: list[str], meta: dict) -> None:
+    """Every key the game has is in the recording's `F settings:` line and in replay.json, with its value: no
+    key is cut off the end of a line that outgrew a buffer (it was 900 bytes in main.c's note_settings, 1024 in
+    the monitor's facts, then 4096 in the recorder and the pack's header)."""
+    keys = re.findall(r'\[SET_\w+\] = \{"(\w+)"', (ROOT / "src/pc/platform/settings.c").read_text(encoding="utf-8"))
+    assert len(keys) > 50, keys
+    line = next(line for line in lines if line.startswith("F settings: "))
+    words = dict(word.split("=", 1) for word in line[len("F settings: "):].split())
+    assert sorted(words) == sorted(keys), f"the recording's settings line lacks {sorted(set(keys) - set(words))} "                                 f"or has others ({len(words)} of {len(keys)} keys, {len(line)} bytes)"
+    assert meta["header"]["settings"] == words, "replay.json's settings are not the recording's"
+
+
 def record_from_boot_item(work: Path) -> Path:
     """The control channel's `record_boot`, from a game that is well into its run."""
     file = work / "boot-item.yfmreplay"
@@ -332,6 +344,7 @@ def record_from_boot_item(work: Path) -> Path:
     states = sorted(name for name in names if name.endswith(".state"))
     assert not states, f"a recording from boot holds a state: {states}"
     assert meta["start"] == {"kind": "boot"} and meta.get("player") is True, meta
+    settings_whole(lines, meta)
     assert "progress/decks/DEADBEEF.txt" in names, f"{file} has not the player's progress: {sorted(names)}"
     assert "start boot" in lines[:3] and lines[-1].startswith("E "), lines[:3] + lines[-2:]
     assert not any(line.startswith(("C ", "S ")) for line in lines), "a player's recording has a C or S line"

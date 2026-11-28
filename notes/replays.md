@@ -202,6 +202,18 @@ source (keyboard, controllers, the mouse's and the touch controls' buttons),
 with a frame hash at every frame, and a header: the build, the OS, the
 settings and the mods that were on.
 
+The header's `F settings:` line holds **every** key, whatever the number of
+them: the recorder writes it from the settings themselves (`Settings_Line`,
+settings.h, a buffer as long as the line) and not through the monitor's facts
+block, and `replay.json` takes it, and the mods line, with no size of their
+own (`header_json` reads a line of any length and sizes its output from the
+values). The crash reports' `settings` and `mods` facts are built the same
+way (main.c `note_settings`); the monitor's facts block (4096 bytes for all of
+them) is the one limit left there, and says so on stderr when a fact does not
+fit. `player_replay_test.py` checks that the recording and `replay.json` have
+every key of `settings.c`, and `replay_pack_test.c` that a header of 800
+settings and 300 mods is whole.
+
 ## Playing
 
 **File > Play replay...** picks a `.yfmreplay` and restarts the game into
