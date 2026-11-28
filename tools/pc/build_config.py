@@ -134,10 +134,13 @@ MODULES += MODEL_MODULES
 # SoftGpu_CopyTaken, SoftGpu_CopyPatches and SoftGpu_SetCopyReach: the OpenGL
 # picture's copy of VRAM; a mod that called them would lose the deferred
 # raster's patches.
+# Settings_Override and Settings_DropOverrides: a replay's hold on the settings
+# (settings.h); a mod that set one would change what the viewer's game does,
+# and a replay that ended would give it back.
 NOT_LENT_TO_MODS = {"SoftGpu_VramRaw", "SoftGpu_SettleObserver", "SoftGpu_SetDeferred", "SoftGpu_Deferred",
                     "SoftGpu_SetModVramUsers", "SoftGpu_HoldClock", "SoftGpu_InTick", "SoftGpu_Clock",
                     "SoftGpu_DeferredStats", "SoftGpu_UndoSaves", "SoftGpu_CopyTaken", "SoftGpu_CopyPatches", "SoftGpu_SetCopyReach",
-                    "Mods_VramUsersChanged"}
+                    "Mods_VramUsersChanged", "Settings_Override", "Settings_DropOverrides"}
 MODULE_CONFIG = {"overworld": "overworld_before_coup"}
 GATED_MODULES = {"duel_effects", "credits"} | {name for name, _, _, _ in MODEL_MODULES}
 # The modules that have no retail ELF or function list in config/slus_01411.

@@ -94,6 +94,31 @@ const char *Settings_TakeNewError(void);
 int Settings_Get(SettingId id);
 void Settings_Set(SettingId id, int value);
 const char *Settings_Key(SettingId id);
+/* The id a key (or a legacy key) names, -1 when no setting has it. */
+int Settings_IdForKey(const char *key);
+
+/* A replay's settings (notes/replays.md, Playing). A replay plays with the settings it was recorded with and
+ * never with the viewer's, and never writes the viewer's: the replay's value is laid over the setting, and
+ * is never saved.
+ *
+ * Settings_InReplay: whether a replay carries the setting, 1 for the game's (what the guest computes or
+ * reads: card drops, deck slots, cheats, ...) and the picture's (aspect, HD text, the duel HUD at the edges:
+ * what is in guest RAM or VRAM), 0 for the host's (window, sound, the GL picture, speed), which stay the
+ * viewer's.
+ *
+ * Settings_Override: Settings_Get gives `value` from now on. It stays over a Settings_Load (Game > Reload
+ * settings), and may be registered before the first one (the replay is read before the settings are:
+ * Recorder_Prepare). Settings_Set on it changes the player's value only (what Settings_Save writes, and what
+ * the setting goes back to), never what Settings_Get says. It also beats an environment variable
+ * (MEMORIES_<KEY>), with a line on stderr. Only the port sets these: mods cannot (build_config.py).
+ *
+ * Settings_DropOverrides: the replay is over (a host action ended it, or the end came) and the game goes on
+ * in this process: every setting is the player's again, as they would be without the replay, and the
+ * observers are told of each that changed. Returns how many there were. */
+int Settings_InReplay(SettingId id);
+void Settings_Override(SettingId id, int value);
+int Settings_Overridden(SettingId id);
+int Settings_DropOverrides(void);
 /* Every fixed setting that has a key as "key=value" words, one space apart, in
  * id order: what a crash report's `settings` fact and a replay's `F settings:`
  * line say. Like snprintf: the length the whole line needs (without its NUL),

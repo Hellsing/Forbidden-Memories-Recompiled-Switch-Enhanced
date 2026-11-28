@@ -20,6 +20,99 @@ static int contains(const char *path, const char *wanted)
     return strstr(text, wanted) != NULL;
 }
 
+static int told, told_id, told_value;
+
+static void observed(SettingId id, int value)
+{
+    told++;
+    told_id = (int)id;
+    told_value = value;
+}
+
+/* The file's whole text, for "the save left it as it was". */
+static size_t slurp(const char *path, char *text, size_t size)
+{
+    FILE *file = fopen(path, "rb");
+    size_t length;
+    assert(file);
+    length = fread(text, 1, size - 1, file);
+    text[length] = '\0';
+    fclose(file);
+    return length;
+}
+
+/* A replay's hold on the settings (settings.h): over the player's value, never saved, kept over a reload, and
+ * gone when the replay is over. Runs on a settings file the caller has written. */
+static void overrides(const char *path)
+{
+    static char before[16384], after[16384];
+    int id, replay_class = 0;
+    Settings_Observe(observed);
+    assert(!setenv("MEMORIES_CARD_BROWSE", "0", 1));
+    Settings_Set(SET_CARD_DROPS, 2);
+    Settings_Set(SET_JP_BUTTONS, 0);
+    Settings_Set(SET_ASPECT, 0);
+    assert(Settings_Save());
+    Settings_Load();
+    assert(Settings_Get(SET_CARD_DROPS) == 2 && Settings_Get(SET_CARD_BROWSE) == 0 && !Settings_Overridden(SET_CARD_DROPS));
+    slurp(path, before, sizeof(before));
+    /* Every G and P setting is in the replay's class, no host one is. */
+    for (id = 0; id < SET_COUNT; id++) replay_class += Settings_InReplay((SettingId)id);
+    assert(replay_class == 16);
+    assert(Settings_InReplay(SET_CARD_DROPS) && Settings_InReplay(SET_LANGUAGE) && Settings_InReplay(SET_ASPECT) &&
+           Settings_InReplay(SET_HD_TEXT) && Settings_InReplay(SET_DUEL_HUD_EDGES) && Settings_InReplay(SET_CHEAT_SHOW_HAND));
+    assert(!Settings_InReplay(SET_MASTER_VOLUME) && !Settings_InReplay(SET_SPEED) && !Settings_InReplay(SET_XBR) &&
+           !Settings_InReplay(SET_FUSION_HELPER) && !Settings_InReplay(SET_COUNT) && !Settings_InReplay((SettingId)-1));
+    assert(Settings_IdForKey("card_drops") == SET_CARD_DROPS && Settings_IdForKey("volume") == SET_MASTER_VOLUME &&
+           Settings_IdForKey("not_a_setting") == -1 && Settings_IdForKey(NULL) == -1);
+    /* An override is the value, at once, and is told to the observers. It beats a variable. */
+    told = 0;
+    Settings_Override(SET_CARD_DROPS, 7);
+    Settings_Override(SET_CARD_BROWSE, 1);   /* MEMORIES_CARD_BROWSE=0 loses to it (said on stderr, once) */
+    Settings_Override(SET_ASPECT, 2);
+    Settings_Override(SET_JP_BUTTONS, 0);    /* the same as the player's: nothing to tell */
+    assert(Settings_Get(SET_CARD_DROPS) == 7 && Settings_Get(SET_CARD_BROWSE) == 1 && Settings_Get(SET_ASPECT) == 2);
+    assert(told == 3 && Settings_Overridden(SET_JP_BUTTONS) && !Settings_Overridden(SET_HD_TEXT));
+    Settings_Override(SET_CARD_DROPS, 500);  /* clamped to the setting's range, as a Set is */
+    assert(Settings_Get(SET_CARD_DROPS) == 99);
+    Settings_Override(SET_CARD_DROPS, 7);
+    /* ...and is never saved: the file is what it was, byte for byte. */
+    assert(Settings_Save());
+    slurp(path, after, sizeof(after));
+    assert(!strcmp(before, after));
+    /* A Set on an overridden setting is the player's choice for later: saved, and not what the game sees. */
+    told = 0;
+    Settings_Set(SET_CARD_DROPS, 3);
+    assert(Settings_Get(SET_CARD_DROPS) == 7 && told == 0);
+    assert(Settings_Save() && contains(path, "card_drops=3\n") && !contains(path, "card_drops=7") &&
+           contains(path, "aspect=0\n") && contains(path, "card_browse=0\n"));
+    /* A reload (Game > Reload settings) keeps the replay's values over what the file says. */
+    Settings_Load();
+    assert(Settings_Get(SET_CARD_DROPS) == 7 && Settings_Get(SET_CARD_BROWSE) == 1 && Settings_Get(SET_ASPECT) == 2);
+    assert(Settings_Save() && contains(path, "card_drops=3\n") && contains(path, "card_browse=0\n"));
+    /* The settings line (a recording started during a play, a crash report) says what the game runs with. */
+    {
+        char line[2048];
+        Settings_Line(line, sizeof(line));
+        assert(strstr(line, "card_drops=7 ") && strstr(line, " aspect=2 "));
+    }
+    /* The replay is over and the game goes on: the player's values are back (their Set, the file, the
+     * variable), each told once. */
+    told = 0;
+    assert(Settings_DropOverrides() == 4);
+    assert(Settings_Get(SET_CARD_DROPS) == 3 && Settings_Get(SET_CARD_BROWSE) == 0 && Settings_Get(SET_ASPECT) == 0);
+    assert(told == 3 && !Settings_Overridden(SET_CARD_DROPS) && !Settings_Overridden(SET_JP_BUTTONS));
+    assert(Settings_DropOverrides() == 0);
+    Settings_Set(SET_CARD_DROPS, 4);
+    assert(Settings_Get(SET_CARD_DROPS) == 4 && Settings_Save());
+    /* The next reload is the player's too. */
+    Settings_Load();
+    assert(Settings_Get(SET_CARD_DROPS) == 4 && Settings_Get(SET_ASPECT) == 0);
+    assert(!unsetenv("MEMORIES_CARD_BROWSE"));
+    Settings_Set(SET_CARD_DROPS, 2);
+    assert(Settings_Save());
+}
+
 int main(void)
 {
     char directory[SCRATCH_MAX], path[SCRATCH_MAX + 16];
@@ -125,6 +218,7 @@ int main(void)
     assert(Settings_Save()); Settings_Load();
     assert(Settings_Get(SET_MASTER_VOLUME) != 99 && !contains(path, "bad="));
     assert(!*Settings_LastError() && !Settings_TakeNewError());
+    overrides(path);
     unlink(path);
     assert(!setenv("MEMORIES_SETTINGS", "/dev/null/settings", 1));
     assert(!Settings_Save());

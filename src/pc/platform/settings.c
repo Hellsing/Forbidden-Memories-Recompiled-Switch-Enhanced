@@ -159,6 +159,14 @@ typedef struct { char key[MAX_KEY]; int value; } Named;
 
 static int values[SET_COUNT];
 static int stored[SET_COUNT];
+/* A replay's hold (settings.h, Settings_Override): while overridden[id] is set, values[id] is the replay's
+ * and base[id] is what the player's own value is under it (the file's, or the environment's, or what the
+ * player set since): the one values[id] goes back to. stored[] is never touched by an override, which is
+ * why a save writes the player's file as it was. said[id]: the environment variable it beat is told once. */
+static int base[SET_COUNT];
+static int override_value[SET_COUNT];
+static unsigned char overridden[SET_COUNT];
+static unsigned char said[SET_COUNT];
 static char unknown[MAX_UNKNOWN][MAX_LINE];
 static int unknown_count;
 static Named *named;
@@ -244,6 +252,28 @@ static void set_named(const char *key, int value)
     if (entry) entry->value = value;
 }
 
+/* The environment's value for a setting (MEMORIES_<KEY>, or its legacy name), 1 when it is set and a number. */
+static int env_value(int id, int *value)
+{
+    const char *text = info[id].env ? getenv(info[id].env) : NULL;
+    if ((!text || !*text) && info[id].legacy_env) text = getenv(info[id].legacy_env);
+    return text && *text && parse_value(text, value);
+}
+
+/* The replay's value over whatever values[id] holds now (which is the player's, base[id]). The replay beats an
+ * environment variable too: told once, on stderr, when there was one that said otherwise. */
+static void apply_override(int id)
+{
+    int env;
+    base[id] = values[id];
+    if (!said[id] && env_value(id, &env) && clamp((SettingId)id, env) != override_value[id]) {
+        said[id] = 1;
+        fprintf(stderr, "memories-pc: settings: the replay's %s=%d wins over the variable %s=%d\n", info[id].key,
+                override_value[id], info[id].env, clamp((SettingId)id, env));
+    }
+    values[id] = override_value[id];
+}
+
 void Settings_Load(void)
 {
     FILE *file;
@@ -284,10 +314,13 @@ void Settings_Load(void)
         fclose(file);
     }
     for (id = 0; id < SET_COUNT; id++) {
-        const char *text = info[id].env ? getenv(info[id].env) : NULL;
         int value;
-        if ((!text || !*text) && info[id].legacy_env) text = getenv(info[id].legacy_env);
-        if (text && *text && parse_value(text, &value)) values[id] = clamp((SettingId)id, value);
+        if (env_value(id, &value)) values[id] = clamp((SettingId)id, value);
+        base[id] = values[id];
+    }
+    /* A replay's values stay over a reload: a Game > Reload settings must not give the player's back. */
+    for (id = 0; id < SET_COUNT; id++) {
+        if (overridden[id]) apply_override(id);
     }
 }
 
@@ -370,9 +403,69 @@ void Settings_Set(SettingId id, int value)
     if (id < 0 || id >= SET_COUNT) return;
     value = clamp(id, value);
     stored[id] = value;
+    if (overridden[id]) {
+        /* Under a replay: the player's choice is kept for later (the save, and the value the setting goes back
+         * to), and the replay's is not changed. */
+        base[id] = value;
+        return;
+    }
     if (values[id] == value) return;
     values[id] = value;
     for (i = 0; i < observer_count; i++) observers[i](id, value);
+}
+
+int Settings_InReplay(SettingId id)
+{
+    switch (id) {
+    /* Class G, what the guest computes or reads, and class P, what is in guest RAM or VRAM
+     * (notes/replays.md, "What is not in a replay"). */
+    case SET_CARD_DROPS: case SET_DECK_SLOTS: case SET_CHEAT_LIFE_POINTS: case SET_CHEAT_SHOW_HAND:
+    case SET_CHEAT_FREE_SPENDING: case SET_CARD_BROWSE: case SET_JP_BUTTONS: case SET_LANGUAGE:
+    case SET_LIBRARY_ALL_CARDS: case SET_LIBRARY_FOLD_VARIANTS: case SET_BUILD_DECK_FOLD_VARIANTS:
+    case SET_CARD_PASSWORDS: case SET_OPPONENT_NAME:
+    case SET_ASPECT: case SET_DUEL_HUD_EDGES: case SET_HD_TEXT:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+int Settings_IdForKey(const char *key)
+{
+    return key ? find_key(key) : -1;
+}
+
+void Settings_Override(SettingId id, int value)
+{
+    int i;
+    if (id < 0 || id >= SET_COUNT || !info[id].key) return;
+    value = clamp(id, value);
+    override_value[id] = value;
+    if (overridden[id]) {
+        if (values[id] == value) return;
+        values[id] = value;
+    } else {
+        overridden[id] = 1;
+        apply_override(id);
+        if (base[id] == value) return;
+    }
+    for (i = 0; i < observer_count; i++) observers[i](id, value);
+}
+
+int Settings_Overridden(SettingId id) { return id >= 0 && id < SET_COUNT && overridden[id]; }
+
+int Settings_DropOverrides(void)
+{
+    int id, i, count = 0;
+    for (id = 0; id < SET_COUNT; id++) {
+        if (!overridden[id]) continue;
+        overridden[id] = 0;
+        count++;
+        if (values[id] == base[id]) continue;
+        values[id] = base[id];
+        for (i = 0; i < observer_count; i++) observers[i]((SettingId)id, values[id]);
+    }
+    return count;
 }
 
 const char *Settings_Key(SettingId id) { return id >= 0 && id < SET_COUNT ? info[id].key : NULL; }
