@@ -776,7 +776,7 @@ static void pump(void)
             /* The shortcuts are the Game list's bindings (host_actions.c,
              * after this loop), as in sdl.c. */
             if (key == XK_Escape && event.type == KeyPress && DeckMenu_Active()) {
-                DeckMenu_Close(); /* the deck slot screen, not the game */
+                DeckMenu_HostClose(); /* the deck slot screen, not the game */
                 continue;
             }
             ControlsRuntime_Key(physical_keys[event.xkey.keycode&255],event.type==KeyPress);

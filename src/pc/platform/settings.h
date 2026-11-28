@@ -1,6 +1,8 @@
 #ifndef MEMORIES_PC_SETTINGS_H
 #define MEMORIES_PC_SETTINGS_H
 
+#include <stddef.h>
+
 /* The port's stored settings (settings.txt in the user directory, see
  * paths.h; MEMORIES_SETTINGS names another file). Every key has a default, a
  * range and an environment override MEMORIES_<KEY IN UPPER CASE> (legacy
@@ -92,6 +94,13 @@ const char *Settings_TakeNewError(void);
 int Settings_Get(SettingId id);
 void Settings_Set(SettingId id, int value);
 const char *Settings_Key(SettingId id);
+/* Every fixed setting that has a key as "key=value" words, one space apart, in
+ * id order: what a crash report's `settings` fact and a replay's `F settings:`
+ * line say. Like snprintf: the length the whole line needs (without its NUL),
+ * at most size - 1 bytes written and the NUL always when size is not 0. A
+ * caller that must not cut it asks Settings_Line(NULL, 0) first and makes
+ * the buffer that long, one more. */
+size_t Settings_Line(char *out, size_t size);
 int Settings_Min(SettingId id);
 int Settings_Max(SettingId id);
 void Settings_Observe(void (*changed)(SettingId id, int value));

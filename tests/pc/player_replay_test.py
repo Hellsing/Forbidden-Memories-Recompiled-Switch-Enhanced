@@ -44,6 +44,15 @@ Headless, on the virtual clock, with SDL's dummy sound:
      answers "err ... still being packed" and the file appears when the
      pack ends.
 
+  8. The deck slot screen the GAME opens (Build Deck with a forty-card deck,
+     deck_slots on by default) plays from the file's pads and nothing else:
+     a recording whose pads answer that screen plays back with every frame
+     hash the same with nobody at the keys, and again while the viewer's own
+     input (here MEMORIES_INPUT, a Cross pressed again and again) is pressing
+     the whole time. The screen once
+     read the live keys and mouse, which a play replaces for everything else
+     (libetc.c run_vblank), and the viewer's Cross closed the list early.
+
 What this does not cover. MEMORIES_PLAY is the environment's way into the
 same unpack, progress folder and playback that File > Play replay... reaches
 through replays/next.txt (and the restart it makes); the test reaches it only
@@ -61,6 +70,7 @@ import os
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -143,6 +153,67 @@ def from_boot(work: Path) -> None:
     run_game(environment(work / "boot-play-user", MEMORIES_PLAY=str(recording), MEMORIES_RECORD=str(played)),
              work / "boot-play.log")
     assert checked(folder, played, "from boot") > 500
+
+
+def deck_slots_from_the_game(work: Path) -> None:
+    """Build Deck, entered with a forty-card deck, opens the deck slot list (DeckMenu_BuildDeckEntry) and holds
+    the game there until the list is answered. The recording answers it with a control client's pad (Down)
+    and then a Cross (MEMORIES_INPUT, the keyboard's part of the same pads): the list closes and Build Deck
+    goes on. The play must give the list what the recording gave it and nothing else: here MEMORIES_INPUT
+    presses Cross again and again from the moment the list is open, which a screen that reads the live pad
+    takes for its own answer, long before the recorded one (and Build Deck's frames then move)."""
+    recording = work / "deck.txt"
+    cross = 900   # the recorded answer, in presented frames; the list opens at about frame 820
+    answer = f"{cross}:4000,{cross + 6}:0000"
+    game = yfm_control.Game(EXE, out=work / "deck", env={"MEMORIES_RECORD": str(recording), "MEMORIES_INPUT": answer,
+                                                         "SDL_AUDIODRIVER": "dummy"},
+                            settings={"mod.3d-monsters": 0, "mod.hand-camera": 0})
+    try:
+        game.step(900)   # the logos, the movie and the title
+        game.poke("gDuel_awPlayerDeck", struct.pack("<40H", *range(1, 41)))
+        game.poke("gLibrary_abCardChest", bytes([3]) * 722)
+        game.goto("build_deck")
+        game.step(120)   # the list is open, the game waits behind it
+        opened = game.info()["frame"]
+        game.press("down", hold=6, after=40)
+
+        def run_to(frame: int) -> None:
+            while game.info()["frame"] < frame:
+                game.step(1)
+
+        run_to(cross - 4)
+        assert game.info()["frame"] < cross, f"the list opened too late ({opened}) for the recorded answer"
+        # D_8009B26C is the mode: 0x40 is Build Deck set up, which it is not until the list is answered.
+        assert not game.u8("D_8009B26C") & 0x40, "Build Deck went on before the recorded answer"
+        run_to(cross + 40)
+        assert game.u8("D_8009B26C") & 0x40, "the recorded Cross did not answer the list: Build Deck never set up"
+        game.step(300)
+        game.quit()
+    finally:
+        game.close()
+
+    def held_until_the_answer(played: Path, what: str) -> None:
+        """The frames from the list's opening to the recorded Cross are the one the game holds behind the
+        list (the hash of VRAM does not move), and 40 frames after that Cross Build Deck has set up: the
+        list was answered at the file's point, not before and not never."""
+        by_frame = {frame: value for (_, frame), value in replay.parse(played)["H"].items()}
+        held = by_frame[opened + 10]
+        early = [frame for frame in range(opened + 10, cross - 2) if by_frame.get(frame, held) != held]
+        assert not early, f"{what}: the list was answered before the recorded Cross, at frame {early[0]}"
+        assert by_frame[cross + 40] != held, f"{what}: the list was not answered by the recorded Cross"
+
+    held_until_the_answer(recording, "recording")
+    live = ",".join(f"{frame}:4000,{frame + 6}:0000" for frame in range(opened + 8, cross - 10, 12))
+    folder = work / "deck-replay"
+    replay.package_recording(folder, recording, None, 1, None, "player_replay_test")
+    # The play with nobody at the keys (the recorded Cross is in the file, not on this machine), then the same
+    # play with the viewer pressing.
+    for name, extra in (("untouched", {}), ("pressing", {"MEMORIES_INPUT": live})):
+        run_game(environment(work / f"deck-{name}-user", MEMORIES_PLAY=str(recording),
+                             MEMORIES_RECORD=str(work / f"deck-{name}.txt"), **extra), work / f"deck-{name}.log")
+        count = checked(folder, work / f"deck-{name}.txt", f"the deck slot list, viewer {name}")
+        assert count > 1000, count
+        held_until_the_answer(work / f"deck-{name}.txt", f"play, viewer {name}")
 
 
 def stale_markers(work: Path) -> None:
@@ -245,6 +316,18 @@ def wait_for_package(game: yfm_control.Game, file: Path, timeout: float = 600) -
     assert code == 0, f"the restarted game ended with {code}; see {game.log_path}"
 
 
+def settings_whole(lines: list[str], meta: dict) -> None:
+    """Every key the game has is in the recording's `F settings:` line and in replay.json, with its value: no
+    key is cut off the end of a line that outgrew a buffer (it was 900 bytes in main.c's note_settings, 1024 in
+    the monitor's facts, then 4096 in the recorder and the pack's header)."""
+    keys = re.findall(r'\[SET_\w+\] = \{"(\w+)"', (ROOT / "src/pc/platform/settings.c").read_text(encoding="utf-8"))
+    assert len(keys) > 50, keys
+    line = next(line for line in lines if line.startswith("F settings: "))
+    words = dict(word.split("=", 1) for word in line[len("F settings: "):].split())
+    assert sorted(words) == sorted(keys), f"the recording's settings line lacks {sorted(set(keys) - set(words))} "                                 f"or has others ({len(words)} of {len(keys)} keys, {len(line)} bytes)"
+    assert meta["header"]["settings"] == words, "replay.json's settings are not the recording's"
+
+
 def record_from_boot_item(work: Path) -> Path:
     """The control channel's `record_boot`, from a game that is well into its run."""
     file = work / "boot-item.yfmreplay"
@@ -282,6 +365,7 @@ def record_from_boot_item(work: Path) -> Path:
     states = sorted(name for name in names if name.endswith(".state"))
     assert not states, f"a recording from boot holds a state: {states}"
     assert meta["start"] == {"kind": "boot"} and meta.get("player") is True, meta
+    settings_whole(lines, meta)
     assert "progress/decks/DEADBEEF.txt" in names, f"{file} has not the player's progress: {sorted(names)}"
     assert "start boot" in lines[:3] and lines[-1].startswith("E "), lines[:3] + lines[-2:]
     assert not any(line.startswith(("C ", "S ")) for line in lines), "a player's recording has a C or S line"
@@ -569,6 +653,7 @@ def main() -> int:
         from_boot(work)
         boot_file = record_from_boot_item(work)
         play_from_boot_item(work, boot_file)
+        deck_slots_from_the_game(work)
         file = record_at_run_time(work)
         stop_at_once(work)
         stop_wait_runs_out(work)

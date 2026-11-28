@@ -318,36 +318,75 @@ static void json_words(char **at, char *end, const char *words, int pairs)
     json_raw(at, end, pairs ? "}" : "]");
 }
 
-/* replay.json from the recording's own header lines (replay.py's format 1). */
+/* The next line of `file`, whatever its length, without its end of line: in *line, a heap buffer that grows
+ * with it (`capacity` is its size). 1 for a line, 0 at the end of the file, -1 when memory ran out. */
+static int read_line(FILE *file, char **line, size_t *capacity)
+{
+    size_t length = 0;
+    for (;;) {
+        if (*capacity - length < 2048) {
+            char *grown = realloc(*line, *capacity * 2);
+            if (!grown) return -1;
+            *line = grown;
+            *capacity *= 2;
+        }
+        if (!fgets(*line + length, (int)(*capacity - length), file)) {
+            if (!length) return 0;
+            break;
+        }
+        length += strlen(*line + length);
+        if (length && (*line)[length - 1] == '\n') break;
+    }
+    (*line)[strcspn(*line, "\r\n")] = '\0';
+    return 1;
+}
+
+/* replay.json from the recording's own header lines (replay.py's format 1). A value is kept whole, however
+ * long its line: nothing here has a size of its own that a line could outgrow. */
 static char *header_json(const char *recording, size_t *size, int *from_boot)
 {
     static const char *const keys[] = {"build: ", "os: ", "settings: ", "mods: ", "clock: "};
+    enum { KEY_COUNT = sizeof(keys) / sizeof(keys[0]) };
     /* On the heap and not static: it runs on a pack's thread, and two packs may run at once. */
-    char (*values)[4096] = calloc(5, sizeof(*values)), *line = malloc(8192);
+    char *values[KEY_COUNT] = {NULL}, *line = malloc(8192);
+    size_t capacity = 8192, json_size = 16384;
     char build[64] = "", language[16] = "0";
     int boot = 0; /* "start boot": no start state in the file */
-    char *json = malloc(65536), *at = json, *end;
+    char *json = NULL, *at, *end;
     FILE *file = fopen(recording, "r");
     const char *found;
     size_t i;
-    if (!json || !values || !line) {
-        if (file) fclose(file);
-        free(json);
-        free(values);
-        free(line);
-        return NULL;
-    }
-    end = json + 65536 - 1;
-    while (file && fgets(line, 8192, file)) {
-        line[strcspn(line, "\r\n")] = '\0';
+    int more = line ? 1 : -1;
+    while (file && more > 0 && (more = read_line(file, &line, &capacity)) > 0) {
         if (!strncmp(line, "build ", 6)) snprintf(build, sizeof(build), "%s", line + 6);
         if (!strcmp(line, "start boot")) boot = 1;
         if (strncmp(line, "F ", 2)) continue;
-        for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
-            if (!strncmp(line + 2, keys[i], strlen(keys[i]))) snprintf(values[i], sizeof(values[i]), "%s", line + 2 + strlen(keys[i]));
+        for (i = 0; i < KEY_COUNT; i++) {
+            if (!strncmp(line + 2, keys[i], strlen(keys[i]))) {
+                char *copy = strdup(line + 2 + strlen(keys[i]));
+                if (!copy) {
+                    more = -1;
+                    break;
+                }
+                free(values[i]);
+                values[i] = copy;
+            }
         }
     }
     if (file) fclose(file);
+    free(line);
+    for (i = 0; i < KEY_COUNT && more >= 0; i++) {
+        if (!values[i]) values[i] = strdup("");
+        if (!values[i]) more = -1;
+        else json_size += 8 * strlen(values[i]); /* a word's quotes and a control character's \u00xx at worst */
+    }
+    json = more >= 0 ? malloc(json_size) : NULL;
+    if (!json) {
+        for (i = 0; i < KEY_COUNT; i++) free(values[i]);
+        return NULL;
+    }
+    at = json;
+    end = json + json_size - 1;
     if ((found = strstr(values[2], "language=")) && (found == values[2] || found[-1] == ' '))
         snprintf(language, sizeof(language), "%.*s", (int)strcspn(found + 9, " "), found + 9);
     json_raw(&at, end, "{\n \"format\": 1,\n \"kind\": \"recorded\",\n \"player\": true,\n \"header\": {\n  \"build\": ");
@@ -368,8 +407,7 @@ static char *header_json(const char *recording, size_t *size, int *from_boot)
                             : "\n },\n \"start\": {\"kind\": \"state\", \"file\": \"start.state\"},\n");
     json_raw(&at, end, " \"recording\": \"recording.txt\",\n \"progress\": \"progress\",\n \"states_every\": 0,\n");
     json_raw(&at, end, boot ? " \"notes\": \"Game > Record replay from boot\"\n}\n" : " \"notes\": \"Game > Record replay\"\n}\n");
-    free(values);
-    free(line);
+    for (i = 0; i < KEY_COUNT; i++) free(values[i]);
     *at = '\0';
     *size = (size_t)(at - json);
     *from_boot = boot;

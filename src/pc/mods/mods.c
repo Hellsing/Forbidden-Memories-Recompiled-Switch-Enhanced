@@ -5643,6 +5643,19 @@ const char *Mods_Id(int mod) { return at(mod) ? mods[mod].id : ""; }
 const char *Mods_Name(int mod) { return at(mod) ? mods[mod].name : ""; }
 const char *Mods_Status(int mod) { return at(mod) ? mods[mod].status : ""; }
 int Mods_Enabled(int mod) { return at(mod) ? mods[mod].enabled : 0; }
+
+size_t Mods_EnabledLine(char *out, size_t size)
+{
+    size_t needed = 0;
+    int mod;
+    if (out && size) out[0] = '\0';
+    for (mod = 0; mod < mod_count; mod++) {
+        int room = out && size > needed;
+        if (!mods[mod].enabled) continue;
+        needed += (size_t)snprintf(room ? out + needed : NULL, room ? size - needed : 0, "%s%s", needed ? " " : "", mods[mod].id);
+    }
+    return needed;
+}
 int Mods_RequiresRestart(int mod) { return at(mod) ? mods[mod].restart : 0; }
 
 void Mods_SetEnabled(int mod, int enabled)

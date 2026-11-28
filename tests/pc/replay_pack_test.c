@@ -299,6 +299,51 @@ static void replaces_an_old_file_and_boot_has_no_state(void)
     free(bytes);
 }
 
+/* The settings and the mods of a recording are whole in replay.json, whatever their length: the line of every
+ * key (a long one: far past what a fixed buffer held, 900, 1024, 4096 and 8192 bytes) and every mod. */
+static void a_long_header_is_kept_whole(void)
+{
+    enum { SETTINGS = 800, MODS = 300 };
+    char file[1100], why[400], recording[1100], state[1100], word[64];
+    char *text = malloc(200000), *at = text;
+    unsigned char *bytes;
+    size_t size = 0, recording_size, i, found = 0;
+    const char *json;
+    path_in(file, sizeof(file), "long.yfmreplay");
+    CHECK(text != NULL);
+    if (!text) return;
+    at += sprintf(at, "yfm-recording 1\nbuild 0badf00d\nstart boot\nF build: test\nF os: test\nF settings:");
+    for (i = 0; i < SETTINGS; i++) at += sprintf(at, " setting_key_number_%03u=%u", (unsigned)i, (unsigned)(i % 7));
+    at += sprintf(at, " language=3\nF mods:");
+    for (i = 0; i < MODS; i++) at += sprintf(at, " mod-number-%03u", (unsigned)i);
+    at += sprintf(at, "\nF clock: virtual\nH 0 0 0123456789abcdef\nE 1 1\n");
+    CHECK(strstr(text, "setting_key_number_799=") - text > 16384); /* past every size a fixed buffer had */
+    CHECK(!ReplayFile_Begin(file, recording, sizeof(recording), state, sizeof(state), why, sizeof(why)));
+    write_file(recording, text, strlen(text));
+    recording_size = strlen(text);
+    free(text);
+    CHECK(!ReplayFile_PackStart(file, recording_size, 0, why, sizeof(why)));
+    CHECK(ReplayFile_PackWait(file, 20000) == 1);
+    {
+        int saved, failed;
+        take_all(&saved, &failed, NULL, 0);
+        CHECK(saved == 1 && !failed);
+    }
+    bytes = entry(file, "replay.json", &size);
+    CHECK(bytes != NULL);
+    if (!bytes) return;
+    json = (const char *)bytes;
+    for (i = 0; i < SETTINGS; i++) {
+        snprintf(word, sizeof(word), "\"setting_key_number_%03u\": \"%u\"", (unsigned)i, (unsigned)(i % 7));
+        found += strstr(json, word) != NULL;
+    }
+    CHECK(found == SETTINGS);
+    CHECK(strstr(json, "\"language\": \"3\"") != NULL);
+    CHECK(strstr(json, "\"mod-number-000\"") != NULL && strstr(json, "\"mod-number-299\"") != NULL);
+    CHECK(strstr(json, "\"start\": {\"kind\": \"boot\"}") != NULL && json[size - 2] == '}'); /* the document ends whole */
+    free(bytes);
+}
+
 static void failures_leave_no_file(void)
 {
     char file[1100], partial[1200], parts[1200], state[1300], recording[1300], why[400], last[400] = "";
@@ -742,6 +787,7 @@ int main(int argc, char **argv)
     for (i = 0; i < sizeof(state_bytes); i++) state_bytes[i] = (unsigned char)((i * 2654435761u) >> 13);
     whole_and_at_once();
     replaces_an_old_file_and_boot_has_no_state();
+    a_long_header_is_kept_whole();
     failures_leave_no_file();
     several_at_once_up_to_the_slots();
     other_spellings_of_a_file();

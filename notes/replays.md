@@ -202,6 +202,18 @@ source (keyboard, controllers, the mouse's and the touch controls' buttons),
 with a frame hash at every frame, and a header: the build, the OS, the
 settings and the mods that were on.
 
+The header's `F settings:` line holds **every** key, whatever the number of
+them: the recorder writes it from the settings themselves (`Settings_Line`,
+settings.h, a buffer as long as the line) and not through the monitor's facts
+block, and `replay.json` takes it, and the mods line, with no size of their
+own (`header_json` reads a line of any length and sizes its output from the
+values). The crash reports' `settings` and `mods` facts are built the same
+way (main.c `note_settings`); the monitor's facts block (4096 bytes for all of
+them) is the one limit left there, and says so on stderr when a fact does not
+fit. `player_replay_test.py` checks that the recording and `replay.json` have
+every key of `settings.c`, and `replay_pack_test.c` that a header of 800
+settings and 300 mods is whole.
+
 ## Playing
 
 **File > Play replay...** picks a `.yfmreplay` and restarts the game into
@@ -260,9 +272,22 @@ the progress in the play's user folder.
 
 These end a recording before they happen, with a notice (the replay is kept
 up to there), and stop a replay that is playing: **Load state** (F7, the
-menu, the channel's `load`), **the deck slots** (F6), **a cheat**, **Debug >
-Jump to** and Restart game, **turning a mod on or off**, and a control
-client's `poke` or `jump`. Save state (F5) is fine.
+menu, the channel's `load`), **the deck slots** (F6, Game > Deck slots), **a
+cheat**, **Debug > Jump to** and Restart game, **turning a mod on or off**, and
+a control client's `poke` or `jump`. Save state (F5) is fine.
+
+The deck slot list the **game** opens itself is not one of these: the card
+shop's DECK SLOTS, Build Deck and the duel's chest open it with no host
+action, so it plays from the file like everything else. While a recording or a
+play runs the screen reads the pads the recorder gave the game at the last
+VBlank (`Recorder_DeckScreenPad`: the same bits the `I` lines hold, a control
+client's pad and the Japanese buttons layout included), and ignores the
+mouse's hover and clicks; it never reads the keys, the controllers or the
+mouse of whoever is watching. Esc and Android's Back, which close the list
+outside one, do nothing to it then (they are no pad bits): Circle leaves it.
+Outside a recording or a play it reads the
+controller as before. `player_replay_test.py` records an answer to the list
+in Build Deck and plays it back untouched and with the viewer pressing.
 
 Not checked yet (the next part, PR 2): the settings that change the game
 (Card drops, Use deck slots, the cheats' settings, ...) are played with the

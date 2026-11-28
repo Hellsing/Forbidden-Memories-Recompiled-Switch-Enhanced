@@ -58,6 +58,34 @@ int main(void)
     assert(Settings_Get(SET_FPS) == -1);
     Settings_Set(SET_FPS, 144);
     assert(Settings_Get(SET_FPS) == 144);
+    /* The settings as one line of key=value words (a crash report's fact and a replay's F line): every key
+     * with a value, whole, whatever the length; a short buffer is cut but told how long the line is. */
+    {
+        size_t length = Settings_Line(NULL, 0), words = 0, keyed = 0;
+        char *line = malloc(length + 1), *at, small[12];
+        int id;
+        assert(line && length > 100);
+        assert(Settings_Line(line, length + 1) == length && strlen(line) == length);
+        for (id = 0; id < SET_COUNT; id++) {
+            char word[80];
+            const char *key = Settings_Key((SettingId)id);
+            if (!key) continue;
+            keyed++;
+            snprintf(word, sizeof(word), "%s=%d", key, Settings_Get((SettingId)id));
+            /* "volume=100" is also the end of "music_volume=100": a word is a whole one. */
+            for (at = strstr(line, word); at && !((at == line || at[-1] == ' ') && (at[strlen(word)] == ' ' || !at[strlen(word)]));)
+                at = strstr(at + 1, word);
+            assert(at);
+        }
+        for (at = line; *at; at++) words += at == line || at[-1] == ' ';
+        assert(words == keyed && !strstr(line, "  ") && line[length - 1] != ' ');
+        assert(Settings_Line(small, sizeof(small)) == length && strlen(small) == sizeof(small) - 1 &&
+               !memcmp(small, line, sizeof(small) - 1));
+        small[0] = 'x';
+        assert(Settings_Line(small, 1) == length && small[0] == '\0');
+        assert(Settings_Line(NULL, 0) == length);
+        free(line);
+    }
     Settings_Set(SET_SFX_VOLUME, 65);
     assert(Settings_Save());
     assert(contains(path, "master_volume=40\n"));

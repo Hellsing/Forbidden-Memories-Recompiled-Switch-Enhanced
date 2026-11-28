@@ -18,7 +18,7 @@ void Monitor_Modal(int on)
 }
 void Monitor_Fact(const char *key, const char *format, ...)
 {
-    char value[1024], facts[MONITOR_FACTS_SIZE];
+    char value[MONITOR_FACTS_SIZE], facts[MONITOR_FACTS_SIZE]; /* a value the block cannot hold is cut at its end */
     const char *at = darwin_shared.facts;
     size_t used = 0, key_length = strlen(key);
     va_list args;
@@ -35,7 +35,13 @@ void Monitor_Fact(const char *key, const char *format, ...)
         }
         at += length;
     }
-    snprintf(facts + used, sizeof(facts) - used, "%s: %s\n", key, value);
+    used += (size_t)snprintf(facts + used, sizeof(facts) - used, "%s: %s\n", key, value);
+    if (used >= sizeof(facts)) {
+        /* Cut (the block holds 4096 bytes for every fact): said, and still a whole line, so the next fact starts on its own. */
+        fprintf(stderr, "memories-pc: monitor: the facts are full (%d bytes): \"%s\" is cut\n", MONITOR_FACTS_SIZE, key);
+        facts[sizeof(facts) - 2] = '\n';
+        facts[sizeof(facts) - 1] = '\0';
+    }
     __atomic_add_fetch(&darwin_shared.facts_sequence, 1, __ATOMIC_SEQ_CST);
     memcpy(darwin_shared.facts, facts, strlen(facts) + 1);
     __atomic_add_fetch(&darwin_shared.facts_sequence, 1, __ATOMIC_SEQ_CST);
@@ -151,7 +157,7 @@ void Monitor_Modal(int on)
 
 void Monitor_Fact(const char *key, const char *format, ...)
 {
-    char value[1024], rebuilt[MONITOR_FACTS_SIZE];
+    char value[MONITOR_FACTS_SIZE], rebuilt[MONITOR_FACTS_SIZE];
     size_t key_length = strlen(key), used = 0;
     const char *at = shared->facts;
     char *scan;
@@ -173,7 +179,12 @@ void Monitor_Fact(const char *key, const char *format, ...)
         at += length;
     }
     used += (size_t)snprintf(rebuilt + used, sizeof(rebuilt) - used, "%s: %s\n", key, value);
-    if (used >= sizeof(rebuilt)) used = sizeof(rebuilt) - 1;
+    if (used >= sizeof(rebuilt)) {
+        /* The block holds the facts of every report and every recording: a fact that does not fit is cut, and said. */
+        fprintf(stderr, "memories-pc: monitor: the facts are full (%d bytes): \"%s\" is cut\n", MONITOR_FACTS_SIZE, key);
+        used = sizeof(rebuilt) - 1;
+        rebuilt[used - 1] = '\n'; /* still a whole line: the next fact starts on its own */
+    }
     rebuilt[used] = '\0';
     __atomic_add_fetch(&shared->facts_sequence, 1, __ATOMIC_SEQ_CST);
     memcpy(shared->facts, rebuilt, used + 1);

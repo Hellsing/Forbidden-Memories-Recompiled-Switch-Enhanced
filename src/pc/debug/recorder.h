@@ -75,6 +75,14 @@ void Recorder_Pads(uint16_t bits[2], uint16_t fixed[2], int *pad2_connected);
 /* A mod's host->pad: while playing, the bits the last VBlank was given
  * (what the live pad read between two VBlanks when recorded); else `live`. */
 uint16_t Recorder_HostPad(int port, uint16_t live);
+/* The deck slot screen's pad (deck_menu.c), pad 1: while a recording or a
+ * play runs, 1 with the bits and the Japanese-buttons-exempt part the last
+ * VBlank was given by Recorder_Pads, which are what the I lines hold, so
+ * the screen answers a recording's pads and not the viewer's keys; the
+ * screen then ignores the pointer too. Nothing at all (0 bits) until the
+ * start state is in, as the game gets. Otherwise 0, and the screen reads
+ * the controller itself. */
+int Recorder_DeckScreenPad(uint16_t *bits, uint16_t *fixed);
 /* The end of VSync(0), with the presented frame count. */
 void Recorder_Point(unsigned frame);
 /* A control client's poke or jump, done at the point Recorder_Point just

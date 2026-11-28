@@ -18,6 +18,9 @@ void DeckMenu_Request(void);
 /* Esc while it is open closes it instead of the game. */
 int DeckMenu_Active(void);
 void DeckMenu_Close(void);
+/* The window's Esc and Android's Back: Close, except while a replay is recorded or played, when the list
+ * is left with the pad's Circle (a recording holds pad bits, not keys). */
+void DeckMenu_HostClose(void);
 /* Whether the game's pads read as released: while the screen is open, and
  * until the buttons that closed it are let go. */
 int DeckMenu_HoldsPads(void);
