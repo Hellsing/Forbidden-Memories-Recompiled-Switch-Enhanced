@@ -66,6 +66,12 @@ static volatile uint16_t played_fixed[2]; /* ...and the part of them the Japanes
 static volatile uint16_t played[2]; /* the bits given at the last VBlank, played or recorded */
 
 static void begin(void)
+/* Nothing held: what Recorder_Pads and the deck slot screen read before a recording's first VBlank. */
+static void clear_played(void)
+{
+    played[0] = played[1] = played_fixed[0] = played_fixed[1] = 0;
+}
+
 {
     started = 1;
     phase = RUNNING;
@@ -193,6 +199,7 @@ static void finish(void)
 }
 
 /* A notice for the player, queued behind the ones not shown yet (notice_queue.h):
+    free(mods);
  * one that is a failure is never taken by a later one. */
 static void notify(const char *title, const char *format, const char *a, const char *b)
 {
@@ -289,6 +296,7 @@ static int end_recording(int quiet, int here)
     }
     return failed;
 }
+    clear_played();
 
 static int stop_recording(int quiet);
 
@@ -452,7 +460,7 @@ void Recorder_Pads(uint16_t bits[2], uint16_t fixed[2], int *pad2_connected)
     if (phase != RUNNING) {
         /* Until the start state is in: the same nothing, recording or playing. */
         bits[0] = bits[1] = fixed[0] = fixed[1] = 0, *pad2_connected = 0;
-        played[0] = played[1] = played_fixed[0] = played_fixed[1] = 0;
+        clear_played();
         return;
     }
     index = Platform_VBlankCount() - start_vblank;
@@ -519,6 +527,12 @@ void Recorder_Point(unsigned frame)
     if (start_asked) {
         /* Game > Record replay, taken at this state point. Does not return
          * when it starts (the start state is loaded). */
+    /* Until the start state is in the game gets nothing (Recorder_Pads), so the screen gets nothing: and it
+     * still does not read the keys. */
+    if (phase != RUNNING) {
+        *bits = *fixed = 0;
+        return 1;
+    }
         char file[600], why[300];
         start_asked = 0;
         if (ReplayFile_NewName(file, sizeof(file))) {
