@@ -53,6 +53,23 @@ Headless, on the virtual clock, with SDL's dummy sound:
      read the live keys and mouse, which a play replaces for everything else
      (libetc.c run_vblank), and the viewer's Cross closed the list early.
 
+  9. A replay plays with the settings it was recorded with (Recorder_Prepare,
+     Settings_Override): recorded from boot with Card drops, Japanese buttons
+     and Card browse set, it plays frame for frame for a viewer whose settings
+     have none of them, beats an environment variable of the viewer's with one
+     line, leaves the viewer's settings.txt and progress byte for byte as they
+     were, and the same pads on the viewer's settings are another game. A host
+     action that ends the play gives the viewer's settings back, with no
+     restart.
+ 10. A game setting changed while recording ends the recording, with the
+     notice; the volume does not.
+ 11. audio_interpolation (a host setting) recorded at 0 and played at 1 gives
+     every frame and the RAM at every checkpoint the same.
+ 12. The markers are taken in Recorder_Prepare with their rules: 100 s old is
+     an order, 130 s old is dropped; the from-boot target's own folder is not
+     swept as a leftover. A replay of the real-time clock, or of a newer
+     format, is refused.
+
 What this does not cover. MEMORIES_PLAY is the environment's way into the
 same unpack, progress folder and playback that File > Play replay... reaches
 through replays/next.txt (and the restart it makes); the test reaches it only
@@ -101,11 +118,11 @@ def save_timeline() -> str:
     return ",".join(opening + [f"{f}:{b}" for f, b in sorted(events)])
 
 
-def environment(user: Path, **extra: str) -> dict[str, str]:
+def environment(user: Path, settings_text: str = SETTINGS, **extra: str) -> dict[str, str]:
     env = {key: value for key, value in os.environ.items() if not key.startswith("MEMORIES_")}
     user.mkdir(parents=True, exist_ok=True)
     settings = user.parent / f"{user.name}-settings.txt"
-    settings.write_text(SETTINGS, encoding="utf-8")
+    settings.write_text(settings_text, encoding="utf-8")
     env.update(MEMORIES_DISC=DISC, MEMORIES_HEADLESS="1", MEMORIES_DETERMINISTIC="1", SDL_AUDIODRIVER="dummy",
                MEMORIES_NO_GAMEPAD="1", MEMORIES_NO_UPDATE_CHECK="1", MEMORIES_WATCHDOG="0",
                MEMORIES_SHOW_HUD="0", MEMORIES_USER_DIR=str(user), MEMORIES_SETTINGS=str(settings))
@@ -228,7 +245,7 @@ def stale_markers(work: Path) -> None:
     log = work / "stale.log"
     text = run_game(environment(user, MEMORIES_DUMP_FRAME="120", MEMORIES_DUMP_PATH=str(work / "stale.ppm")), log)
     assert text.count("is a leftover") == 2, f"the leftovers were not dropped and said so; see {log}"
-    # ...and to the player, not only to the log: each refusal is a notice (Recorder_Init).
+    # ...and to the player, not only to the log: each refusal is a notice (Recorder_Prepare).
     assert text.count("was too old to be honoured") == 2, f"the player was not told of the leftovers; see {log}"
     for name in ("next-record.txt", "next.txt"):
         assert not (user / "replays" / name).exists(), f"{name} was not removed"
@@ -328,21 +345,22 @@ def settings_whole(lines: list[str], meta: dict) -> None:
     assert meta["header"]["settings"] == words, "replay.json's settings are not the recording's"
 
 
-def record_from_boot_item(work: Path) -> Path:
-    """The control channel's `record_boot`, from a game that is well into its run."""
-    file = work / "boot-item.yfmreplay"
-    user = work / "boot-item-player"
+def record_from_boot_item(work: Path, tag: str = "boot-item", game_settings: dict | None = None) -> Path:
+    """The control channel's `record_boot`, from a game that is well into its run, with `game_settings` (by
+    key) in the player's settings.txt: the restarted game reads them and records them."""
+    file = work / f"{tag}.yfmreplay"
+    user = work / f"{tag}-player"
     (user / "decks").mkdir(parents=True)
     (user / "decks/DEADBEEF.txt").write_text("player_replay_test\n")
     presses = "700:0008,706:0000,800:4000,806:0000,950:4000,956:0000"
     # The restarted game has the old one's environment (a restart keeps it, MEMORIES_CONTROL aside): it
     # replays these presses from its first frame and ends, closing the recording, at frame 1500.
-    game = yfm_control.Game(EXE, out=work / "boot-item", env={"MEMORIES_INPUT": presses,
-                                                              "MEMORIES_USER_DIR": str(user),
-                                                              "MEMORIES_DUMP_FRAME": "1500",
-                                                              "MEMORIES_DUMP_PATH": str(work / "boot-item.ppm"),
-                                                              "SDL_AUDIODRIVER": "dummy"},
-                            settings={"mod.3d-monsters": 0, "mod.hand-camera": 0})
+    game = yfm_control.Game(EXE, out=work / tag, env={"MEMORIES_INPUT": presses,
+                                                      "MEMORIES_USER_DIR": str(user),
+                                                      "MEMORIES_DUMP_FRAME": "1500",
+                                                      "MEMORIES_DUMP_PATH": str(work / f"{tag}.ppm"),
+                                                      "SDL_AUDIODRIVER": "dummy"},
+                            settings={"mod.3d-monsters": 0, "mod.hand-camera": 0, **(game_settings or {})})
     try:
         game.wait_until(lambda g: g.info()["frame"] >= 1000, 3000, what="frame 1000")
         try:
@@ -644,6 +662,228 @@ def refuse_damaged_state(work: Path, file: Path) -> None:
     print("player_replay_test: a replay whose start state does not load is stopped")
 
 
+GAME_SETTINGS = {"card_drops": 3, "jp_buttons": 1, "card_browse": 1}   # not the defaults (1, 0, 0)
+
+
+def settings_words(lines: list[str]) -> dict[str, str]:
+    line = next(line for line in lines if line.startswith("F settings: "))
+    return dict(word.split("=", 1) for word in line[len("F settings: "):].split())
+
+
+def recorded_settings(file: Path) -> dict[str, str]:
+    with zipfile.ZipFile(file) as archive:
+        return settings_words(archive.read("recording.txt").decode().splitlines())
+
+
+def settings_follow_the_replay(work: Path) -> Path:
+    """A replay plays with the settings it was recorded with, never with the viewer's, and never writes the
+    viewer's (Recorder_Prepare, Settings_Override). Recorded from boot with Card drops 3, Japanese buttons and
+    Card browse on, played by a viewer whose settings.txt has none of it (and whose environment says Card drops
+    5, which the replay beats, with a line on stderr): every frame as recorded, the viewer's settings.txt and
+    progress byte for byte as they were. The same recording as a plain recording (MEMORIES_PLAY of its
+    recording.txt: the agents' way, with no settings of its own) played with the viewer's settings is another
+    game: the settings are what the test is about."""
+    file = record_from_boot_item(work, "settings-boot", GAME_SETTINGS)
+    words = recorded_settings(file)
+    assert {key: words[key] for key in GAME_SETTINGS} == {key: str(value) for key, value in GAME_SETTINGS.items()}, words
+    user = work / "settings-viewer"
+    (user / "saves").mkdir(parents=True)
+    (user / "saves/slot05.sav").write_bytes(bytes(range(256)) * 32)
+    before = progress_digest(user)
+    played = work / "settings-played.txt"
+    env = environment(user, MEMORIES_PLAY=str(file), MEMORIES_RECORD=str(played), MEMORIES_CARD_DROPS="5")
+    settings_file = Path(env["MEMORIES_SETTINGS"])
+    settings_before = settings_file.read_bytes()
+    text = run_game(env, work / "settings-play.log")
+    assert "replay: playing" in text, f"the replay did not play; see {work / 'settings-play.log'}"
+    assert "16 game settings follow the recording" in text, "the replay's settings were not laid over the player's"
+    assert "the replay's card_drops=3 wins over the variable MEMORIES_CARD_DROPS=5" in text, "the variable was not told"
+    assert text.count("wins over the variable") == 1, "told more than once"
+    assert settings_file.read_bytes() == settings_before, "the play wrote the viewer's settings.txt"
+    assert before == progress_digest(user), "the play changed the viewer's saves"
+    in_play = settings_words(played.read_text(encoding="utf-8").splitlines())
+    assert {key: in_play[key] for key in GAME_SETTINGS} == {key: str(value) for key, value in GAME_SETTINGS.items()}, \
+        f"the play ran with {in_play}"
+    assert checked(file, played, "settings from the replay, viewer's at the defaults") > 500
+    # The control: the same pads on the viewer's settings (the file as a plain recording, which lays nothing
+    # over them) are not the same game, so the frames above are the settings' doing.
+    plain = work / "settings-plain.txt"
+    with zipfile.ZipFile(file) as archive:
+        plain.write_bytes(archive.read("recording.txt"))
+    plain_played = work / "settings-plain-played.txt"
+    text = run_game(environment(work / "settings-plain-user", MEMORIES_PLAY=str(plain), MEMORIES_RECORD=str(plain_played)),
+                    work / "settings-plain.log")
+    assert "game settings follow" not in text
+    assert not replay.check(replay.Replay(file), plain_played), \
+        "the pads played on the viewer's settings gave the same frames: this recording says nothing about the settings"
+    print("player_replay_test: the replay's game settings are the play's, the viewer's files are as they were")
+    return file
+
+
+def replay_stop_gives_the_settings_back(work: Path, file: Path) -> None:
+    """A host action ends a play and the game goes on in this process (a restart is the player's to ask for):
+    the replay's settings go, the viewer's own come back, with no restart."""
+    user = work / "stopped-viewer"
+    game = yfm_control.Game(EXE, out=work / "stopped", env={"MEMORIES_PLAY": str(file), "MEMORIES_USER_DIR": str(user),
+                                                           "SDL_AUDIODRIVER": "dummy"},
+                            settings={"mod.3d-monsters": 0, "mod.hand-camera": 0})
+    try:
+        game.step(300)
+        log = (work / "stopped" / "game.log").read_text(encoding="utf-8", errors="replace")
+        assert "16 game settings follow the recording" in log and "player's own game settings are back" not in log, log[-400:]
+        try:
+            game.command(f"load {work / 'no-such.state'}")
+            raise AssertionError("a state that is not there was loaded")
+        except yfm_control.ControlError:
+            pass
+        game.step(5)
+        log = (work / "stopped" / "game.log").read_text(encoding="utf-8", errors="replace")
+        assert re.search(r"the replay is over: the player's own game settings are back \(16\)", log), log[-600:]
+        assert "Load state" in log or "ended the replay" in log
+        game.quit()
+    finally:
+        game.close()
+    print("player_replay_test: a play ended by a host action gave the viewer's settings back")
+
+
+def setting_change_ends_the_recording(work: Path) -> None:
+    """A game setting changed while recording is not in the file, so the recording ends before it, with the
+    notice (Recorder_HostAction); a host's setting (the volume) is not the game's and changes nothing. The
+    menu has no window to click in a headless run, so MEMORIES_REPLAY_SET_AT=<VBlank>:<key>=<value> sets it at
+    the first safe point from that VBlank of the recording, as the menu would between two frames."""
+    for key, value, ends in (("card_drops", 7, True), ("jp_buttons", 1, True), ("aspect", 2, True),
+                             ("master_volume", 50, False)):
+        file = work / f"set-{key}.yfmreplay"
+        game = yfm_control.Game(EXE, out=work / f"set-{key}", env={"MEMORIES_USER_DIR": str(work / f"set-{key}-user"),
+                                                                  "SDL_AUDIODRIVER": "dummy",
+                                                                  "MEMORIES_REPLAY_SET_AT": f"60:{key}={value}"},
+                                settings={"mod.3d-monsters": 0, "mod.hand-camera": 0})
+        try:
+            game.wait_until(lambda g: g.info()["frame"] >= 600, 3000, what="frame 600")
+            start_recording(game, file)
+            game.step(150)
+            if ends:
+                try:
+                    game.command("record stop")
+                    raise AssertionError(f"{key}: the recording was still running after the change")
+                except yfm_control.ControlError as stopped:
+                    assert "not recording" in str(stopped), stopped
+            else:
+                game.command("record stop")
+            game.step(2)
+            game.quit()
+        finally:
+            game.close()
+        log = (work / f"set-{key}" / "game.log").read_text(encoding="utf-8", errors="replace")
+        lines = whole_replay(file)
+        length = int(lines[-1].split()[1])
+        if ends:
+            assert f"A game setting ({key}) is not part of a replay" in log, f"{key}: no notice; see {work / f'set-{key}'}"
+            assert 60 <= length < 100, f"{key}: the recording ends at VBlank {length}, not where the setting changed"
+        else:
+            assert "is not part of a replay" not in log, f"{key}: a host setting ended the recording"
+            assert length >= 140, f"{key}: the recording is {length} VBlanks"
+    print("player_replay_test: a game setting changed mid-recording ends the recording; the volume does not")
+
+
+def audio_interpolation_is_the_viewers(work: Path) -> None:
+    """audio_interpolation is a host setting (settings.c, Settings_InReplay): a play uses the viewer's. The guest
+    must therefore read nothing derived from it: the opening of the campaign (the logos, the movie, the title and
+    the first cutscenes, with its music and voices), recorded at 0 and played at 1, gives every frame hash and
+    the guest's RAM at every checkpoint the same."""
+    presses = ",".join(part for part in inputs().split(",") if int(part.split(":")[0]) <= 4906)
+    recording, played = work / "audio-0.txt", work / "audio-1.txt"
+    common = {"MEMORIES_INPUT": presses, "MEMORIES_DUMP_FRAME": "4950", "MEMORIES_RECORD_STATES": "1000"}
+    run_game(environment(work / "audio-0-user", SETTINGS + "audio_interpolation=0" + chr(10), MEMORIES_RECORD=str(recording),
+                         MEMORIES_DUMP_PATH=str(work / "audio-0.ppm"), **common), work / "audio-0.log")
+    folder = work / "audio-replay"
+    replay.package_recording(folder, recording, None, 1, None, "player_replay_test")
+    run_game(environment(work / "audio-1-user", SETTINGS + "audio_interpolation=1" + chr(10), MEMORIES_PLAY=str(recording),
+                         MEMORIES_RECORD=str(played), MEMORIES_DUMP_PATH=str(work / "audio-1.ppm"),
+                         MEMORIES_RECORD_STATES="1000"), work / "audio-1.log")
+    assert settings_words(recording.read_text(encoding="utf-8").splitlines())["audio_interpolation"] == "0"
+    assert settings_words(played.read_text(encoding="utf-8").splitlines())["audio_interpolation"] == "1"
+    assert len(replay.parse(played)["S"]) >= 4, "no RAM checkpoints were taken"
+    assert checked(folder, played, "audio_interpolation 0 recorded, 1 played") > 3000
+
+
+def markers_are_taken_early(work: Path, file: Path) -> None:
+    """The markers are taken by Recorder_Prepare (before the window opens) with every rule they had at
+    Recorder_Init (where they were taken before): a marker made 100 s ago is still an order (the limit is 120 s) and starts the play, the
+    replay's settings and all; one made 130 s ago is dropped with its notice, removed, and plays nothing; the
+    from-boot target's own `.parts` is kept for its recording to take over (ReplayFile_RemoveLeftovers is told
+    the name Prepare took) while another leftover of the same age is removed."""
+    user = work / "marker-user"
+    (user / "replays").mkdir(parents=True)
+    # Bytes, not text: a marker's stamp line ends in a bare newline, which Windows' text mode would not write.
+    (user / "replays/next.txt").write_bytes(f"{int(time.time()) - 100}\n{file}\n".encode())
+    played = work / "marker-played.txt"
+    text = run_game(environment(user, MEMORIES_RECORD=str(played)), work / "marker-play.log")
+    assert "replay: playing" in text and "16 game settings follow the recording" in text, \
+        f"a marker made 100 s ago was not played; see {work / 'marker-play.log'}"
+    assert not (user / "replays/next.txt").exists(), "the marker was not removed"
+    assert checked(file, played, "played through replays/next.txt") > 500
+    user = work / "marker-late-user"
+    (user / "replays").mkdir(parents=True)
+    (user / "replays/next.txt").write_bytes(f"{int(time.time()) - 130}\n{file}\n".encode())
+    text = run_game(environment(user, MEMORIES_DUMP_FRAME="120", MEMORIES_DUMP_PATH=str(work / "marker-late.ppm")),
+                    work / "marker-late.log")
+    assert text.count("is a leftover") == 1 and "replay: playing" not in text, "a marker made 130 s ago was obeyed"
+    assert not (user / "replays/next.txt").exists(), "the stale marker was not removed"
+    # The from-boot target's folder is its own; another recording's, as old, is a leftover.
+    user = work / "marker-boot-user"
+    replays = user / "replays"
+    target = replays / "target.yfmreplay"
+    old = time.time() - 7200
+    for name in ("target.yfmreplay.parts", "other.yfmreplay.parts"):
+        (replays / name).mkdir(parents=True)
+        (replays / name / "recording.txt").write_text("I 0 0000 0000 0000 0000 0" + chr(10))
+        os.utime(replays / name / "recording.txt", (old, old))
+        os.utime(replays / name, (old, old))
+    (replays / "next-record.txt").write_bytes(f"{int(time.time()) - 100}\n{target}\n".encode())
+    text = run_game(environment(user, MEMORIES_DUMP_FRAME="300", MEMORIES_DUMP_PATH=str(work / "marker-boot.ppm")),
+                    work / "marker-boot.log")
+    assert "recording to" in text and "from boot" in text, f"a marker made 100 s ago did not record; see {work / 'marker-boot.log'}"
+    assert "other.yfmreplay.parts, left by a recording that was never packed" in text, "the other leftover stayed"
+    assert "target.yfmreplay.parts, left by" not in text, "the leftover sweep took the from-boot target's own folder"
+    assert not (replays / "next-record.txt").exists(), "the marker was not removed"
+    assert not (replays / "other.yfmreplay.parts").exists()
+    deadline = time.monotonic() + 60
+    while not target.is_file() and time.monotonic() < deadline:
+        time.sleep(0.2)
+    whole_replay_from_boot(target)
+    print("player_replay_test: markers taken early: 100 s old honoured, 130 s old dropped, the from-boot target kept")
+
+
+def whole_replay_from_boot(file: Path) -> None:
+    with zipfile.ZipFile(file) as archive:
+        assert archive.testzip() is None, f"{file} is damaged"
+        lines = archive.read("recording.txt").decode().splitlines()
+    assert "start boot" in lines[:3] and lines[-1].startswith("E "), lines[:3] + lines[-2:]
+
+
+def refuse_real_clock_and_newer_format(work: Path, file: Path) -> None:
+    """A play needs the virtual clock, and a format this game knows: a file recorded on the real-time clock, or
+    by a newer format, is refused with a notice before anything is laid over the viewer's settings."""
+    def real(data: bytes) -> bytes:
+        text = data.decode()
+        assert "F clock: virtual" in text
+        return text.replace("F clock: virtual", "F clock: real").encode()
+
+    def newer(data: bytes) -> bytes:
+        text = data.decode()
+        assert text.startswith("yfm-recording 1")
+        return ("yfm-recording 2" + text[len("yfm-recording 1"):]).encode()
+
+    for name, change, words in (("real", real, "real-time clock"), ("newer", newer, "newer version of the game")):
+        altered_file = altered(file, work / f"refused-{name}.yfmreplay", "recording.txt", change)
+        text = run_game(environment(work / f"refused-{name}-user", MEMORIES_PLAY=str(altered_file), MEMORIES_DUMP_FRAME="120",
+                                    MEMORIES_DUMP_PATH=str(work / f"refused-{name}.ppm")), work / f"refused-{name}.log")
+        assert "Replay not played" in text and words in text, f"{name}: not refused with a notice; see {work / f'refused-{name}.log'}"
+        assert "replay: playing" not in text and "game settings follow" not in text, f"{name}: it played"
+    print("player_replay_test: a replay on the real-time clock, or of a newer format, is refused")
+
+
 def main() -> int:
     if not EXE.is_file() or not DISC or not Path(DISC).is_file():
         print("player_replay_test: skipped (needs the game and MEMORIES_DISC)")
@@ -661,6 +901,12 @@ def main() -> int:
         refuse_commands(work, file)
         refuse_damaged_state(work, file)
         stale_markers(work)
+        settings_file = settings_follow_the_replay(work)
+        replay_stop_gives_the_settings_back(work, settings_file)
+        setting_change_ends_the_recording(work)
+        audio_interpolation_is_the_viewers(work)
+        markers_are_taken_early(work, settings_file)
+        refuse_real_clock_and_newer_format(work, boot_file)
     except BaseException:
         print(f"player_replay_test: kept {work}")
         raise

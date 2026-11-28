@@ -116,9 +116,11 @@ int Settings_IdForKey(const char *key);
  * in this process: every setting is the player's again, as they would be without the replay, and the
  * observers are told of each that changed. Returns how many there were. */
 int Settings_InReplay(SettingId id);
-void Settings_Override(SettingId id, int value);
 int Settings_Overridden(SettingId id);
+#ifndef MEMORIES_MOD /* the port's alone: a mod may not hold the viewer's game to a value (tools/pc/build_config.py) */
+void Settings_Override(SettingId id, int value);
 int Settings_DropOverrides(void);
+#endif
 /* Every fixed setting that has a key as "key=value" words, one space apart, in
  * id order: what a crash report's `settings` fact and a replay's `F settings:`
  * line say. Like snprintf: the length the whole line needs (without its NUL),

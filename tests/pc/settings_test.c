@@ -72,7 +72,8 @@ static void overrides(const char *path)
     Settings_Override(SET_ASPECT, 2);
     Settings_Override(SET_JP_BUTTONS, 0);    /* the same as the player's: nothing to tell */
     assert(Settings_Get(SET_CARD_DROPS) == 7 && Settings_Get(SET_CARD_BROWSE) == 1 && Settings_Get(SET_ASPECT) == 2);
-    assert(told == 3 && Settings_Overridden(SET_JP_BUTTONS) && !Settings_Overridden(SET_HD_TEXT));
+    assert(told == 3 && told_id == SET_ASPECT && told_value == 2);   /* the last to change, with its value */
+    assert(Settings_Overridden(SET_JP_BUTTONS) && !Settings_Overridden(SET_HD_TEXT));
     Settings_Override(SET_CARD_DROPS, 500);  /* clamped to the setting's range, as a Set is */
     assert(Settings_Get(SET_CARD_DROPS) == 99);
     Settings_Override(SET_CARD_DROPS, 7);
@@ -101,7 +102,8 @@ static void overrides(const char *path)
     told = 0;
     assert(Settings_DropOverrides() == 4);
     assert(Settings_Get(SET_CARD_DROPS) == 3 && Settings_Get(SET_CARD_BROWSE) == 0 && Settings_Get(SET_ASPECT) == 0);
-    assert(told == 3 && !Settings_Overridden(SET_CARD_DROPS) && !Settings_Overridden(SET_JP_BUTTONS));
+    assert(told == 3 && told_id == SET_CARD_BROWSE && told_value == 0);   /* the last, by id */
+    assert(!Settings_Overridden(SET_CARD_DROPS) && !Settings_Overridden(SET_JP_BUTTONS));
     assert(Settings_DropOverrides() == 0);
     Settings_Set(SET_CARD_DROPS, 4);
     assert(Settings_Get(SET_CARD_DROPS) == 4 && Settings_Save());

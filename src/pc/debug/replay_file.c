@@ -847,7 +847,7 @@ static int set_marker(const char *marker, const char *file)
 /* A restart starts the game within seconds, a slow disk or an antivirus scan
  * within a minute or two. A marker older than this is the leftover of a
  * restart that never came (the monitor's start_game failed, or the new
- * process died before Recorder_Init): not an order any more. The clock may
+ * process died before Recorder_Prepare): not an order any more. The clock may
  * also have been set back between the Set and the Take (a time sync, summer
  * time does not count: it is the epoch): a marker from the future by up to
  * MARKER_SKEW_SECONDS is still the order it was. */

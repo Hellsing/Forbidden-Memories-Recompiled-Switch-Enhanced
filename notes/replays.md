@@ -76,7 +76,7 @@ drops what is not saved; File > Play replay... asks the same once its file is
 chosen.
 The restart is the one that item uses (`Platform_RestartGame`); the name of
 the new file is left in `replays/next-record.txt`, as Play replay leaves its
-file's in `next.txt`, and the next start takes it (`Recorder_Init`) and
+file's in `next.txt`, and the next start takes it (`Recorder_Prepare`) and
 records from the first VSync, on the virtual clock from frame 0. A marker is
 two lines, the time it was made and the file, and is an order only while
 fresh (under 120 s, so a slow start or a scan still counts; a clock set back
@@ -89,9 +89,18 @@ honoured, so a later ordinary start does not record or play by itself
 start, `MEMORIES_PLAY` or not, so none waits for a later one. One that was
 there and was dropped is told to the player too (a notice, as the other
 refusals are): they asked, and nothing happened. The markers are taken in
-`Recorder_Init` and not earlier in `main()`: that keeps the age that of the
-whole startup, and a take in `main()` would meet the Windows monitor
-process, which must leave it to the game. When the restart itself fails,
+`Recorder_Prepare`, which `main()` calls after `Monitor_Main` returned and
+before the window opens (it was `Recorder_Init`, at the game's
+`ResetCallback`, before the replay's settings had to be known: the take
+moved with the read, and still ends up in the game's own process, so the
+Windows monitor, which never gets that far, never takes one). Every rule
+above is unchanged: the 120 s freshness counts the start's whole age (a take
+sooner only shortens it), a stale one is dropped with its notice, and the
+sweep of what a game that did not finish left (`ReplayFile_RemoveLeftovers`,
+still in `Recorder_Init`) is still told the name the take got, so it leaves
+the from-boot target's own folder alone. `player_replay_test.py`
+(`markers_are_taken_early`) checks the 100 s and 130 s cases and that
+folder. When the restart itself fails,
 the request is taken back (`ReplayFile_DropNextRecord`, `ReplayFile_DropNext`)
 and the player is told: the menu with a notice, the control channel by
 detaching (its `ok` went out before: a restart that works never returns,
@@ -234,6 +243,33 @@ from the first frame, and the game waits for the client at start, so a
 client that is late or has left does not turn the end into a pause a script
 waits on. The control channel has no play command.
 
+**A replay plays with the settings it was recorded with, never the viewer's.**
+It is read early, in `Recorder_Prepare` (`main()`, before `Platform_Open`
+loads the settings, applies the mods and builds the text): the recording's
+`F settings:` line gives every game and picture setting (the table below),
+and each is laid over the viewer's value (`Settings_Override`, settings.h).
+The override is **never saved**: `settings.txt` is written from the viewer's
+own values (`stored[]`), so a play, a crash in it, or a Game > Reload
+settings leaves the file as it was (a reload keeps the overrides:
+`Settings_Load` lays them over again). A `Settings_Set` on an overridden
+setting changes the viewer's value only (what is saved, and what the setting
+goes back to), not what the game sees. The replay also wins over a
+`MEMORIES_<KEY>` variable for these settings, with one line on stderr
+(`the replay's card_drops=3 wins over the variable MEMORIES_CARD_DROPS=5`).
+The language is one of them, applied before the text is built. The menu rows
+of an overridden setting are dimmed with "set by the replay" while it holds,
+and change nothing. The settings are the viewer's again, with no restart,
+when the replay stops driving the game and the game goes on in the same
+process (a host action ended it: `Recorder_HostAction`; its end came and the
+game paused; its start state did not load): `release_settings` drops the
+overrides, the rows light up and the picture follows. A restart (File > Stop
+replay) starts from the viewer's settings.txt anyway. A replay with no
+`F settings:` key for a setting (a file that predates it) leaves that setting
+the viewer's. Two files are refused with a notice before anything is laid
+over: one recorded on the real-time clock (`F clock: real`), whose frames
+came each at its own moment, and one whose first line is a newer
+`yfm-recording` format than 1.
+
 **A replay never writes the player's saves.** It is unpacked into the user
 folder's `replays/.playing/`, and for as long as the game runs its
 `progress/` copy is the player's progress (`Paths_SetProgressDir`, paths.h):
@@ -264,7 +300,10 @@ A `.yfmreplay` is the zip `tools/pc/replay.py` reads (format 1, kind
 `"progress": "progress"`), `recording.txt` (`recorder.h`'s lines, from
 `start state start.state`, or `start boot`), `start.state` (not in a
 recording from boot, whose `replay.json` says `"start": {"kind": "boot"}`) and
-`progress/` (the save slots and the memory card images, in both kinds). `replay.py play
+`progress/` (the save slots and the memory card images, in both kinds). The
+game reads three things of the recording's own header, and never `replay.json`
+(the two may disagree): the `yfm-recording` format number, `F clock:` and
+`F settings:`. Nothing was added to the format for the settings. `replay.py play
 file.yfmreplay --check` plays one headless and compares its frames; it puts
 the progress in the play's user folder.
 
@@ -273,8 +312,37 @@ the progress in the play's user folder.
 These end a recording before they happen, with a notice (the replay is kept
 up to there), and stop a replay that is playing: **Load state** (F7, the
 menu, the channel's `load`), **the deck slots** (F6, Game > Deck slots), **a
-cheat**, **Debug > Jump to** and Restart game, **turning a mod on or off**, and
-a control client's `poke` or `jump`. Save state (F5) is fine.
+cheat**, **a change to a game or picture setting** (below), **Debug > Jump
+to** and Restart game, **turning a mod on or off**, and a control client's
+`poke` or `jump`. Save state (F5) is fine.
+
+**Settings.** Every setting is in the recording's `F settings:` line, whole
+(`Settings_Line`). A play applies the ones that change what the game computes
+or reads, or what is in its RAM or VRAM, and leaves the host's to the viewer
+(`Settings_InReplay`, settings.c):
+
+| Class | Settings | A play uses |
+|---|---|---|
+| **G**, the game | `card_drops`, `deck_slots`, `cheat_life_points`, `cheat_show_hand`, `cheat_free_spending`, `card_browse`, `jp_buttons`, `language`, `library_all_cards`, `library_fold_variants`, `build_deck_fold_variants`, `card_passwords`, `opponent_name` | the replay's |
+| **P**, the picture | `aspect`, `duel_hud_edges`, `hd_text` (the guest's own objects move with the aspect, and HD text marks guest primitives) | the replay's |
+| **H**, the host | the window, the sound and its volumes, `audio_interpolation`, `speed`, `fps`, the GL picture's (`internal_scale`, `pgxp`, `xbr`, `msaa`, `filter`, `crt`, colour), the HUD's helpers, the updates | the viewer's |
+
+`audio_interpolation` was listed as H on the notes' word alone. It changes the
+samples the mixer writes, and the game's sound driver reads the SPU's
+registers, not its output: `player_replay_test.py`
+(`audio_interpolation_is_the_viewers`) records the opening of the campaign
+(its music and voices) at 0 and plays it at 1, and every frame hash and the
+RAM at every checkpoint are the same, so it stays H.
+
+A change to any G or P setting while recording ends the recording before it,
+as the cheats' do (`replay_breaker` in menu.c; and an observer of
+`Settings_Set` in the recorder for any other way a setting is set while
+recording). That is the fix for what used to
+happen: Card drops, Use deck slots, Japanese buttons and the rest changed
+in the middle were not recorded and did not end it, so the play parted at that
+point. (Recording them as events is the next part.) `MEMORIES_REPLAY_SET_AT=
+<VBlank>:<key>=<value>` is the tests' knob: it sets one at the first safe
+point from that VBlank of the recording (a headless run has no menu to click).
 
 The deck slot list the **game** opens itself is not one of these: the card
 shop's DECK SLOTS, Build Deck and the duel's chest open it with no host
@@ -289,13 +357,11 @@ Outside a recording or a play it reads the
 controller as before. `player_replay_test.py` records an answer to the list
 in Build Deck and plays it back untouched and with the viewer pressing.
 
-Not checked yet (the next part, PR 2): the settings that change the game
-(Card drops, Use deck slots, the cheats' settings, ...) are played with the
-player's own, not the replay's; the mods are not compared (a replay made
-with a mod played without it, or another version of it, parts company); a
-replay made by another build may not play the same. Nothing tells the player
-when a play has parted from its recording (the frame hashes are there for
-it). A mod's own stored data (`mod-data/`) is not copied.
+Not checked yet (the next parts of PR 2): the mods are not compared (a
+replay made with a mod played without it, or another version of it, parts
+company); a replay made by another build may not play the same. Nothing tells
+the player when a play has parted from its recording (the frame hashes are
+there for it). A mod's own stored data (`mod-data/`) is not copied.
 
 Not on Android yet: there are no menu items, and the phone's mixer stays
 on its own thread.
