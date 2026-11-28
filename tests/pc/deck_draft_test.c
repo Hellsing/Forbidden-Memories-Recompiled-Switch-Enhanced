@@ -193,11 +193,14 @@ int main(void)
         static BuildDeckTransitionState screen;
         int moves_before;
         enabled = 1; gBuildDeck_pState = &screen; D_8009B26C = 0x47; screen.state = 2;
+        workspace()->state.player_deck[0] = 1; /* a loaded game */
         menu.view = VIEW_LIST; menu.cursor = 0; menu.top = 0; hit.valid = 0; allowed = 1;
         pointer_click = 1; pointer_reads = 0; moves_before = menu.changes;
         DeckMenu_Poll(DECK_MENU_MAIN_LOOP);
+        assert(menu.view == VIEW_LIST && allowed);
         assert(pointer_reads == 0 && menu.changes == moves_before); /* a click is no pad in the file */
         recording = 0;
+        pad = pad_fixed = 0; /* the viewer's Circle would have backed out of the list outside a recording */
         DeckMenu_Poll(DECK_MENU_MAIN_LOOP);
         assert(pointer_reads == 1); /* outside a recording nothing changes */
         pointer_click = 0;
