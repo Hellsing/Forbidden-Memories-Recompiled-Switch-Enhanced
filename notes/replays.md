@@ -260,9 +260,20 @@ the progress in the play's user folder.
 
 These end a recording before they happen, with a notice (the replay is kept
 up to there), and stop a replay that is playing: **Load state** (F7, the
-menu, the channel's `load`), **the deck slots** (F6), **a cheat**, **Debug >
-Jump to** and Restart game, **turning a mod on or off**, and a control
-client's `poke` or `jump`. Save state (F5) is fine.
+menu, the channel's `load`), **the deck slots** (F6, Game > Deck slots), **a
+cheat**, **Debug > Jump to** and Restart game, **turning a mod on or off**, and
+a control client's `poke` or `jump`. Save state (F5) is fine.
+
+The deck slot list the **game** opens itself is not one of these: the card
+shop's DECK SLOTS, Build Deck and the duel's chest open it with no host
+action, so it plays from the file like everything else. While a recording or a
+play runs the screen reads the pads the recorder gave the game at the last
+VBlank (`Recorder_DeckScreenPad`: the same bits the `I` lines hold, a control
+client's pad and the Japanese buttons layout included), and ignores the
+mouse's hover and clicks; it never reads the keys, the controllers or the
+mouse of whoever is watching. Outside a recording or a play it reads the
+controller as before. `player_replay_test.py` records an answer to the list
+in Build Deck and plays it back untouched and with the viewer pressing.
 
 Not checked yet (the next part, PR 2): the settings that change the game
 (Card drops, Use deck slots, the cheats' settings, ...) are played with the

@@ -12,6 +12,7 @@
 #include "game/save_data.h"
 #include "game/build_deck_transition_state.h"
 #include "pc/cards/cards.h"
+#include "pc/debug/recorder.h"
 #include "pc/platform/paths.h"
 #include "pc/platform/platform.h"
 #include "pc/platform/settings.h"
@@ -456,10 +457,21 @@ static void choose(void)
 }
 
 /* The pad in the layout the game gets: View > Japanese buttons exchanges
- * Cross and Circle here too, so the slots confirm like the screen under them. */
+ * Cross and Circle here too, so the slots confirm like the screen under them.
+ * While a replay is recorded or played the bits are the ones the recorder
+ * gave the game at the last VBlank (what the I lines hold: the viewer's keys
+ * and a control client's pad when recording, the file's when playing), never
+ * the keys and the mouse now: the list is something the game opens (the
+ * shop, Build Deck, the duel's chest), so what it is answered with has to
+ * be in the file. */
 static unsigned pad_bits(void)
 {
-    return ButtonLayout_Apply(Platform_Pad(0), Platform_PadFixedBits(0), Settings_Get(SET_JP_BUTTONS));
+    uint16_t bits, fixed;
+    if (!Recorder_DeckScreenPad(&bits, &fixed)) {
+        bits = Platform_Pad(0);
+        fixed = Platform_PadFixedBits(0);
+    }
+    return ButtonLayout_Apply(bits, fixed, Settings_Get(SET_JP_BUTTONS));
 }
 
 static void show(void)
@@ -697,7 +709,10 @@ void DeckMenu_Poll(int where)
     }
     {
         int x, y, moved, clicked;
-        if (OverlayPointer_Read(&x, &y, &moved, &clicked)) pressed |= pointer_pad(x, y, moved, clicked);
+        uint16_t unused_bits, unused_fixed;
+        /* Not while a replay is recorded or played: a hover or a click is no pad in the file. */
+        if (!Recorder_DeckScreenPad(&unused_bits, &unused_fixed) && OverlayPointer_Read(&x, &y, &moved, &clicked))
+            pressed |= pointer_pad(x, y, moved, clicked);
     }
     press(pressed);
 }
