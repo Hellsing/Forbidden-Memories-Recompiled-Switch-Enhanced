@@ -44,6 +44,15 @@ Headless, on the virtual clock, with SDL's dummy sound:
      answers "err ... still being packed" and the file appears when the
      pack ends.
 
+  8. The deck slot screen the GAME opens (Build Deck with a forty-card deck,
+     deck_slots on by default) plays from the file's pads and nothing else:
+     a recording whose pads answer that screen plays back with every frame
+     hash the same with nobody at the keys, and again while the viewer's own
+     input (here MEMORIES_INPUT, a Cross pressed again and again) is pressing
+     the whole time. The screen once
+     read the live keys and mouse, which a play replaces for everything else
+     (libetc.c run_vblank), and the viewer's Cross closed the list early.
+
 What this does not cover. MEMORIES_PLAY is the environment's way into the
 same unpack, progress folder and playback that File > Play replay... reaches
 through replays/next.txt (and the restart it makes); the test reaches it only
@@ -61,6 +70,7 @@ import os
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -143,6 +153,46 @@ def from_boot(work: Path) -> None:
     run_game(environment(work / "boot-play-user", MEMORIES_PLAY=str(recording), MEMORIES_RECORD=str(played)),
              work / "boot-play.log")
     assert checked(folder, played, "from boot") > 500
+
+
+def deck_slots_from_the_game(work: Path) -> None:
+    """Build Deck, entered with a forty-card deck, opens the deck slot list (DeckMenu_BuildDeckEntry) and holds
+    the game there until the list is answered. The recording answers it with a control client's pad (Down)
+    and then a Cross (MEMORIES_INPUT, the keyboard's part of the same pads): the list closes and Build Deck
+    goes on. The play must give the list what the recording gave it and nothing else: here MEMORIES_INPUT
+    presses Cross again and again from the moment the list is open, which a screen that reads the live pad
+    takes for its own answer, long before the recorded one (and Build Deck's frames then move)."""
+    recording = work / "deck.txt"
+    cross = 900   # the recorded answer, in presented frames; the list opens at about frame 820
+    answer = f"{cross}:4000,{cross + 6}:0000"
+    game = yfm_control.Game(EXE, out=work / "deck", env={"MEMORIES_RECORD": str(recording), "MEMORIES_INPUT": answer,
+                                                         "SDL_AUDIODRIVER": "dummy"},
+                            settings={"mod.3d-monsters": 0, "mod.hand-camera": 0})
+    try:
+        game.step(900)   # the logos, the movie and the title
+        game.poke("gDuel_awPlayerDeck", struct.pack("<40H", *range(1, 41)))
+        game.poke("gLibrary_abCardChest", bytes([3]) * 722)
+        game.goto("build_deck")
+        game.step(120)   # the list is open, the game waits behind it
+        opened = game.info()["frame"]
+        game.press("down", hold=6, after=40)
+        assert game.info()["frame"] < cross - 10, f"the list opened too late ({opened}) for the recorded answer"
+        game.step(300)
+        game.quit()
+    finally:
+        game.close()
+    by_frame = {frame: value for (_, frame), value in replay.parse(recording)["H"].items()}
+    assert by_frame[opened + 20] != by_frame[max(by_frame)],         "the recording's Cross did not close the list: Build Deck never went on"
+    live = ",".join(f"{frame}:4000,{frame + 6}:0000" for frame in range(opened + 8, cross - 10, 12))
+    folder = work / "deck-replay"
+    replay.package_recording(folder, recording, None, 1, None, "player_replay_test")
+    # The play with nobody at the keys (the recorded Cross is in the file, not on this machine), then the same
+    # play with the viewer pressing.
+    for name, extra in (("untouched", {}), ("pressing", {"MEMORIES_INPUT": live})):
+        run_game(environment(work / f"deck-{name}-user", MEMORIES_PLAY=str(recording),
+                             MEMORIES_RECORD=str(work / f"deck-{name}.txt"), **extra), work / f"deck-{name}.log")
+        count = checked(folder, work / f"deck-{name}.txt", f"the deck slot list, viewer {name}")
+        assert count > 1000, count
 
 
 def stale_markers(work: Path) -> None:
@@ -569,6 +619,7 @@ def main() -> int:
         from_boot(work)
         boot_file = record_from_boot_item(work)
         play_from_boot_item(work, boot_file)
+        deck_slots_from_the_game(work)
         file = record_at_run_time(work)
         stop_at_once(work)
         stop_wait_runs_out(work)
