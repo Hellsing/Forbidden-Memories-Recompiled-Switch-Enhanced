@@ -264,7 +264,10 @@ build with the old combination; the eight smoke cases unchanged.
     the game, with the keyboard's and the controllers' and like
     `MEMORIES_INPUT`'s: the mods' `INPUT` hooks see them, the deck slot
     screen holds them back with the rest, and View > Japanese buttons does
-    not exchange them. Pad 2 counts as connected once set.
+    not exchange them. Pad 2 counts as connected once set. While a replay is
+    recorded or played, the deck slot list the game opens answers these pads
+    too (the bits the `I` lines hold, `Recorder_DeckScreenPad`); outside
+    one it reads the keyboard and the controllers only.
   - `shot PATH`: `Memories_DumpFrame`'s picture (widescreen and the scaled
     picture as it dumps them) as PNG, or as PPM for a `.ppm` path.
   - `hash`: FNV-1a of VRAM, the hash `MEMORIES_FRAME_HASHES` writes. Taken

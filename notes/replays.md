@@ -283,7 +283,9 @@ play runs the screen reads the pads the recorder gave the game at the last
 VBlank (`Recorder_DeckScreenPad`: the same bits the `I` lines hold, a control
 client's pad and the Japanese buttons layout included), and ignores the
 mouse's hover and clicks; it never reads the keys, the controllers or the
-mouse of whoever is watching. Outside a recording or a play it reads the
+mouse of whoever is watching. Esc and Android's Back, which close the list
+outside one, do nothing to it then (they are no pad bits): Circle leaves it.
+Outside a recording or a play it reads the
 controller as before. `player_replay_test.py` records an answer to the list
 in Build Deck and plays it back untouched and with the viewer pressing.
 

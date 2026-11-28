@@ -2619,13 +2619,13 @@ static void pump(void)
              * the game asks before it quits, as closing a window does. An
              * open menu or a notice took it above, as Esc. */
             if (key == SDLK_AC_BACK) {
-                if (down && DeckMenu_Active()) DeckMenu_Close();
+                if (down && DeckMenu_Active()) DeckMenu_HostClose();
                 else if (down) QuitPrompt_Back(&quit);
                 break;
             }
 #endif
             if (down && key == SDLK_ESCAPE && DeckMenu_Active()) {
-                DeckMenu_Close(); /* the deck slot screen, not the game */
+                DeckMenu_HostClose(); /* the deck slot screen, not the game */
                 break;
             }
             /* Esc leaves fullscreen first, then borderless; in a window it is

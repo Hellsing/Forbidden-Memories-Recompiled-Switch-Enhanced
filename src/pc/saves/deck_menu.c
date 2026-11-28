@@ -503,6 +503,15 @@ void DeckMenu_Close(void)
     changed();
 }
 
+void DeckMenu_HostClose(void)
+{
+    uint16_t bits, fixed;
+    /* Esc and Back are no pad bits, so no recording could hold them and no play do them: while a replay is
+     * recorded or played the list is left with Circle, which is. */
+    if (Recorder_DeckScreenPad(&bits, &fixed)) return;
+    DeckMenu_Close();
+}
+
 int DeckMenu_Active(void) { return menu.view != VIEW_CLOSED; }
 int DeckMenu_HoldsPads(void) { return menu.view != VIEW_CLOSED || holding; }
 

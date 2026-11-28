@@ -201,7 +201,13 @@ int main(void)
         DeckMenu_Poll(DECK_MENU_MAIN_LOOP);
         assert(pointer_reads == 1); /* outside a recording nothing changes */
         pointer_click = 0;
-        DeckMenu_Close();
+        /* Esc and Back close the list, but not while a replay is recorded or played. */
+        recording = 1;
+        DeckMenu_HostClose();
+        assert(menu.view == VIEW_LIST);
+        recording = 0;
+        DeckMenu_HostClose();
+        assert(menu.view == VIEW_CLOSED);
     }
     recording = 0;
     pad = pad_fixed = 0;
