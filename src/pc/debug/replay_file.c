@@ -335,7 +335,7 @@ static int read_line(FILE *file, char **line, size_t *capacity)
             break;
         }
         length += strlen(*line + length);
-        if ((*line)[length - 1] == '\n') break;
+        if (length && (*line)[length - 1] == '\n') break;
     }
     (*line)[strcspn(*line, "\r\n")] = '\0';
     return 1;
