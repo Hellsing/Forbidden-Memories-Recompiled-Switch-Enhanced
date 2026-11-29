@@ -41,6 +41,12 @@ int Paths_IsProgress(const char *relative);
 const char *Paths_ProgressName(int index);
 void Paths_SetProgressDir(const char *directory);
 const char *Paths_ProgressDir(void);
+/* What a code mod stores: mod-data/<id>/ (Mods_OpenData, and whatever else a mod joins onto the user folder).
+ * While a replay plays (src/pc/debug/replay_file.h) Paths_User puts mod-data/ under `directory`, the replay's own
+ * folder, empty at the start: nothing the replay's mods write reaches the player's own, and a mod that reads its
+ * files finds none (NULL or "" ends it). Set before the mods are loaded, which is when they read them. */
+void Paths_SetModDataDir(const char *directory);
+const char *Paths_ModDataDir(void);
 int Paths_Program(char *out, size_t size, const char *relative);
 /* Create a directory and every directory above it. 0 on success. */
 int Paths_MakeDirs(const char *path);

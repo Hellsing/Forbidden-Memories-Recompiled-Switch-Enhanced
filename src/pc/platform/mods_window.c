@@ -1603,6 +1603,10 @@ static void pack_export(const char *chosen)
     int count = 0;
     size_t n = strlen(chosen);
     if (export_job.running) return;
+    if (Mods_ReplayHeld()) {   /* the order and options it would write are the replay's, not the player's */
+        put(status, sizeof(status), "%s", Mods_ReplayLockMessage());
+        return;
+    }
     snprintf(export_job.path, sizeof(export_job.path), "%s%s", chosen, n > 4 && !strcmp(chosen + n - 4, ".zip") ? "" : ".zip");
     for (int i = 0; i < export_count; i++) count += export_mods[i].selected;
     if (!count) {
@@ -2992,6 +2996,11 @@ static void apply(void)
         snprintf(status, sizeof(status), "No pending changes");
         return;
     }
+    if (Mods_ReplayHeld()) {   /* the mods a replay plays with stay as it had them until the game restarts */
+        pending = 0;
+        snprintf(status, sizeof(status), "%s", Mods_ReplayLockMessage());
+        return;
+    }
     if (restart && (import_job.running || export_job.running || prep.running)) {
         pending = 0; /* the Modpack tab's job would be cut off (pack_restart_press) */
         put(status, sizeof(status), "Wait for the modpack %s to finish, or stop it, before applying changes.",
@@ -3390,6 +3399,10 @@ static void import_start(void)
     char why[400];
     if (import_step)
         return;
+    if (Mods_ReplayHeld()) {   /* what it would turn off or on is lost into the replay's copy */
+        put(status, sizeof(status), "%s", Mods_ReplayLockMessage());
+        return;
+    }
     if (import_pick(why, sizeof(why))) {
         put(status, sizeof(status), "%s", why);
         return;
@@ -3447,6 +3460,10 @@ static void remove_start(void)
     if (selected < 0 || Mods_Removed(selected))
         return;
     name = Mods_Name(selected);
+    if (Mods_ReplayHeld()) {
+        put(status, sizeof(status), "%s", Mods_ReplayLockMessage());
+        return;
+    }
     if (hd_step || import_step || import_waiting) {
         put(status, sizeof(status), "Wait for the import or the HD pack to finish first.");
         return;
@@ -3482,6 +3499,10 @@ static void remove_confirm(void)
     int mod = remove_target, next = -1;
     remove_target = -1;
     pending = 0;
+    if (Mods_ReplayHeld()) {
+        put(status, sizeof(status), "%s", Mods_ReplayLockMessage());
+        return;
+    }
     if (mod < 0 || mod >= Mods_Count() || Mods_Removed(mod) || Mods_InUse(mod)) {
         put(status, sizeof(status), "Nothing was removed.");
         return;
@@ -3835,6 +3856,11 @@ static void hd_confirm(void)
 {
     char folder[1024];
     pending = 0;
+    if (Mods_ReplayHeld()) {
+        put(status, sizeof(status), "%s", Mods_ReplayLockMessage());
+        hd_end();
+        return;
+    }
     if (Paths_User(folder, sizeof(folder), "downloads") || Paths_MakeDirs(folder)) {
         put(status, sizeof(status), "Could not make the app's downloads folder.");
         hd_end();
@@ -3962,6 +3988,10 @@ static void hd_tap(void)
     }
     if (hd_step)
         return;
+    if (Mods_ReplayHeld()) {   /* a download would write the mods folder and replace a texture pack that is on */
+        put(status, sizeof(status), "%s", Mods_ReplayLockMessage());
+        return;
+    }
     if (import_step || import_waiting) {
         put(status, sizeof(status), "Wait for the import to finish first.");
         return;

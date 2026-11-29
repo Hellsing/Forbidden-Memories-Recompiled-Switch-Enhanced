@@ -70,6 +70,24 @@ Headless, on the virtual clock, with SDL's dummy sound:
      an order, 130 s old is dropped; the from-boot target's own folder is not
      swept as a leftover. A replay of the real-time clock, or of a newer
      format, is refused.
+ 13. A replay plays with the mods it was recorded with (Recorder_Prepare, Mods_ReplayBegin): recorded from boot
+     with a data mod and a code mod on and one option changed, it plays for a viewer who has both off and the
+     option at its default: they are on, with the option, the mod lines the play writes as it plays are the
+     recording's, every frame is as recorded, and the viewer's settings.txt (after a save that really ran, during
+     the play: MEMORIES_REPLAY_SAVE_AT), mods folder and mod-data/ are byte for byte as they were. The code mod's
+     own file (open_data) is under replays/.playing/mod-data. The recording says how long the mods took to hash,
+     under a millisecond.
+ 14. A look-only mod (a texture pack, named images) on in one run and off in the other is no difference: not
+     told (strict included), not turned on or off, and the frames of the two recordings are the same.
+ 15. A missing mod that counts: one `differs` line, and the play goes on to its end; with
+     MEMORIES_REPLAY_STRICT=1 the game refuses with exit status 3.
+ 16. A play that stops (a host action) with the game going on: the fixed settings go back, the replay's mods stay
+     until a restart and the notice says so, and the viewer's settings.txt is as it was after saves during the
+     play and after the stop.
+ 17. A file from before the mod lines (only `F mods:`) plays with those ids on and nothing compared.
+ 18. A texture pack is not look-only: the repo's x64-gate-textures duel replay has other guest RAM, not only other
+     frame hashes, with the pack and without it. What an earlier play left in the replay's mod-data is gone at the
+     next start, and after a play stops the saves and mod data are the replay's own copy, which the notice says is lost.
 
 What this does not cover. MEMORIES_PLAY is the environment's way into the
 same unpack, progress folder and playback that File > Play replay... reaches
@@ -83,6 +101,7 @@ and not for Play replay...
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -94,6 +113,7 @@ import sys
 import tempfile
 import time
 import zipfile
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -348,7 +368,7 @@ def settings_whole(lines: list[str], meta: dict) -> None:
 
 def record_from_boot_item(work: Path, tag: str = "boot-item", game_settings: dict | None = None,
                           presses: str = "700:0008,706:0000,800:4000,806:0000,950:4000,956:0000",
-                          frames: int = 1500) -> Path:
+                          frames: int = 1500, prepare=None) -> Path:
     """The control channel's `record_boot`, from a game that is well into its run, with `game_settings` (by
     key) in the player's settings.txt: the restarted game reads them and records them, pressing `presses`
     until frame `frames`."""
@@ -356,6 +376,8 @@ def record_from_boot_item(work: Path, tag: str = "boot-item", game_settings: dic
     user = work / f"{tag}-player"
     (user / "decks").mkdir(parents=True)
     (user / "decks/DEADBEEF.txt").write_text("player_replay_test\n")
+    if prepare:
+        prepare(user)   # the player's mods folder, say
     # The restarted game has the old one's environment (a restart keeps it, MEMORIES_CONTROL aside): it
     # replays these presses from its first frame and ends, closing the recording, at frame 1500.
     game = yfm_control.Game(EXE, out=work / tag, env={"MEMORIES_INPUT": presses,
@@ -918,6 +940,413 @@ def refuse_real_clock_and_newer_format(work: Path, file: Path) -> None:
     print("player_replay_test: a replay on the real-time clock, or of a newer format, is refused")
 
 
+# --- the mods of a replay (notes/replays.md, "Mods") ---------------------------------------------------------
+
+# The mods the build ships (tmp/pc/game32/mods): every one is off in these tests unless a test turns it on.
+SHIPPED_OFF = {"mod.3d-monsters": 0, "mod.hand-camera": 0, "mod.ai-hard-mode": 0, "mod.drop-missing-cards": 0}
+
+
+def settings_for(**on: int) -> str:
+    """A settings.txt: the shipped mods off, then `on` (a key with its dots written as __: mod__yamyi-mods=1)."""
+    lines = {**SHIPPED_OFF, **{key.replace("__", "."): value for key, value in on.items()}}
+    return "".join(f"{key}={value}\n" for key, value in lines.items())
+
+
+def png(width: int, height: int, rgba: tuple[int, int, int, int]) -> bytes:
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    row = b"\x00" + bytes(rgba) * width
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)) +
+            chunk(b"IDAT", zlib.compress(row * height)) + chunk(b"IEND", b""))
+
+
+def mod_fixtures(work: Path) -> Path:
+    """The repository's own mods the tests install into a player's folder: `example-cards` (data: cards, a
+    fusion), `audio-replace` (replacement sounds: look-only), `image-assets` (named images) and, with the disc's
+    files at game/DATA, `x64-gate-textures` (a texture pack of the screens' sheets with every colour turned
+    around), the last two being mods that count (frames show them). Yamyi Mods (code,
+    with a mod-data/ of its own) is the build's: tmp/pc/game32/mods/yamyi-mods."""
+    folder = work / "mod-fixtures"
+    shutil.copytree(ROOT / "examples/mods/card-pack", folder / "example-cards")
+    shutil.copytree(ROOT / "examples/mods/audio-replace", folder / "audio-replace")
+    subprocess.run([sys.executable, str(folder / "audio-replace/make_tone.py")], check=True, capture_output=True)
+    (folder / "image-assets").mkdir(parents=True)
+    (folder / "image-assets/mod.json").write_text(json.dumps({
+        "id": "image-assets", "name": "Image assets", "version": "1.0", "enabled": False,
+        "assets": {"UI/plus_1": {"image": "plus.png"}}}), encoding="utf-8")
+    (folder / "image-assets/plus.png").write_bytes(png(8, 8, (255, 0, 0, 255)))
+    if (ROOT / "game/DATA").is_dir():
+        spec = importlib.util.spec_from_file_location("x64_mods", ROOT / "tests/pc/replays/x64-data-mods/mods.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.make(folder, ROOT)   # example-cards again, and x64-gate-textures
+        (folder / "x64-gate-textures/mod.json").write_text(json.dumps({
+            "id": "x64-gate-textures", "name": "x64 gate textures", "version": "1.0", "enabled": False,
+            "textures": "images"}), encoding="utf-8")
+    return folder
+
+
+def install(user: Path, fixtures: Path, *names: str) -> None:
+    for name in names:
+        shutil.copytree(fixtures / name, user / "mods" / name)
+
+
+def tree_digest(folder: Path) -> dict[str, str]:
+    return {str(path.relative_to(folder)): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in sorted(folder.rglob("*")) if path.is_file()} if folder.is_dir() else {}
+
+
+def recording_lines(file: Path) -> list[str]:
+    """The recording of a .yfmreplay, by lines."""
+    with zipfile.ZipFile(file) as archive:
+        return archive.read("recording.txt").decode().splitlines()
+
+
+def facts(lines: list[str] | Path, *keys: str) -> dict[str, str]:
+    """The `F` lines of a recording (a file, or its lines) by key."""
+    if isinstance(lines, Path):
+        lines = lines.read_text(encoding="utf-8").splitlines()
+    found = {}
+    for line in lines:
+        key, _, value = line[2:].partition(": ")
+        if line.startswith("F ") and key in keys:
+            found[key] = value
+    return found
+
+
+MOD_FACTS = ("mod-set", "mod-settings", "mod-signature", "data-signatures", "mods")
+
+
+def differs(text: str) -> list[str]:
+    return re.findall(r"memories-pc: replay: differs: (.*)", text)
+
+
+def run_status(env: dict[str, str], log: Path, timeout: float = 900) -> tuple[int, str]:
+    """The game's exit status and its log, whatever the status is (run_game asserts a clean exit)."""
+    command, wine = yfm_control.launcher(EXE)
+    with log.open("wb") as out:
+        code = subprocess.run(command, cwd=ROOT, env={**env, **wine}, stdout=out, stderr=subprocess.STDOUT,
+                              timeout=timeout).returncode
+    return code, log.read_text(encoding="utf-8", errors="replace")
+
+
+def primed_settings(user: Path, text: str, work: Path, tag: str) -> bytes:
+    """The viewer's settings.txt as the game writes it: a short run of the game that saves the settings
+    (MEMORIES_REPLAY_SAVE_AT), so that "the play left it as it was" compares the game's own bytes with the game's
+    own bytes, after a save that really ran. Returns them."""
+    env = environment(user, text, MEMORIES_REPLAY_SAVE_AT="60", MEMORIES_DUMP_FRAME="200",
+                      MEMORIES_DUMP_PATH=str(work / f"{tag}-prime.ppm"))
+    run_game(env, work / f"{tag}-prime.log")
+    return Path(env["MEMORIES_SETTINGS"]).read_bytes()
+
+
+def mods_follow_the_replay(work: Path, fixtures: Path) -> Path:
+    """A replay plays with the mods it was recorded with (Recorder_Prepare, Mods_ReplayBegin). Recorded from boot
+    with a data mod and a code mod on and one of the code mod's options changed, played by a viewer whose
+    settings.txt has both off and the option at its default: the play turns them on, with the option, and is the
+    game that was recorded (its own mod lines, written as it plays, are the recording's, and every frame is as
+    recorded). Along the way the viewer's files are as they were (the settings file after a save that really ran
+    during the play, the mods folder and the mod-data/ it had), the code mod's own file is the replay's (it
+    is the replay's: see mods_from_a_state), and the line that says the recording began says
+    how long the mods took to hash. The same pads on the viewer's own mods are another set of mods."""
+    on = {"mod.example-cards": 1, "mod.yamyi-mods": 1, "mod.yamyi-mods.drop_rows": 7}
+    file = record_from_boot_item(work, "mods-boot", {**SHIPPED_OFF, **on}, prepare=lambda user: install(user, fixtures, "example-cards"))
+    lines = recording_lines(file)
+    recorded = facts(lines, *MOD_FACTS)
+    assert re.search(r"(^| )example-cards=[0-9a-f]{8}/data/1\.0( |$)", recorded["mod-set"]), recorded
+    assert re.search(r"(^| )yamyi-mods=[0-9a-f]{8}/code/1\.0/[A-Za-z0-9_-]+:[0-9a-f]{8}( |$)", recorded["mod-set"]), recorded
+    assert "mod.yamyi-mods.drop_rows=7" in recorded["mod-settings"].split(), recorded["mod-settings"]
+    assert sorted(recorded["mods"].split()) == ["example-cards", "yamyi-mods"], recorded
+    assert re.fullmatch(r"[0-9a-f]{8}", recorded["mod-signature"]), recorded
+    assert re.fullmatch(r"cards=[0-9a-f]{8} packs=[0-9a-f]{8} disc=[0-9a-f]{8}", recorded["data-signatures"]), recorded
+    with zipfile.ZipFile(file) as archive:
+        header = json.loads(archive.read("replay.json"))["header"]
+    assert set(header["mod_set"]) == {"example-cards", "yamyi-mods"} and header["mod_settings"]["mod.yamyi-mods.drop_rows"] == "7", header
+    assert header["mod_signature"] == recorded["mod-signature"] and "cards" in header["data_signatures"], header
+    # What hashing the mods cost is said on the line that begins the recording (about 0.2 ms here; no limit is tested:
+    # a loaded machine would make it flaky, and notes/replays.md has the measure).
+    log = (work / "mods-boot" / "game.log").read_text(encoding="utf-8", errors="replace")
+    began = re.search(r"record: recording to \S+ from boot \(the mods hashed in ([0-9.]+) ms\)", log)
+    assert began and float(began.group(1)) >= 0.0, "the line that begins the recording does not say how long the mods took"
+    print(f"player_replay_test: the recording began with its mods hashed in {began.group(1)} ms")
+
+    viewer = work / "mods-viewer"
+    install(viewer, fixtures, "example-cards")
+    ini = viewer / "mod-data/yamyi-mods/card_name_color.ini"
+    ini.parent.mkdir(parents=True)
+    ini.write_text("the viewer's own file\n", encoding="utf-8")
+    text = settings_for(**{"mod.example-cards": 0, "mod.yamyi-mods": 0, "mod.yamyi-mods.drop_rows": 3})
+    settings_bytes = primed_settings(viewer, text, work, "mods-viewer")
+    mods_before, data_before = tree_digest(viewer / "mods"), tree_digest(viewer / "mod-data")
+    played = work / "mods-played.txt"
+    env = environment(viewer, text, MEMORIES_PLAY=str(file), MEMORIES_RECORD=str(played), MEMORIES_REPLAY_SAVE_AT="150")
+    settings_file = Path(env["MEMORIES_SETTINGS"])
+    settings_file.write_bytes(settings_bytes)
+    log = work / "mods-play.log"
+    out = run_game(env, log)
+    assert "2 mods and " in out and "follow the recording" in out, f"the replay's mods were not laid over the viewer's; see {log}"
+    assert not differs(out), f"a play of its own mods differs from the recording: {differs(out)}"
+    assert "the settings were saved at VBlank" in out, "the save the check relies on never ran (MEMORIES_REPLAY_SAVE_AT)"
+    assert settings_file.read_bytes() == settings_bytes, "the play changed the viewer's settings.txt"
+    assert tree_digest(viewer / "mods") == mods_before, "the play changed the viewer's mods folder"
+    assert tree_digest(viewer / "mod-data") == data_before and ini.read_text(encoding="utf-8") == "the viewer's own file\n", \
+        "the play changed the viewer's mod-data"
+    # The play ran with the recording's mods: the lines it wrote as it played (it was recording too) are the same.
+    assert facts(played, *MOD_FACTS) == recorded, (facts(played, *MOD_FACTS), recorded)
+    assert checked(file, played, "the mods of the replay, the viewer's off") > 500
+    # The control: the same pads as a plain recording (MEMORIES_PLAY of its recording.txt lays nothing over the viewer's
+    # mods) run with the viewer's own mods: another set.
+    plain = work / "mods-plain.txt"
+    with zipfile.ZipFile(file) as archive:
+        plain.write_bytes(archive.read("recording.txt"))
+    plain_played = work / "mods-plain-played.txt"
+    out = run_game(environment(work / "mods-plain-user", text, MEMORIES_PLAY=str(plain), MEMORIES_RECORD=str(plain_played)),
+                   work / "mods-plain.log")
+    assert "follow the recording" not in out
+    assert facts(plain_played, "mod-set")["mod-set"] != recorded["mod-set"], "the viewer's own mods were the replay's"
+    print("player_replay_test: the replay's mods and options are the play's; the viewer's settings, mods and mod-data are as they were")
+    return file
+
+
+def look_only_mods_are_not_compared(work: Path, fixtures: Path) -> None:
+    """A look-only mod (replacement sounds: Mods_LookOnly) on in one run and off in the other is no difference: not
+    told (strict included), not turned on or off by a play from boot, and the frames are the same: the recordings of
+    the same pads with and without it have the same hashes. Recorded with it on and played by a viewer who has it
+    off, and the other way round. Then the other presentation mods, which count because they do change the frames:
+    a texture pack (the repo's x64-gate-textures, when the disc's files are at game/DATA) gives other frame hashes
+    from the first screen it replaces, and named images (`assets`) are the same code; both are recorded as mods
+    that count, and told when the viewer lacks them."""
+    look = ["audio-replace"]
+    on, off = {"mod.audio-replace": 1}, {"mod.audio-replace": 0}
+
+    def hashes(file: Path) -> dict:
+        recording = work / f"{file.stem}-hashes.txt"
+        recording.write_text("\n".join(recording_lines(file)) + "\n", encoding="utf-8")
+        return replay.parse(recording)["H"]
+
+    with_look = record_from_boot_item(work, "look-on", {**SHIPPED_OFF, **on}, prepare=lambda user: install(user, fixtures, *look))
+    without = record_from_boot_item(work, "look-off", {**SHIPPED_OFF, **off}, prepare=lambda user: install(user, fixtures, *look))
+    assert re.search(r"(^| )audio-replace=[0-9a-f]{8}/look/", facts(recording_lines(with_look), "mod-set")["mod-set"])
+    assert facts(recording_lines(without), "mod-set")["mod-set"] == "none"
+    assert hashes(with_look) == hashes(without), "a look-only mod changed the frames of a recording"
+    for tag, file, viewer_has in (("on-by-off", with_look, off), ("off-by-on", without, on)):
+        viewer = work / f"look-{tag}"
+        install(viewer, fixtures, *look)
+        played = work / f"look-{tag}.txt"
+        out = run_game(environment(viewer, settings_for(**viewer_has), MEMORIES_PLAY=str(file), MEMORIES_RECORD=str(played),
+                                   MEMORIES_REPLAY_STRICT="1"), work / f"look-{tag}.log")
+        assert not differs(out), f"{tag}: a look-only mod was told: {differs(out)}"
+        played_set = facts(played, "mod-set")["mod-set"]
+        # The viewer's own choice stands: a play from boot does not turn a look-only mod on or off.
+        assert ("audio-replace" in played_set) == bool(viewer_has["mod.audio-replace"]), (tag, played_set)
+        assert checked(file, played, f"a look-only mod, {tag}") > 500
+    # A viewer who does not have it at all: a look-only mod is no difference from boot.
+    out = run_game(environment(work / "look-bare", settings_for(), MEMORIES_PLAY=str(with_look), MEMORIES_REPLAY_STRICT="1"),
+                   work / "look-bare.log")
+    assert not differs(out), differs(out)
+    # The presentation mods that count.
+    counted = ["image-assets"] + (["x64-gate-textures"] if (fixtures / "x64-gate-textures").is_dir() else [])
+    pictured = record_from_boot_item(work, "picture-on", {**SHIPPED_OFF, **{f"mod.{name}": 1 for name in counted}},
+                                     prepare=lambda user: install(user, fixtures, *counted))
+    kinds = facts(recording_lines(pictured), "mod-set")["mod-set"]
+    assert all(re.search(rf"(^| ){name}=[0-9a-f]{{8}}/data/", kinds) for name in counted), kinds
+    if "x64-gate-textures" in counted:
+        assert hashes(pictured) != hashes(without), "a texture pack did not change the frames of a recording: it may be look-only"
+    played = work / "picture-played.txt"
+    out = run_game(environment(work / "picture-bare", settings_for(), MEMORIES_PLAY=str(pictured), MEMORIES_RECORD=str(played)),
+                   work / "picture-bare.log")
+    assert sorted(re.findall(r"mod (\S+) 1\.0: recorded, not installed here", "\n".join(differs(out)))) == sorted(counted), differs(out)
+    print(f"player_replay_test: a look-only mod (audio-replace) on in one run and off in the other: no difference, same frames; "
+          f"{' and '.join(counted)} count")
+
+
+def textures_reach_guest_ram(work: Path) -> None:
+    """Why a texture pack is not look-only (Mods_LookOnly): the repo's x64-data-mods recording, a duel under the
+    recolored sheets, played with the pack and without it, has not only other frame hashes but other guest RAM
+    where the game reads a picture back (StoreImage: the duel's card readback). One state is taken in each play at
+    the same frame, inside the stretch where they part (VBlanks 5059 to 5179, 15 bytes at 0x801E006C), and
+    the RAMs are compared: the pack on and off differ, the pack on twice does not. Needs the disc's files at game/DATA (the pack is made from them)."""
+    if not (ROOT / "game/DATA").is_dir():
+        print("player_replay_test: textures and guest RAM: skipped (no game/DATA)")
+        return
+    source = ROOT / "tests/pc/replays/x64-data-mods"
+    recorded = replay.parse(source / "recording.txt")
+    frame = next(frame for (index, frame), _ in sorted(recorded["H"].items()) if index >= 5120)
+    states = {}
+    for name in ("on", "off", "on-again"):   # the third, the first again: what a RAM difference is more than
+        folder = work / f"ram-{name}-replay"
+        shutil.copytree(source, folder, ignore=shutil.ignore_patterns("__pycache__"))
+        game = replay.Replay(folder)
+        if name == "off":
+            game.meta["header"]["mods"] = [mod for mod in game.meta["header"]["mods"] if mod != "x64-gate-textures"]
+        states[name] = work / f"ram-{name}.state"
+        played = replay.play_recorded(game, EXE, work / f"ram-{name}", 900, {"MEMORIES_SAVE_STATE": f"{frame}:{states[name]}"})
+        assert played and states[name].is_file(), f"the {name} play made no state"
+    assert replay.first_ram_difference(states["on"], states["on-again"]) is None, "the same play twice has other RAM: no control"
+    difference = replay.first_ram_difference(states["on"], states["off"])
+    assert difference, "the texture pack did not change guest RAM at the checkpoint: it may be look-only after all"
+    for state in states.values():
+        state.unlink()
+    print(f"player_replay_test: a texture pack changes guest RAM at frame {frame} ({difference}): it counts")
+
+
+def a_missing_mod_is_told_and_the_play_goes_on(work: Path, fixtures: Path, file: Path) -> None:
+    """The replay of `mods_follow_the_replay` played by a viewer who lacks the data mod: one `differs` line, and the
+    play goes on to its end, every frame the game's own (the mod changes no frame early on). With
+    MEMORIES_REPLAY_STRICT=1 it is refused, exit status 3, before a frame is played."""
+    text = settings_for(**{"mod.yamyi-mods": 0})
+    for strict in (False, True):
+        tag = "strict" if strict else "told"
+        extra = {"MEMORIES_REPLAY_STRICT": "1"} if strict else {}
+        played = work / f"missing-{tag}.txt"
+        env = environment(work / f"missing-{tag}-user", text, MEMORIES_PLAY=str(file), MEMORIES_RECORD=str(played), **extra)
+        code, out = run_status(env, work / f"missing-{tag}.log")
+        if strict:
+            assert code == 3, f"a strict play of a replay with a missing mod ended with {code}, not 3; see {work / 'missing-strict.log'}"
+            assert "replay: refused" in out and "the recording ends" not in out
+        else:
+            assert code == 0, f"the game ended with {code}"
+            assert differs(out) == ["mod example-cards 1.0: recorded, not installed here"], differs(out)
+            assert "the recording ends at VBlank" in out, "the play did not go on to the end"
+            assert facts(played, "mod-set")["mod-set"].startswith("yamyi-mods="), "the mods that are here were not the replay's"
+    print("player_replay_test: a missing mod: one difference line and the play goes on; strict refuses with status 3")
+
+
+def mods_from_a_state(work: Path, fixtures: Path) -> None:
+    """A replay from a start state (Game > Record replay, at run time) carries the mods too, and the state loaded
+    at its start is checked against them (Mods_Signature, state.c): recorded with a data mod, a code mod and a
+    look-only mod on, played by a viewer who has all three off, it plays frame for frame, which is only so if
+    the replay's mods and options are what the state was made with (a look-only mod is set as recorded here,
+    not left the viewer's). The code mod reads its file when the state is loaded: that is the replay's own, under
+    replays/.playing/mod-data, and the viewer's is as it was. A viewer who lacks the look-only mod cannot load
+    the state: the replay stops with a notice that names the mod."""
+    file = work / "mods-state.yfmreplay"
+    user = work / "mods-state-user"
+    (user / "decks").mkdir(parents=True)
+    install(user, fixtures, "example-cards", "audio-replace")
+    on = {"mod.example-cards": 1, "mod.audio-replace": 1, "mod.yamyi-mods": 1, "mod.yamyi-mods.drop_rows": 7}
+    game = yfm_control.Game(EXE, out=work / "mods-state", env={"MEMORIES_USER_DIR": str(user), "SDL_AUDIODRIVER": "dummy",
+                                                             "MEMORIES_INPUT": "700:0008,706:0000,800:4000,806:0000"},
+                            settings={**SHIPPED_OFF, **on})
+    try:
+        game.wait_until(lambda g: g.info()["frame"] >= 600, 3000, what="frame 600")
+        start_recording(game, file)
+        game.wait_until(lambda g: g.info()["frame"] >= 1300, 3000, what="frame 1300")
+        game.command("record stop")
+        game.quit()
+    finally:
+        game.close()
+    lines = whole_replay(file)
+    recorded = facts(lines, *MOD_FACTS)
+    assert "start state start.state" in lines
+    assert re.search(r"audio-replace=[0-9a-f]{8}/look/1\.0", recorded["mod-set"]), recorded
+    assert "mod.yamyi-mods.drop_rows=7" in recorded["mod-settings"].split(), recorded
+    log = (work / "mods-state" / "game.log").read_text(encoding="utf-8", errors="replace")
+    began = re.search(r"record: recording to \S+ from a state taken at VBlank \d+ \(the mods hashed in ([0-9.]+) ms\)", log)
+    assert began and float(began.group(1)) >= 0.0, "the line that begins the recording does not say how long the mods took"
+    viewer = work / "mods-state-viewer"
+    install(viewer, fixtures, "example-cards", "audio-replace")
+    ini = viewer / "mod-data/yamyi-mods/card_name_color.ini"
+    ini.parent.mkdir(parents=True)
+    ini.write_text("the viewer's own file\n", encoding="utf-8")
+    text = settings_for(**{"mod.example-cards": 0, "mod.audio-replace": 0, "mod.yamyi-mods": 0, "mod.yamyi-mods.drop_rows": 3})
+    data_before, mods_before = tree_digest(viewer / "mod-data"), tree_digest(viewer / "mods")
+    # What an earlier play left in the replay's own mod-data cannot change this one: the folder is emptied at the start.
+    stale = viewer / "replays/.playing/mod-data/yamyi-mods"
+    stale.mkdir(parents=True)
+    (stale / "card_name_color.ini").write_text("stale from an earlier play\n", encoding="utf-8")
+    (stale / "left-over.txt").write_text("stale\n", encoding="utf-8")
+    played = work / "mods-state-played.txt"
+    out = run_game(environment(viewer, text, MEMORIES_PLAY=str(file), MEMORIES_RECORD=str(played), MEMORIES_REPLAY_STRICT="1"),
+                   work / "mods-state-play.log")
+    assert "3 mods and " in out and not differs(out), (differs(out), out[-600:])
+    assert "could not be loaded" not in out, "the start state was refused with the replay's mods on"
+    assert facts(played, *MOD_FACTS) == recorded, (facts(played, *MOD_FACTS), recorded)
+    assert tree_digest(viewer / "mod-data") == data_before and tree_digest(viewer / "mods") == mods_before
+    inside = viewer / "replays/.playing/mod-data/yamyi-mods/card_name_color.ini"
+    assert inside.is_file() and not inside.read_text(encoding="utf-8", errors="replace").startswith(("the viewer's", "stale")), \
+        "the code mod's file was not the replay's, made fresh"
+    assert not (inside.parent / "left-over.txt").exists(), "a file of an earlier play was still in the replay's mod-data"
+    assert checked(file, played, "a replay from a start state, the viewer's mods off") > 500
+    # A viewer without the look-only mod: its manifest is part of what the state checks, so the state is refused.
+    bare = work / "mods-state-bare"
+    install(bare, fixtures, "example-cards")
+    out = run_game(environment(bare, text, MEMORIES_PLAY=str(file), MEMORIES_DUMP_FRAME="400",
+                               MEMORIES_DUMP_PATH=str(work / "mods-state-bare.ppm")), work / "mods-state-bare.log")
+    assert differs(out) == ["mod audio-replace 1.0: recorded, not installed here"], differs(out)
+    assert "Its start state could not be loaded" in out and "This game differs from the recording: mod audio-replace 1.0" in out, out[-800:]
+    print("player_replay_test: a replay from a start state plays with its mods (a look-only one too), "
+          "and the refused state names the missing mod")
+
+
+def a_play_that_stops_keeps_the_replays_mods(work: Path, file: Path) -> None:
+    """A play can stop and the game go on in the same process (here a host action: the control channel's `load`).
+    The fixed settings go back to the viewer's, but the replay's mods stay on until the game restarts, and the
+    notice says so; the viewer's settings.txt never gets a value of the replay's, though the game saves it during
+    the play and again after the stop (MEMORIES_REPLAY_SAVE_AT), and its mods folder and mod-data/ are as they were."""
+    viewer = work / "keep-viewer"
+    text = settings_for(**{"mod.example-cards": 0, "mod.yamyi-mods": 0, "mod.yamyi-mods.drop_rows": 3})
+    install(viewer, work / "mod-fixtures", "example-cards")
+    settings_bytes = primed_settings(viewer, text, work, "keep")
+    settings_file = work / "keep-settings.txt"
+    settings_file.write_bytes(settings_bytes)
+    mods_before = tree_digest(viewer / "mods")
+    game = yfm_control.Game(EXE, out=work / "keep", settings={},
+                            env={"MEMORIES_PLAY": str(file), "MEMORIES_USER_DIR": str(viewer), "MEMORIES_SETTINGS": str(settings_file),
+                                 "MEMORIES_REPLAY_SAVE_AT": "150,450", "SDL_AUDIODRIVER": "dummy"})
+    log_path = work / "keep" / "game.log"
+    try:
+        game.step(300)
+        before = log_path.read_text(encoding="utf-8", errors="replace")
+        assert "2 mods and " in before and "follow the recording" in before and "replay is over" not in before
+        assert settings_file.read_bytes() == settings_bytes, "the game saved the replay's mods during the play"
+        try:
+            game.command(f"load {work / 'no-such.state'}")
+            raise AssertionError("a state that is not there was loaded")
+        except yfm_control.ControlError:
+            pass
+        game.step(10)
+        stopped = log_path.read_text(encoding="utf-8", errors="replace")
+        assert "the player's own game settings are back" in stopped, stopped[-600:]
+        assert "the replay's mods stay on until the game restarts" in stopped, "the stop does not say the mods stay"
+        assert re.search(r"saves go to \S*\.playing\S*progress and mod data to \S*\.playing", stopped), \
+            "after the stop the saves and the mod data are not the replay's own copy"
+        assert "Anything saved now goes to the replay's own copy and is lost" in stopped, "the notice does not say saves are not kept"
+        assert "stay that way until then" in stopped, "the notice does not say the mods stay"
+        game.step(250)   # past the save after the stop: the game saves its settings with the replay's mods on
+        saves = log_path.read_text(encoding="utf-8", errors="replace").count("the settings were saved at VBlank")
+        assert saves == 2, f"the game saved {saves} times, not during the play and after the stop"
+        game.quit()
+    finally:
+        game.close()
+    assert settings_file.read_bytes() == settings_bytes, "the viewer's settings.txt got a value of the replay's"
+    assert tree_digest(viewer / "mods") == mods_before
+    print("player_replay_test: a play stopped by a host action keeps the replay's mods until a restart, and says so; "
+          "the viewer's settings.txt is as it was after saves during and after it")
+
+
+def a_file_from_before_the_mod_lines_plays(work: Path, file: Path) -> None:
+    """A replay made before the mods' lines (`F mods:` and nothing else of them: every file from #540 on) plays
+    with those ids on and the others off, and with no hash, version or option to compare, so nothing is told even
+    when strict: the frames are as recorded."""
+    def before(data: bytes) -> bytes:
+        keep = [line for line in data.decode().splitlines()
+                if not line.startswith(("F mod-set: ", "F mod-settings: ", "F mod-signature: ", "F data-signatures: "))]
+        return ("\n".join(keep) + "\n").encode()
+
+    old = altered(file, work / "old-mods.yfmreplay", "recording.txt", before)
+    viewer = work / "old-viewer"
+    install(viewer, work / "mod-fixtures", "example-cards")
+    played = work / "old-played.txt"
+    out = run_game(environment(viewer, settings_for(**{"mod.example-cards": 0, "mod.yamyi-mods": 0}), MEMORIES_PLAY=str(old),
+                               MEMORIES_RECORD=str(played), MEMORIES_REPLAY_STRICT="1"), work / "old-play.log")
+    assert "2 mods and 0 of their settings follow the recording" in out, out[-800:]
+    assert not differs(out), differs(out)
+    assert sorted(word.split("=")[0] for word in facts(played, "mod-set")["mod-set"].split()) == ["example-cards", "yamyi-mods"],         "the ids of F mods: were not turned on"
+    assert checked(old, played, "a file from before the mods' lines") > 500
+    print("player_replay_test: a file from before the mod lines plays with its F mods ids and nothing compared")
+
+
 def main() -> int:
     if not EXE.is_file() or not DISC or not Path(DISC).is_file():
         print("player_replay_test: skipped (needs the game and MEMORIES_DISC)")
@@ -942,6 +1371,14 @@ def main() -> int:
         markers_are_taken_early(work, settings_file)
         language_not_installed(work, settings_file)
         refuse_real_clock_and_newer_format(work, boot_file)
+        fixtures = mod_fixtures(work)
+        modded = mods_follow_the_replay(work, fixtures)
+        look_only_mods_are_not_compared(work, fixtures)
+        textures_reach_guest_ram(work)
+        a_missing_mod_is_told_and_the_play_goes_on(work, fixtures, modded)
+        mods_from_a_state(work, fixtures)
+        a_play_that_stops_keeps_the_replays_mods(work, modded)
+        a_file_from_before_the_mod_lines_plays(work, modded)
     except BaseException:
         print(f"player_replay_test: kept {work}")
         raise

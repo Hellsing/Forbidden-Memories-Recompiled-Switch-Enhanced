@@ -171,6 +171,14 @@ static char unknown[MAX_UNKNOWN][MAX_LINE];
 static int unknown_count;
 static Named *named;
 static int named_count, named_capacity, named_error;
+#define OVERLAY_MAX 8192   /* a replay's named values: 256 mods at 32 options each, and the order and the choice */
+#define MASK_MAX 1024
+/* A replay's hold on the named settings (settings.h, Settings_OverrideNamed): its values and the prefixes under
+ * which the player's own are not seen. Never saved; named[] is the player's alone. */
+static Named *overlay;
+static int overlay_count, overlay_capacity;
+static char (*masks)[MAX_KEY];
+static int mask_count, mask_capacity;
 static void (*observers[MAX_OBSERVERS])(SettingId, int);
 static int observer_count;
 /* Why the last save failed ("" after one succeeded), and whether that is
@@ -250,6 +258,46 @@ static void set_named(const char *key, int value)
 {
     Named *entry = find_named(key, 1);
     if (entry) entry->value = value;
+}
+
+static Named *find_overlay(const char *key)
+{
+    int i;
+    for (i = 0; i < overlay_count; i++) {
+        if (!strcmp(overlay[i].key, key)) return &overlay[i];
+    }
+    return NULL;
+}
+
+/* Whether the player's own value of `key` is hidden: a replay holds the settings of the mod it belongs to. */
+static int masked(const char *key)
+{
+    int i;
+    for (i = 0; i < mask_count; i++) {
+        if (!strncmp(key, masks[i], strlen(masks[i]))) return 1;
+    }
+    return 0;
+}
+
+/* The replay's own value, made if it is missing. A key that is too long or cannot read back as itself is
+ * left out (as set_named leaves it out). */
+static Named *make_overlay(const char *key)
+{
+    Named *entry = find_overlay(key);
+    if (entry) return entry;
+    if (!key || !*key || strlen(key) >= MAX_KEY || strpbrk(key, "=\r\n")) return NULL;
+    /* A file is someone's: the 256 mods' options and the fixed ones, and no more (the scan above is linear). */
+    if (overlay_count >= OVERLAY_MAX) return NULL;
+    if (overlay_count == overlay_capacity) {
+        int capacity = overlay_capacity ? overlay_capacity * 2 : 64;
+        Named *grown = realloc(overlay, (size_t)capacity * sizeof(*overlay));
+        if (!grown) return NULL;
+        overlay = grown;
+        overlay_capacity = capacity;
+    }
+    snprintf(overlay[overlay_count].key, MAX_KEY, "%s", key);
+    overlay[overlay_count].value = 0;
+    return &overlay[overlay_count++];
 }
 
 /* The environment's value for a setting (MEMORIES_<KEY>, or its legacy name), 1 when it is set and a number. */
@@ -488,22 +536,86 @@ int Settings_Max(SettingId id) { return id >= 0 && id < SET_COUNT ? info[id].max
 
 int Settings_GetNamed(const char *key, int fallback)
 {
-    Named *entry = key ? find_named(key, 0) : NULL;
+    Named *entry;
+    if (!key) return fallback;
+    if ((entry = find_overlay(key)) != NULL) return entry->value;
+    if (masked(key)) return fallback;
+    entry = find_named(key, 0);
     return entry ? entry->value : fallback;
 }
 
 void Settings_SetNamed(const char *key, int value)
 {
-    if (key && *key) set_named(key, value);
+    if (!key || !*key) return;
+    /* Under a replay's hold the write is the replay's, and goes nowhere: a mod's set_setting during a play must
+     * not reach the player's settings.txt. */
+    if (find_overlay(key) || masked(key)) {
+        Named *entry = make_overlay(key);
+        if (entry) entry->value = value;
+        return;
+    }
+    set_named(key, value);
 }
 
-void Settings_RemoveNamed(const char *key)
+static void remove_stored(const char *key)
 {
     Named *entry = key ? find_named(key, 0) : NULL;
     if (!entry) return;
     memmove(entry, entry + 1, (size_t)(named + named_count - (entry + 1)) * sizeof(*entry));
     named_count--;
 }
+
+void Settings_RemoveNamed(const char *key)
+{
+    Named *entry;
+    if (!key) return;
+    if ((entry = find_overlay(key)) != NULL) {
+        memmove(entry, entry + 1, (size_t)(overlay + overlay_count - (entry + 1)) * sizeof(*entry));
+        overlay_count--;
+        return;
+    }
+    if (masked(key)) return;
+    remove_stored(key);
+}
+
+int Settings_GetStoredNamed(const char *key, int fallback)
+{
+    Named *entry = key ? find_named(key, 0) : NULL;
+    return entry ? entry->value : fallback;
+}
+
+void Settings_SetStoredNamed(const char *key, int value)
+{
+    if (key && *key) set_named(key, value);
+}
+
+void Settings_RemoveStoredNamed(const char *key) { remove_stored(key); }
+
+int Settings_OverrideNamed(const char *key, int value)
+{
+    Named *entry = make_overlay(key);
+    if (entry) entry->value = value;
+    return entry != NULL;
+}
+
+void Settings_OverrideNamedPrefix(const char *prefix)
+{
+    int i;
+    if (!prefix || !*prefix || strlen(prefix) >= MAX_KEY || mask_count >= MASK_MAX) return;
+    for (i = 0; i < mask_count; i++) {
+        if (!strcmp(masks[i], prefix)) return;
+    }
+    if (mask_count == mask_capacity) {
+        int capacity = mask_capacity ? mask_capacity * 2 : 32;
+        char (*grown)[MAX_KEY] = realloc(masks, (size_t)capacity * sizeof(*masks));
+        if (!grown) return;
+        masks = grown;
+        mask_capacity = capacity;
+    }
+    snprintf(masks[mask_count++], MAX_KEY, "%s", prefix);
+}
+
+int Settings_NamedOverridden(void) { return overlay_count || mask_count; }
 
 void Settings_Observe(void (*changed)(SettingId id, int value))
 {
@@ -513,8 +625,17 @@ void Settings_Observe(void (*changed)(SettingId id, int value))
     if (observer_count < MAX_OBSERVERS) observers[observer_count++] = changed;
 }
 
-void Settings_VisitNamed(void (*visit)(const char *, int, void *), void *context)
+void Settings_VisitStoredNamed(void (*visit)(const char *, int, void *), void *context)
 {
     int i;
     for (i = 0; i < named_count; i++) visit(named[i].key, named[i].value, context);
+}
+
+void Settings_VisitNamed(void (*visit)(const char *, int, void *), void *context)
+{
+    int i;
+    for (i = 0; i < named_count; i++) {
+        if (!find_overlay(named[i].key) && !masked(named[i].key)) visit(named[i].key, named[i].value, context);
+    }
+    for (i = 0; i < overlay_count; i++) visit(overlay[i].key, overlay[i].value, context);
 }

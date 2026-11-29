@@ -296,6 +296,9 @@ static void replaces_an_old_file_and_boot_has_no_state(void)
     CHECK(has_entry(file, "replay.json") && !has_entry(file, "start.state") && has_entry(file, "recording.txt"));
     bytes = entry(file, "replay.json", &size);
     CHECK(bytes && strstr((char *)bytes, "\"kind\": \"boot\""));
+    /* A recording from before the mods' lines has none of their fields (they are optional). */
+    CHECK(bytes && !strstr((char *)bytes, "mod_set") && !strstr((char *)bytes, "mod_settings") &&
+          !strstr((char *)bytes, "mod_signature") && !strstr((char *)bytes, "data_signatures"));
     free(bytes);
 }
 
@@ -316,7 +319,15 @@ static void a_long_header_is_kept_whole(void)
     for (i = 0; i < SETTINGS; i++) at += sprintf(at, " setting_key_number_%03u=%u", (unsigned)i, (unsigned)(i % 7));
     at += sprintf(at, " language=3\nF mods:");
     for (i = 0; i < MODS; i++) at += sprintf(at, " mod-number-%03u", (unsigned)i);
-    at += sprintf(at, "\nF clock: virtual\nH 0 0 0123456789abcdef\nE 1 1\n");
+    /* The mods' own lines (notes/replays.md, "Mods"): each mod's hash, kind and version, the options, what a
+     * start state checks. */
+    at += sprintf(at, "\nF mod-set:");
+    for (i = 0; i < MODS; i++) at += sprintf(at, " mod-number-%03u=%08x/%s/1.%u%%20beta", (unsigned)i, (unsigned)(i * 2654435761u),
+                                             i % 3 ? "data" : "code", (unsigned)i);
+    at += sprintf(at, "\nF data-signatures: cards=0000abcd packs=00000000 disc=deadbeef\nF mod-settings:");
+    for (i = 0; i < MODS; i++) at += sprintf(at, " mod.mod-number-%03u.order=%u mod.mod-number-%03u.level=%u", (unsigned)i,
+                                             (unsigned)i, (unsigned)i, (unsigned)(i % 5));
+    at += sprintf(at, "\nF mod-signature: 12345678\nF clock: virtual\nH 0 0 0123456789abcdef\nE 1 1\n");
     CHECK(strstr(text, "setting_key_number_799=") - text > 16384); /* past every size a fixed buffer had */
     CHECK(!ReplayFile_Begin(file, recording, sizeof(recording), state, sizeof(state), why, sizeof(why)));
     write_file(recording, text, strlen(text));
@@ -340,8 +351,84 @@ static void a_long_header_is_kept_whole(void)
     CHECK(found == SETTINGS);
     CHECK(strstr(json, "\"language\": \"3\"") != NULL);
     CHECK(strstr(json, "\"mod-number-000\"") != NULL && strstr(json, "\"mod-number-299\"") != NULL);
+    /* The mods' lines come out as optional fields, whole: every mod with its hash, kind and version, the options,
+     * the signatures. */
+    CHECK(strstr(json, "\"mod_set\": {\"mod-number-000\": \"00000000/code/1.0%20beta\"") != NULL);
+    CHECK(strstr(json, "\"mod-number-299\": \"") != NULL && strstr(json, "/data/1.299%20beta\"") != NULL);
+    CHECK(strstr(json, "\"mod_settings\": {\"mod.mod-number-000.order\": \"0\"") != NULL);
+    CHECK(strstr(json, "\"mod.mod-number-299.level\": \"4\"") != NULL);
+    CHECK(strstr(json, "\"data_signatures\": {\"cards\": \"0000abcd\", \"packs\": \"00000000\", \"disc\": \"deadbeef\"}") != NULL);
+    CHECK(strstr(json, "\"mod_signature\": \"12345678\"") != NULL);
     CHECK(strstr(json, "\"start\": {\"kind\": \"boot\"}") != NULL && json[size - 2] == '}'); /* the document ends whole */
     free(bytes);
+}
+
+/* File > Play replay...'s question: the mods that count and are not installed, and the language, from replay.json only,
+ * and nothing a file says reaches the text as a control character. */
+static int fake_installed(const char *id) { return !strcmp(id, "here-mod"); }
+static int fake_available(int language) { return language != 7; }
+static const char *fake_label(int language) { (void)language; return ""; }
+
+static void the_question_names_what_is_missing(void)
+{
+    char file[1100], why[400], recording[1100], state[1100], text[400];
+    const char *recorded =
+        "yfm-recording 1\nbuild 0badf00d\nstart boot\nF build: test\nF os: test\nF settings: language=7\nF mods: none\n"
+        "F mod-set: here-mod=aabbccdd/data/1.0 gone-mod=00000000/data/2.0%0A5 look-gone=00000000/look/1 "
+        "code-gone=00000001/code/3/i386:deadbeef slash-mod=00000000/data/1%2F2/i386:00000001 bad%0Aid=00000000/data/1\n"
+        "F clock: virtual\nH 0 0 0123456789abcdef\nE 1 1\n";
+    int saved, failed;
+    path_in(file, sizeof(file), "question.yfmreplay");
+    CHECK(!ReplayFile_Begin(file, recording, sizeof(recording), state, sizeof(state), why, sizeof(why)));
+    write_file(recording, recorded, strlen(recorded));
+    CHECK(!ReplayFile_PackStart(file, strlen(recorded), 0, why, sizeof(why)));
+    CHECK(ReplayFile_PackWait(file, 20000) == 1);
+    take_all(&saved, &failed, NULL, 0);
+    CHECK(saved == 1 && !failed);
+    CHECK(ReplayFile_Warning(file, fake_installed, fake_available, fake_label, text, sizeof(text)));
+    CHECK(!strcmp(text, "This replay was made with mods you don't have: gone-mod 2.0?5, code-gone 3, slash-mod 1/2. "
+                        "It was made in ?, which is not installed here. It may not play as it was recorded."));
+    /* No room for a sentence: nothing is said. */
+    CHECK(!ReplayFile_Warning(file, fake_installed, fake_available, fake_label, text, 0));
+    {
+        char version[16];
+        ReplayFile_UnescapeWord(version, sizeof(version), "1%0A2%zz%41");
+        CHECK(!strcmp(version, "1?2%zzA"));
+    }
+}
+
+/* The last play's folder (replays/.playing) is emptied before a play starts, and a play whose folder cannot be emptied
+ * does not start: what is left in it (a mod's data, a save) would be the new play's. A file kept open keeps Windows
+ * from removing it; elsewhere a folder that is not writable does (and a user who may write to it anyway, root, has
+ * no such folder to test with). */
+static void a_folder_that_cannot_be_emptied_stops_the_play(void)
+{
+    char folder[1100], held[1200], recording[1100], state[1100], progress[1100], why[400] = "";
+    FILE *hold;
+    CHECK(!Paths_User(folder, sizeof(folder), "replays/.playing") && !Paths_MakeDirs(folder));
+    snprintf(held, sizeof(held), "%s/held.txt", folder);
+    hold = fopen(held, "wb");
+    CHECK(hold != NULL);
+    if (!hold) return;
+#ifndef _WIN32
+    chmod(folder, 0555);
+    if (!access(folder, W_OK)) {   /* the user can write to it all the same */
+        fclose(hold);
+        chmod(folder, 0755);
+        printf("replay_pack_test: a folder that cannot be emptied: skipped (this user can write to a read-only folder)\n");
+        Mods_ImportRemoveTree(folder);
+        return;
+    }
+#endif
+    CHECK(ReplayFile_Open("none.yfmreplay", recording, sizeof(recording), state, sizeof(state), progress, sizeof(progress),
+                          why, sizeof(why)) == -1);
+    CHECK(strstr(why, "could not be emptied") != NULL);   /* not "no such file": it stopped before it looked */
+    CHECK(exists(held));
+    fclose(hold);
+#ifndef _WIN32
+    chmod(folder, 0755);
+#endif
+    CHECK(!Mods_ImportRemoveTree(folder) && !exists(folder));
 }
 
 static void failures_leave_no_file(void)
@@ -788,6 +875,8 @@ int main(int argc, char **argv)
     whole_and_at_once();
     replaces_an_old_file_and_boot_has_no_state();
     a_long_header_is_kept_whole();
+    the_question_names_what_is_missing();
+    a_folder_that_cannot_be_emptied_stops_the_play();
     failures_leave_no_file();
     several_at_once_up_to_the_slots();
     other_spellings_of_a_file();

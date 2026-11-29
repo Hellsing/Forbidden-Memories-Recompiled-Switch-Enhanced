@@ -2257,10 +2257,19 @@ static void play_replay_chosen(int button, int *quit)
  * here, before the question, as well as at the click. */
 static void play_replay_ask(const char *file)
 {
-    static const char *const buttons[] = {"Restart and play", "Cancel"};
+    static const char *const buttons[] = {"Restart and play", "Cancel"}, *const anyway[] = {"Play anyway", "Cancel"};
+    char warning[300], question[sizeof(notice.text)];
     if (Tower_Guard(TOWER_GUARD_JUMP, 1, NULL, 0)) return;
     snprintf(replay_chosen, sizeof(replay_chosen), "%s", file);
-    /* Cancel is focused and last, so Enter and Escape both keep playing. */
+    /* A mod it was made with that is not here, or its language: told in the same question, whose OK then reads
+     * "Play anyway" (nothing is refused after it). Cancel is focused and last, so Enter and Escape both keep
+     * playing. */
+    if (Recorder_PlayWarning(file, warning, sizeof(warning))) {
+        snprintf(question, sizeof(question), "Restart the game and play the replay? Unsaved progress is lost. %s",
+                 warning);
+        Menu_ShowNotice("Play replay", question, anyway, 2, 1, play_replay_chosen);
+        return;
+    }
     Menu_ShowNotice("Play replay", "Restart the game and play the replay? Unsaved progress is lost.", buttons, 2, 1,
                     play_replay_chosen);
 }

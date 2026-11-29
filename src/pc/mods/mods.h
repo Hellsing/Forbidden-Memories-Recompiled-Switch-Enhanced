@@ -499,6 +499,48 @@ int Mods_RuntimeOption(int mod, int option);
 void Mods_OptionChanged(int mod, int option);
 unsigned Mods_CodeHash(int mod);
 unsigned Mods_Signature(void);
+
+/* A replay's mod set (notes/replays.md, Mods). The port's alone (recorder.c; none of it is lent to mods,
+ * tools/pc/build_config.py).
+ *
+ * Mods_ReplayBegin, then one Mods_ReplayAdd for each mod the replay names (its hash, as Mods_ReplayHash made it,
+ * when the file has one; `look` when it was recorded as look-only) and Mods_ReplaySetting for each of its
+ * options, all before Mods_Load: the replay's mods are the ones on, the others off but for a look-only mod of a
+ * play from boot (`from_here` is a play from a start state, where every active mod's manifest is in the state's
+ * signature). The decision for each installed mod is made as Mods_Load reads its manifest. Mods_SetEnabled,
+ * Mods_Apply, Mods_OptionSet and the profile save refuse from then on (Mods_ReplayHeld): the process that played
+ * a replay keeps its mods until it ends.
+ *
+ * Mods_ReplayDifferences: once the mods are loaded, how they differ from the replay's, a line each in `out`, and
+ * how many. Mods_ReplayChanged: how many mods the replay turned on or off against the player's own choice.
+ * Mods_ReplayHash: one mod's identity for a recording, from what is in memory (nothing is read); equal for the same
+ * manifest, data and options (not its code, whose fingerprint is of one target: the line writes it beside). Mods_LookOnly: whether the mod changes nothing a replay shows: metadata and `audio` only (a texture pack and named
+ * images change the frames and the guest's RAM: they count). */
+int Mods_ReplayHeld(void);
+void Mods_ReplayBegin(int from_here);
+int Mods_ReplayAdd(const char *id, unsigned hash, int has_hash, int look, const char *version, const char *code_target,
+                   unsigned code_hash);
+/* Where the mod is in the replay's list (its load order), or INT_MAX when the replay does not name it: equal ranks
+ * load in that order (Mods_Order), not in the folders' order, which another machine does not share. */
+int Mods_ReplayPosition(int mod);
+/* The replay's play is over and the game goes on in this process (recorder.c, release_settings): its mods stay
+ * until the game restarts, and what refuses a change says so (Mods_ReplayLockMessage, the text every refusal gives:
+ * the Mods window, Mods_Apply, the profile save). */
+void Mods_ReplayOver(void);
+const char *Mods_ReplayLockMessage(void);
+/* The target the code mods' objects are made for ("i386", "x86_64-windows"...): a code fingerprint is compared only
+ * between recordings and games of one target. */
+const char *Mods_CodeTarget(void);
+int Mods_ReplaySetting(const char *key, int value);
+int Mods_ReplayChanged(void);
+int Mods_ReplayDifferences(char *out, size_t size);
+unsigned Mods_ReplayHash(int mod);
+int Mods_LookOnly(int mod);
+unsigned Mods_DataHash(int mod);
+/* The `F mod-set:`, `F data-signatures:` and `F mod-settings:` words of a recording (replay_file.h), a '\n' apart
+ * if they have to be told: written in `out` like snprintf, the length they need without the NUL. */
+size_t Mods_ReplaySetLine(char *out, size_t size);
+size_t Mods_ReplaySettingsLine(char *out, size_t size);
 int Mods_DamageLife(int side, int life, int damage, int kind);
 /* The mods' "limits" by name (pc/cards/tables.h, Tables_Limit), which the
  * card tables hand over once they are built; `fallback` until then, and for

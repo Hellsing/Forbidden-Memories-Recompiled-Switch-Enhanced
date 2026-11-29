@@ -196,6 +196,33 @@ When tagging the first release past v0.3.0, replace the unreleased descriptions 
 the table and add that tag to `compat.RELEASES`; do not assign an unchosen
 release number in advance.
 
+### While a replay plays, and what makes a mod look-only
+
+A player's replay (`.yfmreplay`, [Replays](replays.md)) plays with the mods it was recorded with, whatever the player
+has on. Two things change for a mod while one plays; neither needs anything from the mod:
+
+- **`setting` and `set_setting` see the replay's copy.** The mod's options are the values the replay had
+  (`mod.<id>.<key>`, and the load order), and a key the replay did not have reads as not set: the player's own
+  values of the mod are not seen. `set_setting` changes that copy only: nothing a mod sets during a play reaches
+  the player's `settings.txt`. A variable `MEMORIES_MOD_<ID>_<KEY>` is still read first, as ever.
+- **`open_data` is the replay's folder.** `mod-data/<id>/` resolves under `replays/.playing/mod-data/<id>/`,
+  empty at the start: the mod finds none of the player's files and anything it writes stays there. (Nothing of the
+  mod's data is carried inside the replay yet, so a mod that reads its own file at load plays from its defaults,
+  as on a first run.) A mod that creates its default file when there is none, as Yamyi Mods does, does so there.
+
+The mods of a play are the replay's and cannot be changed from the Mods window until the game restarts.
+
+A replay is made with some mods and played, at a friend's, with others. A mod only **changes how the game looks or
+sounds** is not compared on a play from boot: it is *look-only*, when it has no code, no disc data or roster
+folder (`duelists`, `decks`, `drops`, `portraits`) and no top-level key other than the metadata (`id`, `name`,
+`version`, `author`, `description`, `min_api`, `restart`, `enabled`, `legacy_setting`, `settings`) and `audio`.
+Anything else, an unknown key included, makes the mod count: the replay then plays only with the mod on, and a
+friend who lacks it is asked once before the replay plays. **A texture pack (`textures`) and named images
+(`assets`) count, the HD pack with them**: the game reads some pictures back into its own memory, so a replay of
+a duel made with a pack has other guest RAM without it, not only other frames (`notes/replays.md`, "Which mods are
+look-only"). Keep a mod's sounds in a mod of their own when they should not be a condition of the replays made
+with it.
+
 ## Data mods: no code at all
 
 `data` is a list of entries, each naming a file on the disc by its retail

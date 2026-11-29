@@ -417,9 +417,24 @@ const char *Paths_ProgressDir(void)
     return progress_dir[0] ? progress_dir : NULL;
 }
 
+/* What a code mod stores (mod-data/<id>/, Mods_OpenData): while a replay plays, under the replay's own folder. */
+static char mod_data_dir[PATH_MAX_];
+
+void Paths_SetModDataDir(const char *directory)
+{
+    snprintf(mod_data_dir, sizeof(mod_data_dir), "%s", directory ? directory : "");
+}
+
+const char *Paths_ModDataDir(void)
+{
+    return mod_data_dir[0] ? mod_data_dir : NULL;
+}
+
 int Paths_User(char *out, size_t size, const char *relative)
 {
     if (progress_dir[0] && Paths_IsProgress(relative)) return join(out, size, progress_dir, relative, 1);
+    if (mod_data_dir[0] && relative && !strncmp(relative, "mod-data", 8) && (!relative[8] || relative[8] == '/'))
+        return join(out, size, mod_data_dir, relative, 1);
     return join(out, size, Paths_UserDir(), relative, 1);
 }
 

@@ -144,6 +144,11 @@ void Recorder_HostAction(const char *what);
 /* Platform_RestartGame, before it ends this process: a recording ends and
  * is saved, as atexit would have it. */
 void Recorder_BeforeRestart(void);
+/* File > Play replay...: whether the replay `file` was made with mods this game does not have (a look-only mod
+ * does not count) or in a language it has no text for, and if so, the sentence for the question that is asked
+ * before the game restarts into it, in `text`: 1, else 0 and `text` empty. Reads replay.json only (an older
+ * file, or one that cannot be read, has nothing to say). Main thread. */
+int Recorder_PlayWarning(const char *file, char *text, size_t size);
 /* The notice the recorder has for the player, once: 1 with it, else 0. */
 int Recorder_TakeNotice(char *title, size_t title_size, char *text, size_t text_size);
 

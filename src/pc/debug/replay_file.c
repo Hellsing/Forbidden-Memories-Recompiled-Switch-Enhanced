@@ -4,6 +4,7 @@
 #include "pc/compat/fs.h"
 #include "replay_file.h"
 #include "pc/mods/import.h"
+#include "pc/mods/json.h"
 #include "pc/platform/paths.h"
 #include <dirent.h>
 #include <ctype.h>
@@ -345,10 +346,12 @@ static int read_line(FILE *file, char **line, size_t *capacity)
  * long its line: nothing here has a size of its own that a line could outgrow. */
 static char *header_json(const char *recording, size_t *size, int *from_boot)
 {
-    static const char *const keys[] = {"build: ", "os: ", "settings: ", "mods: ", "clock: "};
+    static const char *const keys[] = {"build: ", "os: ", "settings: ", "mods: ", "clock: ", "mod-set: ", "mod-settings: ",
+                                       "mod-signature: ", "data-signatures: "};
     enum { KEY_COUNT = sizeof(keys) / sizeof(keys[0]) };
     /* On the heap and not static: it runs on a pack's thread, and two packs may run at once. */
     char *values[KEY_COUNT] = {NULL}, *line = malloc(8192);
+    int present[KEY_COUNT] = {0};   /* the optional lines (the mods'), left out of the JSON when the file has none */
     size_t capacity = 8192, json_size = 16384;
     char build[64] = "", language[16] = "0";
     int boot = 0; /* "start boot": no start state in the file */
@@ -376,6 +379,7 @@ static char *header_json(const char *recording, size_t *size, int *from_boot)
     if (file) fclose(file);
     free(line);
     for (i = 0; i < KEY_COUNT && more >= 0; i++) {
+        present[i] = values[i] != NULL;
         if (!values[i]) values[i] = strdup("");
         if (!values[i]) more = -1;
         else json_size += 8 * strlen(values[i]); /* a word's quotes and a control character's \u00xx at worst */
@@ -401,6 +405,24 @@ static char *header_json(const char *recording, size_t *size, int *from_boot)
     json_words(&at, end, values[2], 1);
     json_raw(&at, end, ",\n  \"mods\": ");
     json_words(&at, end, strcmp(values[3], "none") ? values[3] : "", 0);
+    /* What the replay's mods were (notes/replays.md, "Mods"): each mod as hash/kind/version, the load order and
+     * options, what a start state checks. None of it in a file made before them. */
+    if (present[5]) {
+        json_raw(&at, end, ",\n  \"mod_set\": ");
+        json_words(&at, end, strcmp(values[5], "none") ? values[5] : "", 1);
+    }
+    if (present[6]) {
+        json_raw(&at, end, ",\n  \"mod_settings\": ");
+        json_words(&at, end, values[6], 1);
+    }
+    if (present[8]) {
+        json_raw(&at, end, ",\n  \"data_signatures\": ");
+        json_words(&at, end, values[8], 1);
+    }
+    if (present[7]) {
+        json_raw(&at, end, ",\n  \"mod_signature\": ");
+        json_string(&at, end, values[7], strlen(values[7]));
+    }
     json_raw(&at, end, ",\n  \"language\": ");
     json_string(&at, end, language, strlen(language));
     json_raw(&at, end, boot ? "\n },\n \"start\": {\"kind\": \"boot\"},\n"
@@ -769,7 +791,12 @@ int ReplayFile_Open(const char *file, char *recording, size_t recording_size, ch
         snprintf(why, why_size, "The user folder's path is too long.");
         return -1;
     }
-    if (!access(folder, F_OK)) Mods_ImportRemoveTree(folder);
+    /* The last play's folder goes first, and a play whose folder cannot be emptied does not start: what is left in
+     * it (a mod's data, a save) would be the new play's. */
+    if (!access(folder, F_OK) && (Mods_ImportRemoveTree(folder) || !access(folder, F_OK))) {
+        snprintf(why, why_size, "The last replay's folder %s could not be emptied.", folder);
+        return -1;
+    }
     if (snprintf(progress, progress_size, "%s/progress", folder) >= (int)progress_size ||
         snprintf(recording, recording_size, "%s/recording.txt", folder) >= (int)recording_size ||
         snprintf(state, state_size, "%s/start.state", folder) >= (int)state_size || Paths_MakeDirs(progress)) {
@@ -799,6 +826,107 @@ int ReplayFile_Open(const char *file, char *recording, size_t recording_size, ch
     }
     Mods_ImportClose(import);
     return got > 0 ? 0 : -1;
+}
+
+/* Only replay.json is taken from the .yfmreplay, to a file of its own that is read and removed: nothing else is
+ * unpacked, and the folder a replay plays from (ReplayFile_Open) is not touched. */
+int ReplayFile_Peek(const char *file, void (*mod)(const char *id, const char *detail, void *context), void *context,
+                    int *language)
+{
+    char path[1100], why[300], error[160];
+    ModsImport *import;
+    JsonDocument *document;
+    const JsonValue *header, *list, *item;
+    int got;
+    *language = -1;
+    if (Paths_User(path, sizeof(path), "replays/.peek-replay.json")) return -1;
+    if (!(import = Mods_ImportOpen(file, why, sizeof(why)))) return -1;
+    got = Mods_ImportExtract(import, "replay.json", path, 1ul << 20, why, sizeof(why));
+    Mods_ImportClose(import);
+    if (got <= 0) return -1;
+    document = Json_ParseFile(path, error, sizeof(error));
+    remove(path);
+    if (!document) return -1;
+    header = Json_Member(Json_Root(document), "header");
+    if (Json_Member(header, "language")) *language = (int)strtol(Json_String(Json_Member(header, "language"), "-1"), NULL, 10);
+    list = Json_Member(header, "mod_set");
+    if (list) {
+        /* "<id>": "<hash>/<kind>/<version>": the version is %XX-escaped (manager.c, Mods_ReplaySetLine). */
+        for (item = Json_At(list, 0); item; item = Json_Next(item))
+            if (Json_Name(item)) mod(Json_Name(item), Json_String(item, ""), context);
+    } else {
+        for (item = Json_At(Json_Member(header, "mods"), 0); item; item = Json_Next(item))
+            mod(Json_String(item, ""), "", context);
+    }
+    Json_Free(document);
+    return 0;
+}
+
+/* The bytes a "%XX" word stands for (manager.c, Mods_ReplaySetLine writes a version so). A file is someone's: a
+ * control character is a '?', so that what is printed or shown from it is one line of text. */
+void ReplayFile_UnescapeWord(char *out, size_t size, const char *text)
+{
+    size_t n = 0;
+    while (*text && n + 1 < size) {
+        unsigned value = (unsigned char)*text;
+        if (*text == '%' && text[1] && text[2]) {
+            char pair[3] = {text[1], text[2], 0};
+            unsigned hex;
+            if (sscanf(pair, "%2x", &hex) == 1) {
+                value = hex;
+                text += 2;
+            }
+        }
+        text++;
+        out[n++] = value < 0x20 || value == 0x7f ? '?' : (char)value;
+    }
+    out[n] = '\0';
+}
+
+typedef struct {
+    char *text;
+    size_t size, used;
+    int missing;
+    int (*installed)(const char *id);
+} Missing;
+
+static void note_missing(const char *id, const char *detail, void *context)
+{
+    Missing *list = context;
+    const char *slash = strchr(detail, '/'), *last = slash ? strchr(slash + 1, '/') : NULL;
+    char version[64], raw[200], *end;
+    size_t length;
+    if (!*id || strspn(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != strlen(id)) return;
+    if (slash && !strncmp(slash + 1, "look/", 5)) return;   /* a look-only mod's absence changes nothing */
+    if (list->installed(id) || list->used + 1 >= list->size) return;
+    /* What follows the version, after a '/', is the code's fingerprint: cut there first, as a "%2F" in a version is its own. */
+    snprintf(raw, sizeof(raw), "%s", last ? last + 1 : "");
+    if ((end = strchr(raw, '/')) != NULL) *end = '\0';
+    ReplayFile_UnescapeWord(version, sizeof(version), raw);
+    length = (size_t)snprintf(list->text + list->used, list->size - list->used, "%s%s%s%s", list->missing++ ? ", " : "", id,
+                              version[0] ? " " : "", version);
+    list->used = list->used + length >= list->size ? list->size - 1 : list->used + length;
+}
+
+int ReplayFile_Warning(const char *file, int (*installed)(const char *id), int (*available)(int language),
+                       const char *(*label)(int language), char *text, size_t size)
+{
+    char names[300] = "";
+    Missing list = {names, sizeof(names), 0, 0, installed};
+    int language = -1;
+    size_t used = 0;
+    if (size) text[0] = '\0';
+    if (ReplayFile_Peek(file, note_missing, &list, &language) || !size) return 0;
+    if (list.missing)
+        used += (size_t)snprintf(text, size, "This replay was made with mods you don't have: %s.", names);
+    if (language >= 0 && !available(language) && used < size) {
+        const char *name = label(language);
+        used += (size_t)snprintf(text + used, size - used, "%sIt was made in %s, which is not installed here.", used ? " " : "",
+                                 name && *name ? name : "?");
+    }
+    if (used >= size) used = size - 1;
+    if (used && used + 40 < size) snprintf(text + used, size - used, " It may not play as it was recorded.");
+    return text[0] != '\0';
 }
 
 int ReplayFile_Is(const char *path)
