@@ -626,6 +626,7 @@ static const char *after_stop(void)
 static void release_settings(void)
 {
     int count;
+    if (player_play) Mods_ReplayOver();   /* the replay's mods stay until a restart, and the refusals say so */
     if (player_play)
         fprintf(stderr, "memories-pc: replay: saves go to %s and mod data to %s, never the player's own, until the game restarts\n",
                 Paths_ProgressDir() ? Paths_ProgressDir() : "(none)", Paths_ModDataDir() ? Paths_ModDataDir() : "(none)");

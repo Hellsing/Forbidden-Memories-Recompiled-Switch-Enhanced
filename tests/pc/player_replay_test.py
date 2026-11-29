@@ -1165,7 +1165,7 @@ def textures_reach_guest_ram(work: Path) -> None:
     recolored sheets, played with the pack and without it, has not only other frame hashes but other guest RAM
     where the game reads a picture back (StoreImage: the duel's card readback). One state is taken in each play at
     the same frame, inside the stretch where they part (VBlanks 5059 to 5179, 15 bytes at 0x801E006C), and
-    the two RAMs are compared. Needs the disc's files at game/DATA (the pack is made from them)."""
+    the RAMs are compared: the pack on and off differ, the pack on twice does not. Needs the disc's files at game/DATA (the pack is made from them)."""
     if not (ROOT / "game/DATA").is_dir():
         print("player_replay_test: textures and guest RAM: skipped (no game/DATA)")
         return
@@ -1173,7 +1173,7 @@ def textures_reach_guest_ram(work: Path) -> None:
     recorded = replay.parse(source / "recording.txt")
     frame = next(frame for (index, frame), _ in sorted(recorded["H"].items()) if index >= 5120)
     states = {}
-    for name in ("on", "off"):
+    for name in ("on", "off", "on-again"):   # the third, the first again: what a RAM difference is more than
         folder = work / f"ram-{name}-replay"
         shutil.copytree(source, folder, ignore=shutil.ignore_patterns("__pycache__"))
         game = replay.Replay(folder)
@@ -1182,6 +1182,7 @@ def textures_reach_guest_ram(work: Path) -> None:
         states[name] = work / f"ram-{name}.state"
         played = replay.play_recorded(game, EXE, work / f"ram-{name}", 900, {"MEMORIES_SAVE_STATE": f"{frame}:{states[name]}"})
         assert played and states[name].is_file(), f"the {name} play made no state"
+    assert replay.first_ram_difference(states["on"], states["on-again"]) is None, "the same play twice has other RAM: no control"
     difference = replay.first_ram_difference(states["on"], states["off"])
     assert difference, "the texture pack did not change guest RAM at the checkpoint: it may be look-only after all"
     for state in states.values():

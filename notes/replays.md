@@ -355,7 +355,9 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
   plays from its defaults): it waits for the owners' decision on what a shared file may carry.
 - **The Mods window cannot change mods during a play** (`Mods_ReplayHeld`): Apply says "Mods cannot change while a
   replay plays: File > Stop replay first", `Mods_SetEnabled`, `Mods_Apply`, `Mods_OptionSet` and the profile save
-  refuse, as the window shows it.
+  refuse, as the window shows it; so do Import, Remove, the modpack export and the HD pack's Download. After the
+  play has stopped with the game going on, the same refusals say "restart the game first (File > Stop replay)"
+  (`Mods_ReplayOver`, `Mods_ReplayLockMessage`), which is true for as long as they hold.
 - **When a play stops and the game goes on in the same process** (a host action, its end, a start state that
   does not load) the replay's mods **stay on until the game restarts**: the fixed settings go back to the viewer's
   live (`release_settings`), but unloading mods mid-run is not safe (a code mod's hooks and data, the card tables, the
@@ -374,12 +376,15 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
   left and another is used, said on stderr). #544's sweep of leftovers takes only `.partial` files and `.parts`
   folders of `replays/` and never this one. A play whose `.playing` folder cannot be removed does not start (a
   notice says why): what is left in it would be the new play's.
-- **What a file says is checked against what is installed.** A file is someone's. Its option values are checked
-  against the manifest once it is read (`replay_check_options`): one the declaration does not allow (the range, the
-  choices) is the default instead, and a `differs:` line says so. A knob a mod keeps that it does not declare is
-  kept as the file has it: it is part of what a start state checks and the mod reads it by `host->setting`, so it
-  is bounded (at most 8192 named values and 1024 hidden prefixes in all, 4096 options, 256 mods, a header line of 1
-  MiB) and not dropped. A mod id is letters, digits, `-` and `_`, or the entry is left out; a repeated id is taken
+- **What a file says is checked against what is installed.** A file is someone's. Its option values are played
+  as the recording had them: the game that was recorded ran with them (`Mods_Setting` does not check a stored
+  value, and a hand-edited `settings.txt` can hold anything a code mod must cope with), so a value the manifest
+  does not allow (not checked for an int that declares no range) is said on stderr
+  (`replay_check_options`) and not changed. A knob a mod keeps that it does not declare is kept as the file has
+  it: it is part of what a start state checks and the mod reads it by `host->setting`. All of it is bounded (at
+  most 8192 named values and 1024 hidden prefixes in all, 4096 options of at most 255 characters, 256 mods, a
+  header line of 1 MiB), and what the bounds leave out is counted in a `differs:` line (so `MEMORIES_REPLAY_STRICT`
+  refuses it). A mod id is letters, digits, `-` and `_`, or the entry is left out; a repeated id is taken
   once; a version has its control characters shown as `?`. A mod that was removed or does not load is not installed
   (the question before the restart and the differences), and a mod that does not load is no difference on a play
   from boot when the file calls it look-only.

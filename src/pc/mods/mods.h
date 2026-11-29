@@ -523,6 +523,11 @@ int Mods_ReplayAdd(const char *id, unsigned hash, int has_hash, int look, const 
 /* Where the mod is in the replay's list (its load order), or INT_MAX when the replay does not name it: equal ranks
  * load in that order (Mods_Order), not in the folders' order, which another machine does not share. */
 int Mods_ReplayPosition(int mod);
+/* The replay's play is over and the game goes on in this process (recorder.c, release_settings): its mods stay
+ * until the game restarts, and what refuses a change says so (Mods_ReplayLockMessage, the text every refusal gives:
+ * the Mods window, Mods_Apply, the profile save). */
+void Mods_ReplayOver(void);
+const char *Mods_ReplayLockMessage(void);
 /* The target the code mods' objects are made for ("i386", "x86_64-windows"...): a code fingerprint is compared only
  * between recordings and games of one target. */
 const char *Mods_CodeTarget(void);

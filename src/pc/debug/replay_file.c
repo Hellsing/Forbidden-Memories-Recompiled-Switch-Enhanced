@@ -894,13 +894,15 @@ static void note_missing(const char *id, const char *detail, void *context)
 {
     Missing *list = context;
     const char *slash = strchr(detail, '/'), *last = slash ? strchr(slash + 1, '/') : NULL;
-    char version[64], *end;
+    char version[64], raw[200], *end;
     size_t length;
     if (!*id || strspn(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != strlen(id)) return;
     if (slash && !strncmp(slash + 1, "look/", 5)) return;   /* a look-only mod's absence changes nothing */
     if (list->installed(id) || list->used + 1 >= list->size) return;
-    ReplayFile_UnescapeWord(version, sizeof(version), last ? last + 1 : "");
-    if ((end = strchr(version, '/')) != NULL) *end = '\0';   /* what follows the version is the code's fingerprint */
+    /* What follows the version, after a '/', is the code's fingerprint: cut there first, as a "%2F" in a version is its own. */
+    snprintf(raw, sizeof(raw), "%s", last ? last + 1 : "");
+    if ((end = strchr(raw, '/')) != NULL) *end = '\0';
+    ReplayFile_UnescapeWord(version, sizeof(version), raw);
     length = (size_t)snprintf(list->text + list->used, list->size - list->used, "%s%s%s%s", list->missing++ ? ", " : "", id,
                               version[0] ? " " : "", version);
     list->used = list->used + length >= list->size ? list->size - 1 : list->used + length;

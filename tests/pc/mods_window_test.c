@@ -1981,6 +1981,43 @@ static void test_modpack_round_trip(const char *self)
     else unsetenv("MEMORIES_MODS_DIR");
     ModsWindow_Init();
 }
+/* While a replay's mods are held, the window changes none of them (notes/mods-window.md): Import mod..., Remove and
+ * the HD pack's Download say why and do nothing, and what they say is true after the play stops too. */
+static void test_replay_lock(void)
+{
+    static const ZipItem lock[] = {{"rmlock/mod.json", "{\"id\": \"rmlock\", \"name\": \"Lock me\"}", 1, 0, 0, 0, 0, 0}};
+    int x, y, mod, picked = picks, count;
+    const char *said;
+    snprintf(import_source, sizeof(import_source), "%s/picked.zip", root);
+    test_touch = 48;
+    HdPack_SetNet(&fake_net);
+    ModsWindow_SetImport(fake_pick, fake_picked, fake_fetch);
+    ModsWindow_Init();
+    ModsWindow_Resize(1600, 900);
+    said = import_zip(lock, 1);
+    assert(strstr(said, "Imported Lock me."));
+    mod = find("rmlock");
+    count = Mods_Count();
+    assert(mod >= 0 && folder_has("mods/rmlock/mod.json") && ModsWindow_Locate(MODS_UI_HD, &x, &y));
+    picked = picks;
+    Mods_ReplayBegin(0);
+    tap_widget(MODS_UI_FOLDER); /* Import mod...: not started */
+    assert(picks == picked && strstr(said_now(), "Mods cannot change while a replay plays: File > Stop replay first"));
+    tap_widget(MODS_UI_REMOVE);
+    assert(strstr(said_now(), "Mods cannot change while a replay plays") && folder_has("mods/rmlock/mod.json") &&
+           !Mods_Removed(mod));
+    tap_widget(MODS_UI_HD); /* the download: not even asked about */
+    assert(strstr(said_now(), "Mods cannot change while a replay plays") && !ModsWindow_ImportBusy(1) &&
+           Mods_Count() == count);
+    Mods_ReplayOver(); /* the play stopped, the game goes on: the refusal says to restart */
+    tap_widget(MODS_UI_REMOVE);
+    assert(strstr(said_now(), "restart the game first") && !strstr(said_now(), "while a replay plays") &&
+           folder_has("mods/rmlock/mod.json"));
+    assert(picks == picked && Mods_Count() == count);
+    HdPack_SetNet(NULL);
+    ModsWindow_SetImport(NULL, NULL, NULL);
+    test_touch = 0;
+}
 int main(int argc, char **argv)
 {
     char path[1024];
@@ -2189,6 +2226,7 @@ int main(int argc, char **argv)
     test_modpack_enter();
     test_modpack_close();
     test_modpack_round_trip(argv[0]);
+    test_replay_lock(); /* last: the replay's mods are held from here on */
     ModsWindow_Init();
     ModsWindow_Resize(720, 480);
     ModsWindow_Size(&w, &h);

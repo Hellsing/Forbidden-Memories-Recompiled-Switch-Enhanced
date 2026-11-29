@@ -375,7 +375,7 @@ static void the_question_names_what_is_missing(void)
     const char *recorded =
         "yfm-recording 1\nbuild 0badf00d\nstart boot\nF build: test\nF os: test\nF settings: language=7\nF mods: none\n"
         "F mod-set: here-mod=aabbccdd/data/1.0 gone-mod=00000000/data/2.0%0A5 look-gone=00000000/look/1 "
-        "code-gone=00000001/code/3/i386:deadbeef bad%0Aid=00000000/data/1\n"
+        "code-gone=00000001/code/3/i386:deadbeef slash-mod=00000000/data/1%2F2/i386:00000001 bad%0Aid=00000000/data/1\n"
         "F clock: virtual\nH 0 0 0123456789abcdef\nE 1 1\n";
     int saved, failed;
     path_in(file, sizeof(file), "question.yfmreplay");
@@ -386,7 +386,7 @@ static void the_question_names_what_is_missing(void)
     take_all(&saved, &failed, NULL, 0);
     CHECK(saved == 1 && !failed);
     CHECK(ReplayFile_Warning(file, fake_installed, fake_available, fake_label, text, sizeof(text)));
-    CHECK(!strcmp(text, "This replay was made with mods you don't have: gone-mod 2.0?5, code-gone 3. "
+    CHECK(!strcmp(text, "This replay was made with mods you don't have: gone-mod 2.0?5, code-gone 3, slash-mod 1/2. "
                         "It was made in ?, which is not installed here. It may not play as it was recorded."));
     /* No room for a sentence: nothing is said. */
     CHECK(!ReplayFile_Warning(file, fake_installed, fake_available, fake_label, text, 0));
@@ -395,6 +395,40 @@ static void the_question_names_what_is_missing(void)
         ReplayFile_UnescapeWord(version, sizeof(version), "1%0A2%zz%41");
         CHECK(!strcmp(version, "1?2%zzA"));
     }
+}
+
+/* The last play's folder (replays/.playing) is emptied before a play starts, and a play whose folder cannot be emptied
+ * does not start: what is left in it (a mod's data, a save) would be the new play's. A file kept open keeps Windows
+ * from removing it; elsewhere a folder that is not writable does (and a user who may write to it anyway, root, has
+ * no such folder to test with). */
+static void a_folder_that_cannot_be_emptied_stops_the_play(void)
+{
+    char folder[1100], held[1200], recording[1100], state[1100], progress[1100], why[400] = "";
+    FILE *hold;
+    CHECK(!Paths_User(folder, sizeof(folder), "replays/.playing") && !Paths_MakeDirs(folder));
+    snprintf(held, sizeof(held), "%s/held.txt", folder);
+    hold = fopen(held, "wb");
+    CHECK(hold != NULL);
+    if (!hold) return;
+#ifndef _WIN32
+    chmod(folder, 0555);
+    if (!access(folder, W_OK)) {   /* the user can write to it all the same */
+        fclose(hold);
+        chmod(folder, 0755);
+        printf("replay_pack_test: a folder that cannot be emptied: skipped (this user can write to a read-only folder)\n");
+        Mods_ImportRemoveTree(folder);
+        return;
+    }
+#endif
+    CHECK(ReplayFile_Open("none.yfmreplay", recording, sizeof(recording), state, sizeof(state), progress, sizeof(progress),
+                          why, sizeof(why)) == -1);
+    CHECK(strstr(why, "could not be emptied") != NULL);   /* not "no such file": it stopped before it looked */
+    CHECK(exists(held));
+    fclose(hold);
+#ifndef _WIN32
+    chmod(folder, 0755);
+#endif
+    CHECK(!Mods_ImportRemoveTree(folder) && !exists(folder));
 }
 
 static void failures_leave_no_file(void)
@@ -842,6 +876,7 @@ int main(int argc, char **argv)
     replaces_an_old_file_and_boot_has_no_state();
     a_long_header_is_kept_whole();
     the_question_names_what_is_missing();
+    a_folder_that_cannot_be_emptied_stops_the_play();
     failures_leave_no_file();
     several_at_once_up_to_the_slots();
     other_spellings_of_a_file();

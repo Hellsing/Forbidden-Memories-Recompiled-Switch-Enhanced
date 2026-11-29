@@ -184,7 +184,7 @@ int Mods_Apply(const int *enabled, char *error, size_t size)
 {
     int applied;
     if (Mods_ReplayHeld()) {
-        snprintf(error, size, "Mods cannot change while a replay plays: File > Stop replay first");
+        snprintf(error, size, "%s", Mods_ReplayLockMessage());
         return 0;
     }
     Mods_HoldModuleNotes(1);
@@ -332,7 +332,7 @@ int Mods_ProfileSave(const char *name)
     int i, failed;
     profile_error[0] = 0;
     if (Mods_ReplayHeld()) {   /* what it would write is the replay's mods, not the player's */
-        snprintf(profile_error, sizeof(profile_error), "Mods cannot change while a replay plays: File > Stop replay first");
+        snprintf(profile_error, sizeof(profile_error), "%s", Mods_ReplayLockMessage());
         return 0;
     }
     if (!profile_path(path, sizeof(path), name))
@@ -484,9 +484,10 @@ unsigned Mods_Signature(void)
 /* --- a replay's view of the mods (mods.h, Mods_ReplayHash) ------------------
  *
  * Which mod is which in a recording, from what is in memory already: the same pieces as Mods_Signature, one mod
- * at a time, and nothing read from disk. The hash covers the manifest, the lists read from it, the code's
- * fingerprint, the data the mod put on the disc (Mods_DataHash) and the options as they are applied; not the
- * files a code mod reads when it runs (its mod-data is the replay's own, paths.h). */
+ * at a time, and nothing read from disk. The hash covers the manifest, the lists read from it, the data the mod
+ * put on the disc (Mods_DataHash) and the options as they are applied; not its code (an object is built for each
+ * target, so its fingerprint is written beside the hash with the target, Mods_ReplaySetLine), and not the files
+ * a code mod reads when it runs (its mod-data is the replay's own, paths.h). */
 unsigned Mods_ReplayHash(int i)
 {
     unsigned hash = hash_text(2166136261u, Mods_Id(i));

@@ -1604,7 +1604,7 @@ static void pack_export(const char *chosen)
     size_t n = strlen(chosen);
     if (export_job.running) return;
     if (Mods_ReplayHeld()) {   /* the order and options it would write are the replay's, not the player's */
-        put(status, sizeof(status), "Mods cannot change while a replay plays: File > Stop replay first");
+        put(status, sizeof(status), "%s", Mods_ReplayLockMessage());
         return;
     }
     snprintf(export_job.path, sizeof(export_job.path), "%s%s", chosen, n > 4 && !strcmp(chosen + n - 4, ".zip") ? "" : ".zip");
@@ -2998,7 +2998,7 @@ static void apply(void)
     }
     if (Mods_ReplayHeld()) {   /* the mods a replay plays with stay as it had them until the game restarts */
         pending = 0;
-        snprintf(status, sizeof(status), "Mods cannot change while a replay plays: File > Stop replay first");
+        snprintf(status, sizeof(status), "%s", Mods_ReplayLockMessage());
         return;
     }
     if (restart && (import_job.running || export_job.running || prep.running)) {
@@ -3400,7 +3400,7 @@ static void import_start(void)
     if (import_step)
         return;
     if (Mods_ReplayHeld()) {   /* what it would turn off or on is lost into the replay's copy */
-        put(status, sizeof(status), "Mods cannot change while a replay plays: File > Stop replay first");
+        put(status, sizeof(status), "%s", Mods_ReplayLockMessage());
         return;
     }
     if (import_pick(why, sizeof(why))) {
@@ -3461,7 +3461,7 @@ static void remove_start(void)
         return;
     name = Mods_Name(selected);
     if (Mods_ReplayHeld()) {
-        put(status, sizeof(status), "Mods cannot change while a replay plays: File > Stop replay first");
+        put(status, sizeof(status), "%s", Mods_ReplayLockMessage());
         return;
     }
     if (hd_step || import_step || import_waiting) {
@@ -3500,7 +3500,7 @@ static void remove_confirm(void)
     remove_target = -1;
     pending = 0;
     if (Mods_ReplayHeld()) {
-        put(status, sizeof(status), "Mods cannot change while a replay plays: File > Stop replay first");
+        put(status, sizeof(status), "%s", Mods_ReplayLockMessage());
         return;
     }
     if (mod < 0 || mod >= Mods_Count() || Mods_Removed(mod) || Mods_InUse(mod)) {
@@ -3856,6 +3856,11 @@ static void hd_confirm(void)
 {
     char folder[1024];
     pending = 0;
+    if (Mods_ReplayHeld()) {
+        put(status, sizeof(status), "%s", Mods_ReplayLockMessage());
+        hd_end();
+        return;
+    }
     if (Paths_User(folder, sizeof(folder), "downloads") || Paths_MakeDirs(folder)) {
         put(status, sizeof(status), "Could not make the app's downloads folder.");
         hd_end();
@@ -3983,6 +3988,10 @@ static void hd_tap(void)
     }
     if (hd_step)
         return;
+    if (Mods_ReplayHeld()) {   /* a download would write the mods folder and replace a texture pack that is on */
+        put(status, sizeof(status), "%s", Mods_ReplayLockMessage());
+        return;
+    }
     if (import_step || import_waiting) {
         put(status, sizeof(status), "Wait for the import to finish first.");
         return;

@@ -7,7 +7,7 @@
 #include "mods_test.c"
 #undef main
 
-#define DATA_MOD_HASH 0x2B121C44u   /* data-mod as it is written below, on any target (nothing of the code or the folder in it) */
+#define DATA_MOD_HASH 0xD1494CBAu   /* data-mod as it is written below, on any target (nothing of the code or the folder in it) */
 
 static void slurp(const char *path, char *text, size_t size)
 {
@@ -66,6 +66,12 @@ int main(int argc, char **argv)
     /* Two data mods of one rank, the replay listing the later folder first: loaded in the replay's order. */
     mod("aaa-first", "\"data\":[{\"lba\":5004,\"patch\":[{\"at\":0,\"bytes\":\"EE\"}]}]");
     mod("zzz-second", "\"data\":[{\"lba\":5005,\"patch\":[{\"at\":0,\"bytes\":\"FF\"}]}]");
+    /* The code's fingerprint is compared on the recording's target and not on another; two mods that must load in an
+     * order the replay does not list (ord-b needs ord-a first). */
+    mod("code-same", "\"data\":[{\"lba\":5006,\"patch\":[{\"at\":0,\"bytes\":\"11\"}]}]");
+    mod("code-other", "\"data\":[{\"lba\":5007,\"patch\":[{\"at\":0,\"bytes\":\"22\"}]}]");
+    mod("ord-a", "\"data\":[{\"lba\":5008,\"patch\":[{\"at\":0,\"bytes\":\"33\"}]}]");
+    mod("ord-b", "\"after\":[\"ord-a\"],\"data\":[{\"lba\":5009,\"patch\":[{\"at\":0,\"bytes\":\"44\"}]}]");
     mod("other-data", "\"data\":[{\"lba\":5001,\"patch\":[{\"at\":0,\"bytes\":\"BB\"}]}]");
     /* A texture pack and named images change the frames' hashes (mods.c, Mods_LookOnly): they count. */
     mod("texture-pack", "\"textures\":\"images\"");
@@ -112,7 +118,10 @@ int main(int argc, char **argv)
                                                                  0, 0, 0, "", NULL, 0) < 0);
     assert(!Mods_ReplayAdd("zzz-second", 0, 0, 0, "", NULL, 0) && !Mods_ReplayAdd("aaa-first", 0, 0, 0, "", NULL, 0));
     assert(Mods_ReplaySetting("mod.data-mod.level", 2));
-    assert(Mods_ReplaySetting("mod.data-mod.rate", 77));                  /* the manifest allows 0 to 5 */
+    assert(!Mods_ReplayAdd("code-same", 0, 0, 0, "", Mods_CodeTarget(), 0xABCDu));   /* a code fingerprint, here (a data mod: 0) */
+    assert(!Mods_ReplayAdd("code-other", 0, 0, 0, "", "another-target", 0xABCDu));  /* ...of another target: not compared */
+    assert(!Mods_ReplayAdd("ord-b", 0, 0, 0, "", NULL, 0) && !Mods_ReplayAdd("ord-a", 0, 0, 0, "", NULL, 0));
+    assert(Mods_ReplaySetting("mod.data-mod.rate", 77));                  /* the manifest allows 0 to 5: played as it was */
     assert(!Mods_ReplaySetting("mod.data-mod.rate", 3));                  /* a repeated key: the first stands */
     assert(Mods_ReplaySetting("mod.data-mod.order", 0));
     assert(!Mods_ReplaySetting("mod.look-audio.x", 1) == !here);        /* a look-only mod's, from boot: the player's */
@@ -141,8 +150,8 @@ int main(int argc, char **argv)
     assert(Mods_Active(find("texture-pack")) && !Mods_Active(find("image-assets")));
     /* The replay's options, not the player's; the player's own are not seen, but another mod's are. */
     assert(Settings_GetNamed("mod.data-mod.level", -1) == 2 && Mods_Setting("data-mod", "level", -5) == 2);
-    /* A value the manifest does not allow is its default, and said (Mods_ReplayDifferences). */
-    assert(Settings_GetNamed("mod.data-mod.rate", -1) == 2 && Mods_Setting("data-mod", "rate", -5) == 2);
+    /* A value the manifest does not allow is played as the recording had it: the recorded game ran with it. */
+    assert(Settings_GetNamed("mod.data-mod.rate", -1) == 77 && Mods_Setting("data-mod", "rate", -5) == 77);
     /* Equal ranks load in the replay's order, not the folders': zzz-second was listed first. */
     assert(Mods_Active(find("aaa-first")) && Mods_Active(find("zzz-second")));
     assert(Mods_Sequence(find("zzz-second")) < Mods_Sequence(find("aaa-first")));
@@ -159,9 +168,14 @@ int main(int argc, char **argv)
     assert(!strcmp(before, after) && !strstr(after, "token"));
     /* What differs from the recording: a mod that is not here and one with another hash, and from a state the mods
      * that are on and the replay does not name; a look-only mod from boot is not counted. */
-    assert(Mods_ReplayDifferences(lines, sizeof(lines)) == (here ? 5 : 4));
-    assert(strstr(lines, "mod data-mod: the option rate was 77, which it does not allow; 2 is used"));
-    assert(!strstr(lines, "another order"));
+    /* The hash of data-mod, the mod that is not installed, the variable's mod, the code that is not the recorded one (the
+     * target is ours), the order of ord-a and ord-b, the four entries the file made up that were left out. */
+    assert(Mods_ReplayDifferences(lines, sizeof(lines)) == (here ? 7 : 6));
+    assert(strstr(lines, "its code is not the recorded one (0000abcd, here 00000000)"));
+    assert(!strstr(lines, "mod code-other"));
+    assert(strstr(lines, "mods loaded in another order: ord-a before ord-b, recorded the other way round"));
+    assert(!strstr(lines, "zzz-second before") && !strstr(lines, "which it does not allow"));
+    assert(strstr(lines, "4 entries of the file were left out"));
     assert(strstr(lines, "mod env-on: on here, not in the recording"));
     /* A mod that does not load is not compared as a look-only one from boot; from a state it is a difference. */
     assert(!!strstr(lines, "mod broken-look") == here);
@@ -169,7 +183,7 @@ int main(int argc, char **argv)
     /* The mods it turned on or off against the player's own choice: the data mod, the other data mod, the roster
      * and the unknown key, and the one the player had off: the texture pack stays on, the image assets were off; from
      * a state also the look-only mods that differ (the other one the player had on, the one it had off). */
-    assert(Mods_ReplayChanged() == (here ? 11 : 9));
+    assert(Mods_ReplayChanged() == (here ? 15 : 13));
     /* The identity of a mod is the same each time, and not another mod's. */
     assert(Mods_ReplayHash(find("data-mod")) == DATA_MOD_HASH);   /* made apart, in a run of its own: hash_json of the manifest, the options */
     assert(Mods_ReplayHash(find("data-mod")) != Mods_ReplayHash(find("other-data")));
@@ -189,6 +203,10 @@ int main(int argc, char **argv)
     Mods_SetEnabled(find("other-data"), 1);
     assert(!Mods_Active(find("other-data")) && !Mods_OptionSet(find("data-mod"), 0, 5));
     assert(!Mods_ProfileSave("replay-test") && strstr(Mods_ProfileSaveError(), "Mods cannot change"));
+    /* After the play stops with the game going on, the mods are still the replay's, and the refusal says what to do. */
+    Mods_ReplayOver();
+    assert(!Mods_Apply(enabled, error, sizeof(error)) && strstr(error, "restart the game first") &&
+           !strstr(error, "while a replay plays"));
     /* A reload of the settings (Game > Reload settings) says the same again. */
     Settings_Load();
     Mods_Load();

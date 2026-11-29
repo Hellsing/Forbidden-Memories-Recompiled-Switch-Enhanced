@@ -5475,32 +5475,29 @@ typedef struct {
     unsigned code;
 } ReplayMod;
 typedef struct {
-    char key[160];
+    char key[256];   /* the settings' own limit (settings.c, MAX_KEY) */
     int value;
 } ReplayOption;
 #define REPLAY_OPTIONS_MAX 4096
 static ReplayMod replay_mods[MODS_MAX];
 static ReplayOption replay_options[REPLAY_OPTIONS_MAX];
-static int replay_count, replay_held, replay_from_here, replay_changed, replay_option_count;
-static char replay_notes[1200];   /* what the manifests said against the file's options, a line each */
-
-static void replay_note(const char *format, ...)
-{
-    size_t length = strlen(replay_notes);
-    va_list arguments;
-    if (length + 2 >= sizeof(replay_notes)) return;
-    va_start(arguments, format);
-    snprintf(replay_notes + length, sizeof(replay_notes) - length, "%s", length ? "\n" : "");
-    length = strlen(replay_notes);
-    vsnprintf(replay_notes + length, sizeof(replay_notes) - length, format, arguments);
-    va_end(arguments);
-}
+static int replay_count, replay_held, replay_from_here, replay_changed, replay_option_count, replay_over,
+    replay_dropped;   /* entries of the file the bounds left out */
 
 void Mods_ReplayBegin(int from_here)
 {
     replay_held = 1;
+    replay_over = 0;
     replay_from_here = from_here != 0;
-    replay_count = 0;
+    replay_count = replay_dropped = 0;
+}
+
+void Mods_ReplayOver(void) { replay_over = replay_held; }
+
+const char *Mods_ReplayLockMessage(void)
+{
+    return replay_over ? "Mods cannot change after a replay: restart the game first (File > Stop replay)"
+                       : "Mods cannot change while a replay plays: File > Stop replay first";
 }
 
 int Mods_ReplayAdd(const char *id, unsigned hash, int has_hash, int look, const char *version, const char *code_target,
@@ -5508,9 +5505,12 @@ int Mods_ReplayAdd(const char *id, unsigned hash, int has_hash, int look, const 
 {
     ReplayMod *entry;
     int i;
-    if (!replay_held || replay_count >= MODS_MAX || !id || !*id || strlen(id) >= ID_MAX ||
-        strspn(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != strlen(id))
-        return -1;   /* a mod's id is letters, digits, - and _: nothing a file makes up goes into a line or a key */
+    if (!replay_held) return -1;
+    if (replay_count >= MODS_MAX || !id || !*id || strlen(id) >= ID_MAX ||
+        strspn(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != strlen(id)) {
+        replay_dropped++;   /* a mod's id is letters, digits, - and _: nothing a file makes up goes into a line or a key */
+        return -1;
+    }
     for (i = 0; i < replay_count; i++) {
         if (!strcmp(replay_mods[i].id, id)) return -1;   /* a file that repeats an id: the first says it */
     }
@@ -5543,9 +5543,11 @@ int Mods_ReplayAdd(const char *id, unsigned hash, int has_hash, int look, const 
 int Mods_ReplaySetting(const char *key, int value)
 {
     int i;
-    if (!key || strncmp(key, "mod.", 4) || strlen(key) >= sizeof(replay_options[0].key) ||
-        replay_option_count >= REPLAY_OPTIONS_MAX)
+    if (!key || strncmp(key, "mod.", 4)) return 0;
+    if (strlen(key) >= sizeof(replay_options[0].key) || replay_option_count >= REPLAY_OPTIONS_MAX) {
+        replay_dropped++;
         return 0;
+    }
     for (i = 0; i < replay_count; i++) {
         size_t length = strlen(replay_mods[i].id);
         int j;
@@ -5553,17 +5555,21 @@ int Mods_ReplaySetting(const char *key, int value)
         if (replay_mods[i].look && !replay_from_here) return 0;
         for (j = 0; j < replay_option_count; j++)
             if (!strcmp(replay_options[j].key, key)) return 0;   /* the first of a repeated key stands */
+        if (!Settings_OverrideNamed(key, value)) {
+            replay_dropped++;   /* the settings' overlay is full */
+            return 0;
+        }
         snprintf(replay_options[replay_option_count].key, sizeof(replay_options[0].key), "%s", key);
         replay_options[replay_option_count++].value = value;
-        Settings_OverrideNamed(key, value);
         return 1;
     }
     return 0;
 }
 
-/* The file's options of an installed mod, once its manifest is read: a value its declaration does not allow (the
- * range, the choices) is its default instead, and said. A knob the mod keeps that it does not declare stays: it is
- * part of what a start state checks, and the mod reads it through host->setting. */
+/* The file's options of an installed mod, once its manifest is read: one its declaration does not allow (the range,
+ * the choices) is played as the recording had it and said on stderr: the game that was recorded ran with it
+ * (Mods_Setting does not check a stored value either: a hand-edited settings.txt can hold anything, and a code mod
+ * copes with it), so any other value would be another game. An int that declares no range is not checked. */
 static void replay_check_options(int index)
 {
     char prefix[ID_MAX + 8];
@@ -5577,12 +5583,12 @@ static void replay_check_options(int index)
         for (j = 0; j < count; j++) {
             const JsonValue *spec = Mods_Option(index, j);
             if (strcmp(suffix, Json_String(Json_Member(spec, "key"), ""))) continue;
-            if (!Mods_OptionValid(index, j, replay_options[i].value)) {
-                int fallback = (int)Json_Number(Json_Member(spec, "default"), 0);
-                replay_note("mod %s: the option %s was %d, which it does not allow; %d is used", mods[index].id, suffix,
-                            replay_options[i].value, fallback);
-                replay_options[i].value = fallback;
-                Settings_OverrideNamed(replay_options[i].key, fallback);
+            {
+                const char *type = Json_String(Json_Member(spec, "type"), "int");
+                int declared = strcmp(type, "int") || Json_Member(spec, "min") || Json_Member(spec, "max");
+                if (declared && !Mods_OptionValid(index, j, replay_options[i].value))
+                    fprintf(stderr, "memories-pc: replay: mod %s: the option %s was %d, which its manifest does not allow; "
+                                    "played as recorded\n", mods[index].id, suffix, replay_options[i].value);
             }
             break;
         }
@@ -5638,17 +5644,14 @@ int Mods_ReplayDifferences(char *out, size_t size)
     int i, count = 0, previous;
     size_t used = 0;
     if (out && size) out[0] = '\0';
-    if (replay_held && replay_notes[0]) {
-        const char *line = replay_notes;
-        while (line && *line) {
-            const char *end = strchr(line, '\n');
-            size_t length = end ? (size_t)(end - line) : strlen(line);
-            count++;
-            if (out && size && used + length + 2 <= size) {
-                snprintf(out + used, size - used, "%s%.*s", used ? "\n" : "", (int)length, line);
-                used += length + (used ? 1 : 0);
-            }
-            line = end ? end + 1 : NULL;
+    if (replay_held && replay_dropped) {
+        char line[160];
+        snprintf(line, sizeof(line), "%d entries of the file were left out (too many, too long, or not a mod's id)",
+                 replay_dropped);
+        count++;
+        if (out && size && strlen(line) + 2 <= size) {
+            snprintf(out, size, "%s", line);
+            used = strlen(line);
         }
     }
     for (i = 0; replay_held && i < replay_count + mod_count; i++) {
@@ -5782,7 +5785,6 @@ void Mods_Load(void)
     int i, enabled[MODS_MAX], order[MODS_MAX], count, first = !scanned, forced;
     char error[160];
     replay_changed = 0;
-    replay_notes[0] = '\0';
     Mods_HoldModuleNotes(1);   /* the module notes once every mod has started (refresh_module_notes) */
     if (!scanned) {
         const char *named = getenv("MEMORIES_MODS_DIR");

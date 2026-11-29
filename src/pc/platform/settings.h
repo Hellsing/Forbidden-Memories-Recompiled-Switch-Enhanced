@@ -162,7 +162,7 @@ void Settings_VisitNamed(void (*visit)(const char *, int, void *), void *context
  * Nothing releases them: the process that played a replay keeps the mods the replay turned on until it ends
  * (recorder.h, "When a replay stops"). Only the port sets these: mods cannot (build_config.py). */
 #ifndef MEMORIES_MOD
-void Settings_OverrideNamed(const char *key, int value);
+int Settings_OverrideNamed(const char *key, int value);   /* 1 kept, 0 not (a bad key, or the overlay is full) */
 void Settings_OverrideNamedPrefix(const char *prefix);
 int Settings_NamedOverridden(void);
 int Settings_GetStoredNamed(const char *key, int fallback);

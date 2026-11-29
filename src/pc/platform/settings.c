@@ -591,10 +591,11 @@ void Settings_SetStoredNamed(const char *key, int value)
 
 void Settings_RemoveStoredNamed(const char *key) { remove_stored(key); }
 
-void Settings_OverrideNamed(const char *key, int value)
+int Settings_OverrideNamed(const char *key, int value)
 {
     Named *entry = make_overlay(key);
     if (entry) entry->value = value;
+    return entry != NULL;
 }
 
 void Settings_OverrideNamedPrefix(const char *prefix)
