@@ -313,7 +313,7 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
   mod's id and manifest, the lists read from it (fusions, cards), the code's fingerprint, what it put on the disc
   (`Mods_DataHash`: the regions', models' and patches' own content, nothing that depends on the other mods)
   and its options as they are applied. The recording says how long that took on its
-  `record: recording to` line (about 0.05 ms for the repo's biggest fixture mod).
+  `record: recording to` line: 0.35 ms with the repo's biggest fixture mod (3D Monsters) on, 0.17 ms with Yamyi Mods and the card pack, about 1 ms with all five shipped mods on at a cold start (Windows, 32-bit; each time the game's thread pays it once).
 - **What differs is told, never asked.** `File > Play replay...` reads `replay.json` of the chosen file
   (`ReplayFile_Peek`: only that member) and, when it names a mod that counts and is not installed, or a language
   this game has no text for, adds one sentence to the question and its OK reads "Play anyway" (Cancel stays the
