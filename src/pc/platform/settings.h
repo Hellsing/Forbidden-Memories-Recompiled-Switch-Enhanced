@@ -120,6 +120,14 @@ int Settings_Overridden(SettingId id);
 #ifndef MEMORIES_MOD /* the port's alone: a mod may not hold the viewer's game to a value (tools/pc/build_config.py) */
 void Settings_Override(SettingId id, int value);
 int Settings_DropOverrides(void);
+/* A recording holds a change of a game or picture setting until its next safe point (recorder.c, notes/replays.md,
+ * "Host actions"), so that the recording and the play change it at the same place: Settings_Hold registers who may
+ * hold, and Settings_Set asks it, after the clamp and the save's copy (what Settings_Save writes is the player's
+ * choice at once) and before the value or the observers change. 1: held, the caller applies it later with
+ * Settings_SetNow; 0: applied as ever. Never asked for an overridden setting (a play's). One at a time, set once.
+ * Settings_SetNow is Settings_Set without the question. The game's thread only. */
+void Settings_Hold(int (*hold)(SettingId id, int value));
+void Settings_SetNow(SettingId id, int value);
 #endif
 /* Every fixed setting that has a key as "key=value" words, one space apart, in
  * id order: what a crash report's `settings` fact and a replay's `F settings:`

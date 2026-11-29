@@ -1464,6 +1464,14 @@ overridden:
   that changed: the replay stopped driving the game and the game goes on in
   this process (`release_settings`, recorder.c).
 
+A recording can **hold** a change of a setting (`Settings_Hold`, settings.h): `Settings_Set` clamps the value, puts
+it in `stored[]` (the player's choice is saved at once), and asks the recorder, which for a game or picture setting
+(`Settings_InReplay`, not the language) keeps it until its next safe point and answers 1; then `values[]`
+and the observers do not change until the recorder calls `Settings_SetNow` there (`notes/replays.md`, "Host actions in
+the file"). So `Settings_Get` reads the old value for up to a frame after a click, while a recording runs; nothing
+else about how settings apply changes. A play never holds (its settings are overridden, whose `Settings_Set` never
+asks), and a play's `P` lines go through `Settings_Override`.
+
 Only the port sets one (`Settings_Override` and `Settings_DropOverrides` are in
 `NOT_LENT_TO_MODS`, tools/pc/build_config.py). `Settings_InReplay` says which
 settings a replay carries (the game's and the picture's, not the host's: the

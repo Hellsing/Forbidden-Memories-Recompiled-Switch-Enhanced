@@ -37,14 +37,19 @@
  *                                     session that jumps to a screen or
  *                                     arranges a deck replays from the pads
  *                                     and these alone
+ *     A <index> <frame> deck-slots    F6 or Game > Deck slots, asked for since the last safe point and done at
+ *                                     this one (Recorder_DeckSlots)
+ *     P <index> <frame> <key>=<value> a game or picture setting changed since the last safe point and made at this
+ *                                     one (a play makes it the same way, over the player's: Settings_Override). Like
+ *                                     the C lines, both are written again when a play is recorded too
  *     E <index> <frame>               the end
  *
  * MEMORIES_PLAY=<path> plays such a file back: the pads get its bits at
  * each VBlank instead of the live ones (which are ignored), from the same
  * start, does the C lines again at their points, and the game ends at its E
  * line. Recording while playing gives the lines to compare
- * (tools/pc/replay.py), C lines included. Host actions (F5/F7, the deck
- * slots, the menus) and the client's `load` are not recorded.
+ * (tools/pc/replay.py), C, A and P lines included. The other host actions (F5/F7, the menus) and the client's
+ * `load` are not recorded.
  *
  * Either runs the game on the virtual clock with the stepped mixer
  * (platform.h, Platform_SetVirtualClock and Platform_SetSteppedAudio):
@@ -60,9 +65,9 @@
  * one, or MEMORIES_PLAY names it: its progress is a scratch copy, and a file
  * with a C line is refused. A play uses the recording's game settings, not the
  * player's (Recorder_Prepare), and gives them back when it stops driving the
- * game. A host action while either runs (a state load, the deck slots, a
- * cheat or another game setting changed, Jump to, a mod turned on or off, a
- * client's command) ends it with a notice instead of being recorded or played.
+ * game. The deck slots and a change of a game or picture setting (the cheats' included) are in the file (A and P
+ * lines). A host action while either runs that is not (a state load, a one-shot cheat, Jump to, Reload settings,
+ * a mod turned on or off, a client's command) ends it with a notice instead of being recorded or played.
  *
  * Unset, both cost one test per VBlank and one per frame. */
 #include <stddef.h>
@@ -92,8 +97,18 @@ uint16_t Recorder_HostPad(int port, uint16_t live);
  * start state is in, as the game gets. Otherwise 0, and the screen reads
  * the controller itself. */
 int Recorder_DeckScreenPad(uint16_t *bits, uint16_t *fixed);
-/* The end of VSync(0), with the presented frame count. */
+/* The end of VSync(0), with the presented frame count. A recording writes its H line here (a play of a player's
+ * replay compares it with the file's: it parts from the recording with one notice, a mark over the picture and a
+ * line in the log, and plays on; MEMORIES_REPLAY_CHECK_EVERY=N compares every N-th recorded frame only, 0 none), and
+ * then the A and P lines of what was asked for since the last point and does it; a play does the file's. */
 void Recorder_Point(unsigned frame);
+/* F6, Game > Deck slots, MEMORIES_DECKS_AT: the deck slots are opened (DeckMenu_Request), at the next Recorder_Point
+ * while recording (the line is written there), at once when nothing runs, and not at all while a replay plays: the
+ * viewer's keys are not the recording's. The one entry for all of them. */
+void Recorder_DeckSlots(void);
+/* Where a replay in play stands against its recording: 0 none, 1 playing, 2 parted (from `*frame`). hud.c's red
+ * mark, and the control channel's `info`. */
+int Recorder_ReplayState(unsigned *frame);
 /* A control client's poke or jump, done at the point Recorder_Point just
  * passed (control.c): kept as a C line. */
 void Recorder_Command(const char *line);

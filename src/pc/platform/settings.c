@@ -445,9 +445,20 @@ int Settings_Get(SettingId id)
     return id >= 0 && id < SET_COUNT ? values[id] : 0;
 }
 
-void Settings_Set(SettingId id, int value)
+static int (*holder)(SettingId id, int value);
+
+void Settings_Hold(int (*hold)(SettingId id, int value)) { holder = hold; }
+
+static void set_now(SettingId id, int value)
 {
     int i;
+    if (values[id] == value) return;
+    values[id] = value;
+    for (i = 0; i < observer_count; i++) observers[i](id, value);
+}
+
+void Settings_Set(SettingId id, int value)
+{
     if (id < 0 || id >= SET_COUNT) return;
     value = clamp(id, value);
     stored[id] = value;
@@ -457,9 +468,21 @@ void Settings_Set(SettingId id, int value)
         base[id] = value;
         return;
     }
-    if (values[id] == value) return;
-    values[id] = value;
-    for (i = 0; i < observer_count; i++) observers[i](id, value);
+    /* A recording holds the change until its next safe point: the save already has the player's choice. */
+    if (holder && holder(id, value)) return;
+    set_now(id, value);
+}
+
+void Settings_SetNow(SettingId id, int value)
+{
+    if (id < 0 || id >= SET_COUNT) return;
+    value = clamp(id, value);
+    stored[id] = value;
+    if (overridden[id]) {
+        base[id] = value;
+        return;
+    }
+    set_now(id, value);
 }
 
 int Settings_InReplay(SettingId id)

@@ -11,6 +11,10 @@ void Hud_Draw(MenuCanvas *canvas);
 void Hud_DrawMods(MenuCanvas *canvas);
 /* The mods' overlays once more where a sink draws them (Mods_SetOverlaySink). */
 void Hud_ListMods(MenuCanvas *canvas);
+/* MEMORIES_DUMP_OVERLAY's picture (libgpu.c): the overlays that sit on the game's picture (the fusion helper, the duel
+ * rank, Free Duel progress and the mark of a replay that has parted from its recording) drawn over `pixels`, a
+ * picture of `w` x `h` with no window round it, so that a headless run can show where they fall. */
+void Hud_DrawPicture(uint32_t *pixels, int w, int h);
 void Hud_Bounds(int *x, int *y, int *w, int *h);
 /* Of those, what the last Hud_Draw drew that is not the mods' overlays. */
 void Hud_OtherBounds(int *x, int *y, int *w, int *h);

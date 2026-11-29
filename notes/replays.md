@@ -397,6 +397,53 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
   and the hash before it leaves the code out; the play compares the fingerprint only when its target is the
   recording's. A replay recorded on another target is then compared by manifest, data and options, not by code.
 
+**Out of step: the play says so, once, and goes on.** A play of a player's `.yfmreplay` compares the hash of VRAM
+at each safe point with the recording's `H` line of that point (`Recorder_Point`, recorder.c). The expected hash comes
+from a second read cursor on the unpacked `recording.txt`, one `H` line at a time (a long recording has millions of
+them: none is kept, the cursor keeps a whole line whatever its length, as `F` lines are long). The rules are
+`replay.py`'s: only the points the file has an `H` line for (a thinned file or `--update`'s output has fewer: the points
+between are not looked at), the frame at the recording's last VBlank by its frame alone (a game closed while it waits
+for a VBlank presents it one VBlank later; compared before the end test, so the last frame counts), and nothing is
+compared after the first difference. An `H` line the play went past without reaching it is a difference too, as in
+`replay.py` ("took another path"). A plain play (`MEMORIES_PLAY` of a `recording.txt`, what the agents and `replay.py` do)
+is not checked: `replay.py` checks it offline, and its RAM checkpoints too.
+
+On the first difference the player gets three things, and the play goes on (no pause, no stop: it may be one harmless
+frame, a pause needs a dismissal, a stop throws the rest away):
+
+- **One notice** in the recorder's queue ("Replay out of step": "From frame 1234 the game no longer matches the
+  recording, made with another version of the game. It keeps playing, but may not show what was recorded."), with the
+  reason when one is known: another build (`replay_build`), and the first mod difference the start told
+  (`Mods_ReplayDifferences`).
+- **A red `!` and the frame**, in the game's own font (`FONT_ART_RED`, `Hud_Draw`), at the picture's top right, for the rest
+  of the play. Host-drawn, never in VRAM, so it cannot reach the hash. It is part of `Hud_OtherSignature`, so it
+  repaints with the HUD off, and sits under the statistics' panel (level 1: the panel is also at the window's top
+  right) and above the row of Free Duel progress ("12/157", a different row). `MEMORIES_DUMP_OVERLAY` puts it, and the
+  other picture overlays, on a headless dump (`Hud_DrawPicture`).
+- **The log**, once: `memories-pc: replay: out of step at VBlank V frame F: recorded <h>, got <h>`, and at the end
+  `replay: N frames checked: all as recorded` or `...: first difference at frame F`. The control channel's `info` ends with
+  `replay none|playing|parted <frame>` (notes/agent-control.md).
+
+**What is compared when the mods differ.** The hash covers all of VRAM, so a texture pack or named images (`textures`,
+`assets` in a manifest: they count as mods, above) that the play has and the recording had not, or the other way round,
+move it for the whole play, and the difference was told at the start. Then no hash is compared and the log says why
+(`the frame hashes are not compared: this game's texture packs or images are not the recording's (<ids>)`).
+`replay.py` compares RAM checkpoints instead for such a play, but a `.yfmreplay` never has any (its recording's states are
+not packed), so such a play is not checked at all. To know it for a mod the play does not have, a recording lists the
+mods that paint over the pictures in `F mod-pictures:` (only when there is one); a file without the line (made before it) is
+checked as any other, and a missing mod it does not say about is not known to be one. Any other difference (a missing
+code or card mod, another build) is compared: the first `H` that differs is the notice, with that reason.
+
+**What it costs.** `Memories_VramHash`, which settles all of VRAM, once for a point that is recorded and checked both:
+what the recording paid at every frame. The end of the play logs the average (`the check cost 0.742 ms a frame on average`).
+Measured on the Windows i686 build, headless (`MEMORIES_INTERNAL_SCALE`), over 7999 frames of the opening and the first
+shop: 0.742 ms at 1x, 0.753 ms at 2x and 0.757 ms at 4x, and 0.762 ms at 4x with the deferred raster on as the OpenGL
+picture has it (`MEMORIES_DEFERRED_RASTER=1`); over 1501 frames of a duel at 4x with it on, 0.757 ms. Not above
+1 ms, so the default is every frame. `MEMORIES_REPLAY_CHECK_EVERY=N` compares only the recorded frames that are a
+multiple of N (by the frame number of the `H` line, so it does not depend on where the play began; the others are not
+hashed), and the end says how many were skipped; a difference found stays found: a hash that differs for one frame
+only is missed unless it is a sampled one, one that stays is found at the next sampled frame. `0` turns the check off.
+
 **A replay never writes the player's saves.** It is unpacked into the user
 folder's `replays/.playing/`, and for as long as the game runs its
 `progress/` copy is the player's progress (`Paths_SetProgressDir`, paths.h):
@@ -445,6 +492,8 @@ them (an older build, `replay.py` before them) skips them:
 | `F data-signatures: cards=<hex> packs=<hex> disc=<hex>` | what the mods changed in common (`Mods_CardSignature`, `Mods_PackSignature`, `Mods_DiscSignature`) |
 | `F mod-settings: mod.<id>.order=<n> mod.<id>.<key>=<v> ...` | the active mods' load order and options as applied (declared options, and the knobs a mod keeps that it does not declare) |
 | `F mod-signature: <hex>` | `Mods_Signature`, what a start state's check compares |
+| `F mod-pictures: <id> ...` | the active mods that paint over the game's pictures (`textures` or `assets` in the manifest), only when there is one: what lets a play that lacks such a mod know why its frame hashes are not the recording's (out of step, above) |
+| `A <VBlank> <frame> deck-slots`, `P <VBlank> <frame> <key>=<value>` | host actions, see "Host actions in the file" |
 
 A file without them (everything before this part) plays with its `F mods:` ids on
 and the others off, no hashes, versions or options compared, and no mod data. The
@@ -457,10 +506,12 @@ the progress in the play's user folder.
 
 These end a recording before they happen, with a notice (the replay is kept
 up to there), and stop a replay that is playing: **Load state** (F7, the
-menu, the channel's `load`), **the deck slots** (F6, Game > Deck slots), **a
-cheat**, **a change to a game or picture setting** (below), **Debug > Jump
-to** and Restart game, **turning a mod on or off**, and a control client's
-`poke` or `jump`. Save state (F5) is fine.
+menu, the channel's `load`), **a one-shot cheat** (Give cards, Unlock duelists,
+Set StarChips), **Reload settings**, **Debug > Jump to** and Restart game,
+**turning a mod on or off** or changing a mod's option, and a control client's
+`poke` or `jump`. Save state (F5) is fine. **The deck slots** (F6, Game > Deck
+slots) and **a change to a game or picture setting**, the cheat settings
+included, are in the file instead ("Host actions", below).
 
 **Settings.** Every setting is in the recording's `F settings:` line, whole
 (`Settings_Line`). A play applies the ones that change what the game computes
@@ -480,15 +531,48 @@ registers, not its output: `player_replay_test.py`
 (its music and voices) at 0 and plays it at 1, and every frame hash and the
 RAM at every checkpoint are the same, so it stays H.
 
-A change to any G or P setting while recording ends the recording before it,
-as the cheats' do (`replay_breaker` in menu.c; and an observer of
-`Settings_Set` in the recorder for any other way a setting is set while
-recording). That is the fix for what used to
-happen: Card drops, Use deck slots, Japanese buttons and the rest changed
-in the middle were not recorded and did not end it, so the play parted at that
-point. (Recording them as events is the next part.) `MEMORIES_REPLAY_SET_AT=
-<VBlank>:<key>=<value>` is the tests' knob: it sets one at the first safe
-point from that VBlank of the recording (a headless run has no menu to click).
+A change to any G or P setting while recording is a `P` line ("Host actions", below);
+it used to end the recording, and before that to be lost, so that the play parted at that point.
+`MEMORIES_REPLAY_SET_AT=<VBlank>:<key>=<value>[,...]` is the tests' knob: it
+sets up to four at the first safe point from each VBlank of the recording
+(a headless run has no menu to click), through `Settings_Set` as the menu does.
+
+## Host actions in the file: A and P lines
+
+Two host actions are not a pad press and are in the recording as lines of their own, like the `C` lines
+(`recorder.h`):
+
+| Line | What |
+|---|---|
+| `A <VBlank> <frame> deck-slots` | F6, Game > Deck slots (or `MEMORIES_DECKS_AT`, the tests' F6): the list is asked for |
+| `P <VBlank> <frame> <key>=<value>` | a G or P setting (`Settings_InReplay`, not the language) changed: it is the value from this point on |
+
+**Why a point and not the click.** The menu is served inside the game's own waits (`Platform_PumpEvents`, from
+`Platform_WaitVBlank`), so a click can land before or after the VBlank handler of the same wait, and a setting the
+handler reads (`jp_buttons`, in `run_vblank`) would change at a VBlank the play cannot name. So a recording holds the
+change until `Recorder_Point`, the end of `VSync(0)`, after the VBlanks and the frame's hash (the hash is of what the
+game had before it), writes the line and makes the value there; a play makes it at the same point, from the file.
+Every way a game setting is changed ends in `Settings_Set` (menu.c: the rows of the Game, Video and View menus and
+the sliders, the cheats'; `MEMORIES_REPLAY_SET_AT`), and `Settings_Set` asks the recorder first
+(`Settings_Hold`, settings.h: after the clamp, and with the player's choice already in what `Settings_Save`
+writes, before the value or the observers change). A setting asked for twice before the point is one line, the last value;
+one changed and changed back is none; the aspect's window is moved at the point (`Platform_ApplyDisplaySettings`). When
+a recording ends, what it still holds is made at once, with no line. More than 32 settings at one point are applied
+at once, which ends the recording as before (the observer in `recorder.c`, which also stops a play when the viewer
+changes a setting the file never named). The language takes effect at the next launch and is not held or recorded;
+Reload settings still ends a recording (it replaces every value from the file).
+
+F6 is the same: `Recorder_DeckSlots` is the one entry for the host action, the menu row and `MEMORIES_DECKS_AT`. It
+opens the list at once when nothing runs, at the next point (with its `A` line) while recording, and **not at all while a
+replay plays**: the viewer's F6 is live input, the file's `A` lines open it, and the log says once that the viewer's
+was dropped. The list opened by the game itself (the shop, Build Deck) is no host action and has no line.
+
+In a play, a `P` line goes through `Settings_Override` (never stored, never `settings.txt`); the setting began at the
+file's `F settings:` value, the PR A rule, and changes at the point. A play that is recorded at the same time
+(`MEMORIES_RECORD`, `replay.py`) writes the `A` and `P` lines again, as it does the `C` lines, so `replay.py
+--update` and `--check` keep them (`parse` lists them and never compares them). Only an `A deck-slots` and a `P` line for a
+G or P setting other than the language are read, anything else in a stranger's file is dropped. An older build skips both
+lines without a word and plays on without them, so it can part (it has no check either): the format is not bumped.
 
 The deck slot list the **game** opens itself is not one of these: the card
 shop's DECK SLOTS, Build Deck and the duel's chest open it with no host

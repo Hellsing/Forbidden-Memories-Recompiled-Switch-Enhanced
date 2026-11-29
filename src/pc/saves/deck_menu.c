@@ -738,7 +738,7 @@ void DeckMenu_Frame(unsigned frame)
             at = "";
         } else if (frame >= when) {
             at = *end == ',' ? end + 1 : end;
-            DeckMenu_Request();
+            Recorder_DeckSlots(); /* as F6 is: a recording writes the request at its next point, a play has its own */
         } else {
             break;
         }

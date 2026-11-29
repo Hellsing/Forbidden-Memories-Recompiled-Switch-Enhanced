@@ -12,6 +12,7 @@
 #include "pc/platform/paths.h"
 #include "pc/platform/platform.h"
 #include "pc/platform/settings.h"
+#include "pc/saves/deck_menu.h"
 #include "pc/sdk/display.h"
 #include "pc/text/language.h"
 #include "pc/tower/tower.h"
@@ -71,8 +72,30 @@ static int boot_taken = REPLAY_MARKER_NONE, next_taken = REPLAY_MARKER_NONE;
 static char boot_file[1024], next_file[1024];
 static char *plain_play;
 static char replay_progress[1200];  /* a player's replay's scratch progress: made the game's by Recorder_Init */
+static char play_recording[1200];   /* ...and its recording.txt, which the out-of-step check reads a second time */
 static volatile uint16_t played_fixed[2]; /* ...and the part of them the Japanese buttons leave alone */
 static volatile uint16_t played[2]; /* the bits given at the last VBlank, played or recorded */
+
+/* Host actions a replay holds (notes/replays.md, "Host actions"): F6 and Game > Deck slots (`A <index> <frame>
+ * deck-slots`) and a change of a game or picture setting (`P <index> <frame> key=value`). While recording they
+ * wait for the next Recorder_Point, where the line is written and the action done; a play does them at the same
+ * point, from the file. The game's thread alone asks for them (the menu, the host actions and the frame hook all
+ * run in the game's own waits), so no lock is needed. */
+typedef struct {
+    unsigned index, frame;
+    int kind;          /* ACTION_DECK_SLOTS or ACTION_SET */
+    SettingId id;
+    int value;
+} Action;
+enum { ACTION_DECK_SLOTS, ACTION_SET };
+#define HELD_MAX 32 /* settings changed between two safe points: more than that is applied at once, which ends the recording */
+static Action *actions;                  /* playing: the file's, in order */
+static size_t action_count, action_at, action_room;
+static unsigned actions_ignored;         /* lines of the file that are none of these (an unknown one, or a setting a replay does not carry) */
+static struct { SettingId id; int value; } held[HELD_MAX]; /* recording: the settings asked for since the last point */
+static int held_count;
+static int deck_asked;                   /* recording: the deck slots asked for since the last point */
+static int applying_held;                /* the recorder is applying a setting itself: its observer stays out of it */
 
 /* Nothing held: what Recorder_Pads and the deck slot screen read before a recording's first VBlank. */
 static void clear_played(void)
@@ -120,11 +143,61 @@ static void drop_script(void)
     for (i = 0; i < command_count; i++) free(commands[i].line);
     free(commands);
     free(script);
+    free(actions);
     commands = NULL;
     script = NULL;
+    actions = NULL;
     script_count = command_count = command_room = 0;
+    action_count = action_at = action_room = 0;
+    actions_ignored = 0;
     command_at = script_at = 0;
     play_has_end = 0;
+}
+
+/* An `A` or `P` line of the file (read_script): kept when it is one a replay carries, else counted and left out:
+ * a stranger's file is no one to set a host setting, the language, or anything but the deck slots. */
+static void add_action(unsigned index, unsigned frame, int letter, const char *text)
+{
+    Action action;
+    char word[96];
+    size_t length = strcspn(text, "\r\n");
+    memset(&action, 0, sizeof(action));
+    action.index = index;
+    action.frame = frame;
+    if (length >= sizeof(word)) length = sizeof(word) - 1;
+    memcpy(word, text, length);
+    word[length] = '\0';
+    if (letter == 'A' && !strcmp(word, "deck-slots")) {
+        action.kind = ACTION_DECK_SLOTS;
+    } else if (letter == 'P') {
+        char *equals = strchr(word, '=');
+        int id;
+        if (!equals || !equals[1]) {
+            actions_ignored++;
+            return;
+        }
+        *equals = '\0';
+        id = Settings_IdForKey(word);
+        if (id < 0 || !Settings_InReplay((SettingId)id) || id == SET_LANGUAGE) {
+            actions_ignored++;
+            return;
+        }
+        action.kind = ACTION_SET;
+        action.id = (SettingId)id;
+        action.value = (int)strtol(equals + 1, NULL, 10);
+    } else {
+        actions_ignored++;
+        return;
+    }
+    if (action_count == action_room) {
+        Action *grown;
+        size_t room = action_room ? action_room * 2 : 64;
+        grown = realloc(actions, room * sizeof(*actions));
+        if (!grown) return;
+        actions = grown;
+        action_room = room;
+    }
+    actions[action_count++] = action;
 }
 
 static void read_script(const char *path)
@@ -142,6 +215,9 @@ static void read_script(const char *path)
         int at = 0;
         if (sscanf(line, "C %u %u %n", &index, &frame, &at) == 2 && at) {
             add_command(index, frame, line + at);
+        } else if ((line[0] == 'A' || line[0] == 'P') && line[1] == ' ' &&
+                   sscanf(line + 2, "%u %u %n", &index, &frame, &at) == 2 && at) {
+            add_action(index, frame, line[0], line + 2 + at);
         } else if (sscanf(line, "I %u %x %x %x %x %u", &index, &b1, &f1, &b2, &f2, &c2) == 6) {
             if (script_count == room) {
                 PadEvent *grown;
@@ -166,6 +242,9 @@ static void read_script(const char *path)
     fclose(file);
     fprintf(stderr, "memories-pc: replay: %lu pad changes and %lu client commands from %s%s\n",
             (unsigned long)script_count, (unsigned long)command_count, path, play_has_end ? "" : " (no end: it runs on)");
+    if (action_count || actions_ignored)
+        fprintf(stderr, "memories-pc: replay: %lu host actions (the deck slots, game settings) in the file%s\n",
+                (unsigned long)action_count, actions_ignored ? ", and some it does not carry were left out" : "");
 }
 
 /* How long the mod lines took to make, for the line that says a recording began (record_from_boot,
@@ -180,16 +259,25 @@ static double mod_facts_ms;
 static void write_mod_facts(void)
 {
     struct timespec began, ended;
-    char *set, *options;
-    size_t set_need, options_need;
+    char *set, *options, *pictures;
+    size_t set_need, options_need, pictures_need;
     clock_gettime(CLOCK_MONOTONIC, &began);
     set_need = Mods_ReplaySetLine(NULL, 0) + 1;
     options_need = Mods_ReplaySettingsLine(NULL, 0) + 1;
+    pictures_need = Mods_ReplayPicturesLine(NULL, 0) + 1;
     set = malloc(set_need);
     options = malloc(options_need);
+    pictures = malloc(pictures_need);
     if (set) {
         Mods_ReplaySetLine(set, set_need);
         fprintf(out, "F mod-set: %s\n", set[0] ? set : "none");
+    }
+    /* Which of them paint over the game's pictures (a texture pack, named images): the frame hashes of a play
+     * without them are not the recording's, and the play has to know it for a mod it does not have. Only when
+     * there is one: a recording without a pack is the file it was before the line. */
+    if (pictures) {
+        Mods_ReplayPicturesLine(pictures, pictures_need);
+        if (pictures[0]) fprintf(out, "F mod-pictures: %s\n", pictures);
     }
     fprintf(out, "F data-signatures: cards=%08x packs=%08x disc=%08x\n", Mods_CardSignature(), Mods_PackSignature(),
             Mods_DiscSignature());
@@ -200,6 +288,7 @@ static void write_mod_facts(void)
     fprintf(out, "F mod-signature: %08x\n", Mods_Signature());
     free(set);
     free(options);
+    free(pictures);
     clock_gettime(CLOCK_MONOTONIC, &ended);
     mod_facts_ms = (double)(ended.tv_sec - began.tv_sec) * 1000.0 + (double)(ended.tv_nsec - began.tv_nsec) / 1e6;
 }
@@ -327,6 +416,8 @@ int Recorder_FinishPacking(void)
     return done;
 }
 
+static void flush_held(unsigned index, unsigned frame, int write);
+
 /* The E line and, for a player's recording, the start of its .yfmreplay's
  * packing: the game's thread closes the recording, notes how long it is and
  * hands the folder to a thread of its own (replay_file.h), which writes the
@@ -338,6 +429,7 @@ static int end_recording(int quiet, int here)
 {
     char why[400];
     int failed = 0;
+    if (out && !here) flush_held(0, 0, 0);   /* what was asked for before the end is done: the player asked */
     finish();
     recording = 0;
     started = 0;
@@ -419,6 +511,7 @@ typedef struct {
     char *mods;        /* F mods: the ids the player had on (a file without F mod-set), or NULL */
     char *mod_set;     /* F mod-set: "<id>=<hash>/<kind>/<version> ...", or NULL */
     char *mod_settings; /* F mod-settings: "mod.<id>.<key>=<value> ...", or NULL */
+    char *mod_pictures; /* F mod-pictures: the ids of the mods that paint over the game's pictures, or NULL */
 } ReplayHeader;
 
 static void free_header(ReplayHeader *header)
@@ -427,6 +520,7 @@ static void free_header(ReplayHeader *header)
     free(header->mods);
     free(header->mod_set);
     free(header->mod_settings);
+    free(header->mod_pictures);
     memset(header, 0, sizeof(*header));
 }
 
@@ -462,6 +556,8 @@ static int read_header(const char *path, ReplayHeader *header)
             if (keep_text(&header->mod_set, line + 11)) more = -1;
         } else if (!strncmp(line, "F mod-settings: ", 16)) {
             if (keep_text(&header->mod_settings, line + 16)) more = -1;
+        } else if (!strncmp(line, "F mod-pictures: ", 16)) {
+            if (keep_text(&header->mod_pictures, line + 16)) more = -1;
         } else if (!strncmp(line, "F clock: ", 9)) {
             header->real_clock = !strcmp(line + 9, "real");
         } else if (strncmp(line, "build ", 6) && strncmp(line, "start ", 6) && strncmp(line, "F ", 2)) {
@@ -546,6 +642,11 @@ static void apply_replay_mods(ReplayHeader *header, const char *recording)
             if (strcmp(word, "none") && !Mods_ReplayAdd(word, 0, 0, 0, "", NULL, 0)) count++;
         }
     }
+    for (word = header->mod_pictures; word && *word; word = next) {
+        next = strchr(word, ' ');
+        if (next) *next++ = '\0';
+        Mods_ReplayPictures(word);
+    }
     for (word = header->mod_settings; word && *word; word = next) {
         char *equals;
         next = strchr(word, ' ');
@@ -623,9 +724,12 @@ static const char *after_stop(void)
 /* The settings a replay laid over the player's go back to the player's when it stops driving the game and the
  * game goes on in this process (a host action ended it, its end came, or its start state did not load): the pads
  * are the player's again, and so is what the menu shows. A process that ends has nothing to put back. */
+static void check_end(void);
+
 static void release_settings(void)
 {
     int count;
+    check_end();
     if (player_play) Mods_ReplayOver();   /* the replay's mods stay until a restart, and the refusals say so */
     if (player_play)
         fprintf(stderr, "memories-pc: replay: saves go to %s and mod data to %s, never the player's own, until the game restarts\n",
@@ -639,24 +743,133 @@ static void release_settings(void)
     }
 }
 
-/* A game or picture setting changed while a player's recording runs (the menu, or any other way: this watches
- * Settings_Set, where the menu's replay_breaker only knows its own rows) is not in the file: the recording ends
- * with a notice. A play's settings are the replay's and are not set (Settings_Set under an override tells no
- * observer). */
+/* A game or picture setting that changes while a player's recording runs, any way but the one that is held until
+ * the next safe point (hold_setting: the menu, a key, the game's own hook all end in Settings_Set), is not in the
+ * file: the recording ends with a notice. That is what is left once a setting is held: the queue full, or a
+ * path that does not ask. A play's settings are the replay's: one the file never named and the viewer changes
+ * stops the play, the notice saying so (Settings_Set under an override tells no observer). What the recorder or
+ * the play changes itself (applying_held) is in the file and is no host action. */
 static void setting_changed(SettingId id, int value)
 {
     char what[64];
     (void)value;
     /* A language chosen takes effect at the next launch: nothing in this run changes (menu.c, choose_language). */
-    if (!recording || !player_record || !Settings_InReplay(id) || id == SET_LANGUAGE) return;
+    if (applying_held || !Settings_InReplay(id) || id == SET_LANGUAGE) return;
+    if (!(recording && player_record) && !(playing && player_play)) return;
     snprintf(what, sizeof(what), "A game setting (%s)", Settings_Key(id));
     Recorder_HostAction(what);
 }
 
-/* MEMORIES_REPLAY_SET_AT=<VBlank>:<key>=<value> (tests): the setting is set at the first safe point from that
- * VBlank of the recording or the play, as the menu does between two frames. A headless run has no menu. */
-static int set_at_id = -1, set_at_value;
-static unsigned set_at_index;
+/* Settings_Hold's answer (settings.h): while a recording runs, a change of a game or picture setting waits for the
+ * next safe point (Recorder_Point), where it is written as a `P` line and made, so that the play makes it at the
+ * same one. The VBlanks the menu's click falls among are not the game's: a setting read in run_vblank (the Japanese
+ * buttons) would otherwise change a VBlank the play cannot name. One entry a setting: asked again before the
+ * point, the last value stands. The language takes effect at the next launch and is not held. */
+static int hold_setting(SettingId id, int value)
+{
+    int i;
+    if (!recording || !out || playing || applying_held) return 0;
+    if (!Settings_InReplay(id) || id == SET_LANGUAGE) return 0;
+    for (i = 0; i < held_count; i++) {
+        if (held[i].id == id) {
+            held[i].value = value;
+            return 1;
+        }
+    }
+    if (Settings_Get(id) == value || held_count == HELD_MAX) return 0;
+    held[held_count].id = id;
+    held[held_count++].value = value;
+    return 1;
+}
+
+/* F6 and Game > Deck slots (recorder.h): done at the next safe point of a recording, with its `A` line; ignored
+ * by a play, whose pads and lines are the file's. */
+void Recorder_DeckSlots(void)
+{
+    static int told;
+    if (playing) {
+        if (!told) {
+            told = 1;
+            fprintf(stderr, "memories-pc: replay: the deck slots asked for by the viewer are ignored while a replay plays\n");
+        }
+        return;
+    }
+    if (recording && out) deck_asked = 1;
+    else DeckMenu_Request();
+}
+
+static void write_action(unsigned index, unsigned frame, int kind, SettingId id, int value)
+{
+    if (!out) return;
+    if (kind == ACTION_DECK_SLOTS) fprintf(out, "A %u %u deck-slots\n", index, frame);
+    else fprintf(out, "P %u %u %s=%d\n", index, frame, Settings_Key(id), value);
+    fflush(out);
+}
+
+/* What a line of the file, or a held change, does: the deck slots are asked for (DeckMenu_Request), a setting
+ * becomes `value`. A play lays it over the player's (Settings_Override: never the player's own, never saved), a
+ * recording makes it the setting's (the save has had it since the click). The picture's aspect moves the window:
+ * what the menu does after its click (Platform_ApplyDisplaySettings) waited for this too. */
+static void apply_action(int kind, SettingId id, int value, int play)
+{
+    if (kind == ACTION_DECK_SLOTS) {
+        DeckMenu_Request();
+        return;
+    }
+    applying_held = 1;
+    if (play) Settings_Override(id, value);
+    else Settings_SetNow(id, value);
+    applying_held = 0;
+    if (id == SET_ASPECT) Platform_ApplyDisplaySettings();
+}
+
+/* The recording's turn: what was asked for since the last safe point is written (when `write`) and done. A setting
+ * changed and changed back in between is neither. When a recording ends (`write` 0) what it held is made at
+ * once: the player asked for it. */
+static void flush_held(unsigned index, unsigned frame, int write)
+{
+    int i, count = held_count, deck = deck_asked;
+    SettingId ids[HELD_MAX];
+    int values[HELD_MAX];
+    held_count = 0;
+    deck_asked = 0;
+    for (i = 0; i < count; i++) {
+        ids[i] = held[i].id;
+        values[i] = held[i].value;
+    }
+    for (i = 0; i < count; i++) {
+        if (Settings_Get(ids[i]) == values[i]) continue;
+        if (write) write_action(index, frame, ACTION_SET, ids[i], values[i]);
+        apply_action(ACTION_SET, ids[i], values[i], 0);
+    }
+    if (deck) {
+        if (write) write_action(index, frame, ACTION_DECK_SLOTS, 0, 0);
+        apply_action(ACTION_DECK_SLOTS, 0, 0, 0);
+    }
+}
+
+/* A play's turn: the file's lines of this point and of the ones it passed, in order (a play that took another
+ * path says so, as the commands do). Written again when the play is recorded too, as the C lines are. */
+static void run_actions(unsigned index, unsigned frame)
+{
+    while (playing && action_at < action_count &&
+           (actions[action_at].index < index || (actions[action_at].index == index && actions[action_at].frame <= frame))) {
+        const Action *action = &actions[action_at++];
+        if (action->index != index || action->frame != frame) {
+            fprintf(stderr, "memories-pc: replay: the host action of VBlank %u frame %u comes at VBlank %u frame %u\n",
+                    action->index, action->frame, index, frame);
+        }
+        if (recording && out) write_action(action->index, action->frame, action->kind, action->id, action->value);
+        apply_action(action->kind, action->id, action->value, 1);
+    }
+}
+
+/* MEMORIES_REPLAY_SET_AT=<VBlank>:<key>=<value>[,<VBlank>:<key>=<value>...] (tests, up to four): the setting is set
+ * through Settings_Set at the first safe point from that VBlank of the recording or the play, as the menu does
+ * between two frames (a recording holds it for its next point, with a P line). A headless run has no menu. */
+#define SET_AT_MAX 4
+static struct { unsigned index; int id, value, done; } set_at[SET_AT_MAX];
+static int set_at_count;
 /* MEMORIES_REPLAY_SAVE_AT=<VBlank>[,<VBlank>...] (tests): the settings are saved at the first safe point from each
  * VBlank of the process (not of the recording: it works after a play has stopped too), as a moved window or the
  * menu does. A headless run saves nothing by itself, so "the play never wrote the viewer's settings.txt" would
@@ -668,8 +881,20 @@ static void set_at_parse(void)
 {
     const char *text = getenv("MEMORIES_REPLAY_SET_AT");
     char key[64];
-    if (text && *text && sscanf(text, "%u:%63[^=]=%d", &set_at_index, key, &set_at_value) == 3)
-        set_at_id = Settings_IdForKey(key);
+    while (text && *text && set_at_count < SET_AT_MAX) {
+        int length = 0;
+        unsigned index;
+        int value;
+        if (sscanf(text, "%u:%63[^=]=%d%n", &index, key, &value, &length) != 3) break;
+        set_at[set_at_count].index = index;
+        set_at[set_at_count].id = Settings_IdForKey(key);
+        set_at[set_at_count].value = value;
+        set_at_count++;
+        text += length;
+        if (*text == ',') text++;
+        else break;
+    }
+
     text = getenv("MEMORIES_REPLAY_SAVE_AT");
     while (text && *text && save_at_count < 4) {
         char *end;
@@ -692,6 +917,7 @@ static int open_player_replay(const char *file, char *recording, size_t size)
         return -1;
     }
     read_script(recording);
+    snprintf(play_recording, sizeof(play_recording), "%s", recording);
     /* Players' replays hold the pads only: a poke or a jump is the control
      * channel's, which a stranger's file has no business running. */
     if (command_count) {
@@ -796,6 +1022,7 @@ void Recorder_Prepare(void)
 /* The first way this game differs from the replay playing (the mods, the build), kept for the notice a start state
  * that does not load gets. */
 static char differs_first[300];
+static char differs_raw[300];      /* the same without its full stop, for the out-of-step notice */
 
 /* Once the mods are loaded: how this game differs from what the replay was made with, one stderr line each
  * ("replay: differs: ..."), and nothing else is said or refused (notes/replays.md, "Mods"): most differences
@@ -810,6 +1037,7 @@ static void report_differences(void)
         if (next) *next++ = '\0';
         fprintf(stderr, "memories-pc: replay: differs: %s\n", line);
         if (!differs_first[0]) snprintf(differs_first, sizeof(differs_first), "%s.", line);
+        if (!differs_raw[0]) snprintf(differs_raw, sizeof(differs_raw), "%s", line);
         shown++;
     }
     if (count > shown) fprintf(stderr, "memories-pc: replay: differs: %d more mods\n", count - shown);
@@ -826,6 +1054,185 @@ static void report_differences(void)
     }
 }
 
+/* The out-of-step check (notes/replays.md, "Out of step"): a player's replay in play compares the hash of VRAM at each
+ * safe point with the recording's `H` line of that point, which a second read cursor on recording.txt hands over
+ * one at a time (a long recording has millions of them: none is kept). replay.py's rules: only the points that have
+ * an `H` line (a thinned file skips), the frame at the recording's last VBlank by its frame alone (the play
+ * reaches it a VBlank later), and nothing is compared after the first difference. What the player is told is told
+ * once: a notice, a red mark over the picture for the rest of the play (hud.c), a line in the log. */
+static struct {
+    int valid;
+    unsigned index, frame;
+    unsigned long long hash;
+} expected;
+static FILE *check_file;
+static char *check_line;
+static size_t check_capacity;
+static int check_on;               /* comparing the hashes of this play (and until its first difference) */
+static int check_ran;              /* ...it began, so the end says how it went */
+static unsigned check_every = 1;   /* MEMORIES_REPLAY_CHECK_EVERY */
+static unsigned check_count, check_skipped;
+static int parted;
+static unsigned parted_frame;
+static double hash_ms;
+static unsigned hash_count;
+
+/* VRAM's hash with what it cost: a recording pays it at every point, so does a play that is checked (the
+ * settle of the deferred raster is in it). Made once for a point that is recorded and checked both. */
+static unsigned long long timed_hash(void)
+{
+    struct timespec began, ended;
+    unsigned long long hash;
+    clock_gettime(CLOCK_MONOTONIC, &began);
+    hash = Memories_VramHash();
+    clock_gettime(CLOCK_MONOTONIC, &ended);
+    hash_ms += (double)(ended.tv_sec - began.tv_sec) * 1000.0 + (double)(ended.tv_nsec - began.tv_nsec) / 1e6;
+    hash_count++;
+    return hash;
+}
+
+/* The recording's next `H` line into `expected`: 0 at the end of the file. */
+static int read_expected(void)
+{
+    unsigned index, frame;
+    unsigned long long hash;
+    expected.valid = 0;
+    while (check_file && header_line(check_file, &check_line, &check_capacity) > 0) {
+        if (check_line[0] == 'H' && check_line[1] == ' ' && sscanf(check_line + 2, "%u %u %llx", &index, &frame, &hash) == 3) {
+            expected.valid = 1;
+            expected.index = index;
+            expected.frame = frame;
+            expected.hash = hash;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Whether this play is checked, and the cursor opened (Recorder_Init, once the mods are loaded and the differences
+ * told). A texture pack or named images that are not the recording's move the hash of every frame they paint over
+ * (VRAM is hashed whole, and the game reads what is drawn back into its own RAM: Mods_LookOnly): that difference
+ * was told at the start, so the hashes are not compared. The RAM checkpoints that replay.py compares instead are
+ * not in a .yfmreplay (a recording's states are not packed), so such a play is not checked at all, and says so. */
+static void check_begin(void)
+{
+    char pictures[300];
+    const char *every = getenv("MEMORIES_REPLAY_CHECK_EVERY");
+    if (every && *every) check_every = (unsigned)strtoul(every, NULL, 10);
+    if (!check_every) {
+        fprintf(stderr, "memories-pc: replay: the frame hashes are not compared (MEMORIES_REPLAY_CHECK_EVERY=0)\n");
+        return;
+    }
+    if (Mods_ReplayPicturesDiffer(pictures, sizeof(pictures))) {
+        fprintf(stderr, "memories-pc: replay: the frame hashes are not compared: this game's texture packs or images are not the "
+                        "recording's (%s), which moves the hash of every frame they paint over, as told above; the replay holds "
+                        "no RAM checkpoints to compare instead\n", pictures);
+        return;
+    }
+    check_capacity = 8192;
+    check_line = malloc(check_capacity);
+    check_file = check_line ? fopen(play_recording, "r") : NULL;
+    if (!check_file) {
+        fprintf(stderr, "memories-pc: replay: the frame hashes are not compared: %s could not be read again\n", play_recording);
+        free(check_line);
+        check_line = NULL;
+        return;
+    }
+    read_expected();
+    check_on = check_ran = 1;
+    fprintf(stderr, "memories-pc: replay: the frame hashes are compared with the recording's");
+    if (check_every > 1) fprintf(stderr, " (every %u-th frame: MEMORIES_REPLAY_CHECK_EVERY)", check_every);
+    fprintf(stderr, "\n");
+}
+
+/* The player is told, once, that the play parts from the recording: why, when it is known (the build, the mods). */
+static void tell_parted(unsigned frame)
+{
+    char text[620], reasons[400];
+    size_t used = 0;
+    reasons[0] = '\0';
+    if (replay_build && replay_build != (unsigned)Memories_StateBuildId())
+        used += (size_t)snprintf(reasons, sizeof(reasons), ", made with another version of the game");
+    if (differs_raw[0] && used < sizeof(reasons))
+        snprintf(reasons + used, sizeof(reasons) - used, "%s this game's mods are not the recording's (%.200s)",
+                 used ? ", and" : ",", differs_raw);
+    snprintf(text, sizeof(text), "From frame %u the game no longer matches the recording%s. It keeps playing, but may not "
+             "show what was recorded.", frame, reasons);
+    notify("Replay out of step", "%s", text, NULL);
+}
+
+static void check_point(unsigned index, unsigned frame, unsigned long long *hash, int *hashed)
+{
+    int here, last;
+    unsigned long long got;
+    if (!check_on || !expected.valid) return;
+    here = expected.index == index && expected.frame == frame;
+    last = play_has_end && expected.index == play_end && expected.frame == frame;
+    if (!here && !last) {
+        /* A point the file has no line for (thinned) comes before it. One it has and the play went past never came:
+         * replay.py's "the run ended or took another path". */
+        if (expected.index < index || (expected.index == index && expected.frame < frame)) {
+            fprintf(stderr, "memories-pc: replay: out of step at VBlank %u frame %u: recorded %016llx, got no such frame "
+                            "(the play took another path)\n", expected.index, expected.frame, expected.hash);
+            parted = 1;
+            parted_frame = expected.frame;
+            check_on = 0;
+            tell_parted(expected.frame);
+        }
+        return;
+    }
+    if (check_every > 1 && expected.frame % check_every) {
+        check_skipped++;
+        read_expected();
+        return;
+    }
+    if (!*hashed) {
+        *hash = timed_hash();
+        *hashed = 1;
+    }
+    got = *hash;
+    check_count++;
+    if (got != expected.hash) {
+        fprintf(stderr, "memories-pc: replay: out of step at VBlank %u frame %u: recorded %016llx, got %016llx\n", index, frame,
+                expected.hash, got);
+        parted = 1;
+        parted_frame = frame;
+        check_on = 0;
+        tell_parted(frame);
+        return;
+    }
+    read_expected();
+}
+
+/* The play is over (its end, a host action, a start state that did not load): how the check went, once. */
+static void check_end(void)
+{
+    if (!check_ran) return;
+    check_ran = 0;
+    check_on = 0;
+    if (check_file) fclose(check_file);
+    check_file = NULL;
+    free(check_line);
+    check_line = NULL;
+    if (parted) fprintf(stderr, "memories-pc: replay: %u frames checked: first difference at frame %u\n", check_count, parted_frame);
+    else fprintf(stderr, "memories-pc: replay: %u frames checked: all as recorded\n", check_count);
+    fprintf(stderr, "memories-pc: replay: the check cost %.3f ms a frame on average (%u hashes made%s)\n",
+            hash_count ? hash_ms / hash_count : 0.0, hash_count, check_skipped ? "; the others skipped" : "");
+    if (check_skipped) fprintf(stderr, "memories-pc: replay: %u frames with a hash were skipped (MEMORIES_REPLAY_CHECK_EVERY=%u)\n",
+                               check_skipped, check_every);
+}
+
+/* hud.c's mark and the control channel's `info` (recorder.h): where the play stands against the recording. */
+int Recorder_ReplayState(unsigned *frame)
+{
+    if (!playing) return 0;
+    if (parted) {
+        if (frame) *frame = parted_frame;
+        return 2;
+    }
+    return 1;
+}
+
 void Recorder_Init(void)
 {
     const char *record = getenv("MEMORIES_RECORD");
@@ -835,6 +1242,7 @@ void Recorder_Init(void)
     Recorder_Prepare(); /* for a start that did not (main.c does it, before the window) */
     boot_asked = !boot_taken;
     Settings_Observe(setting_changed);
+    Settings_Hold(hold_setting);
     set_at_parse();
     if (hold && *hold && (pack_hold_ms = (unsigned)strtoul(hold, NULL, 10)) != 0) ReplayFile_SetPackHook(hold_pack);
     /* What an earlier game left in replays/ (a pack cut off by a kill or a crash): not the file this start
@@ -857,7 +1265,10 @@ void Recorder_Init(void)
                "This replay was recorded in %s, which is not installed here: it may not play as it was recorded.",
                Language_Label(Settings_Get(SET_LANGUAGE)), NULL);
     }
-    if (player_play) report_differences();
+    if (player_play) {
+        report_differences();
+        check_begin();
+    }
     if (record && *record) {
         snprintf(out_path, sizeof(out_path), "%s", record);
         out = fopen(record, "w");
@@ -965,6 +1376,8 @@ int Recorder_DeckScreenPad(uint16_t *bits, uint16_t *fixed)
 void Recorder_Point(unsigned frame)
 {
     unsigned index, i;
+    unsigned long long hash = 0;
+    int hashed = 0;
     packs_ended();
     if (save_at_next < save_at_count && Platform_VBlankCount() >= save_at[save_at_next]) {
         save_at_next++;
@@ -1001,10 +1414,11 @@ void Recorder_Point(unsigned frame)
     }
     index = Platform_VBlankCount() - start_vblank;
     frame -= start_frame;
-    if (set_at_id >= 0 && index >= set_at_index) {
-        int id = set_at_id;
-        set_at_id = -1;
-        Settings_Set((SettingId)id, set_at_value);
+    for (i = 0; i < (unsigned)set_at_count; i++) {
+        if (set_at[i].id >= 0 && !set_at[i].done && index >= set_at[i].index) {
+            set_at[i].done = 1;
+            Settings_Set((SettingId)set_at[i].id, set_at[i].value);
+        }
     }
     if (recording && out) {
         /* The VBlank's buffer, taken whole: with MEMORIES_CLOCK=interrupt
@@ -1045,7 +1459,9 @@ void Recorder_Point(unsigned frame)
                     dropped);
             dropped = 0;
         }
-        fprintf(out, "H %u %u %016llx\n", index, frame, Memories_VramHash());
+        hash = timed_hash();
+        hashed = 1;
+        fprintf(out, "H %u %u %016llx\n", index, frame, hash);
         /* A .yfmreplay carries no checkpoint (its parts folder goes when it is packed). */
         if (states_every && !zip_path[0] && index - last_state >= states_every) {
             char path[700];
@@ -1057,8 +1473,15 @@ void Recorder_Point(unsigned frame)
         }
         fflush(out);
     }
+    /* The hash is compared before anything of this point is done, as it was recorded: the lines that follow take
+     * effect after it. A player's play only; before the end test, whose last point is checked too. */
+    if (playing && check_on) check_point(index, frame, &hash, &hashed);
     point_index = index;
     point_frame = frame;
+    /* What was asked for since the last point (F6, a game setting) is written and done here, as a play does from
+     * the file at the same place: after the hash, before the client's commands. */
+    if (recording && out && !playing) flush_held(index, frame, 1);
+    run_actions(index, frame);
     /* The client's commands taken at this point, or at one passed (a play
      * that took another path, which the check reports by its frames). */
     while (playing && command_at < command_count &&

@@ -19,6 +19,7 @@
 #include "pc/guest/state.h"
 #include "pc/debug/log.h"
 #include "pc/debug/crash.h"
+#include "pc/debug/hud.h"
 #include "pc/mods/mods.h"
 #include "pc/render/texture_pack.h"
 #include "pc/render/texture_dump.h"
@@ -255,6 +256,7 @@ void Memories_DumpFrame(const char *path, int full_vram)
          * shows them: for looking at a mod's screens frame by frame. */
         Mods_DrawPictureOverlay(picture, w, h, Platform_Widescreen() ? 426 : 320, Menu_DrawTextScaled,
                                 Menu_TextWidthScaled);
+        Hud_DrawPicture(picture, w, h); /* and the host's overlays of the picture, a replay's red mark among them */
     }
     file = fopen(path, "wb");
     if (!file) {

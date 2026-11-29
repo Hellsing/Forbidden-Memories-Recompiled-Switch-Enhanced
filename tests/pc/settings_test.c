@@ -212,6 +212,52 @@ static void named_overlay(const char *player)
     Settings_Load();
 }
 
+static int asked, asked_id, asked_value, answer;
+
+static int hold(SettingId id, int value)
+{
+    asked++;
+    asked_id = (int)id;
+    asked_value = value;
+    return answer;
+}
+
+/* A recording's hold on a change (settings.h, Settings_Hold): asked after the clamp, before the value or the
+ * observers change; the player's choice is in what a save writes at once; Settings_SetNow makes it later; an
+ * overridden setting is never asked. Run after overrides(), which registered the observer. */
+static void holding(const char *path)
+{
+    Settings_Hold(hold);
+    told = 0;
+    answer = 1;
+    Settings_Set(SET_CARD_BROWSE, 7);   /* clamps to 1 */
+    assert(asked == 1 && asked_id == SET_CARD_BROWSE && asked_value == 1);
+    assert(Settings_Get(SET_CARD_BROWSE) == 0 && !told);   /* held: the value and the observers wait */
+    assert(Settings_Save() && contains(path, "card_browse=1\n"));   /* the player's choice is saved at once */
+    Settings_SetNow(SET_CARD_BROWSE, 1);
+    assert(Settings_Get(SET_CARD_BROWSE) == 1 && told == 1 && told_id == SET_CARD_BROWSE && told_value == 1);
+    assert(asked == 1);   /* SetNow does not ask */
+    answer = 0;   /* asked and refused: applied as ever */
+    Settings_Set(SET_CARD_BROWSE, 0);
+    assert(asked == 2 && Settings_Get(SET_CARD_BROWSE) == 0 && told == 2);
+    /* A setting under a replay's override is not asked: the player's choice is stored, the replay's is not changed. */
+    answer = 1;
+    Settings_Override(SET_CARD_BROWSE, 1);
+    told = 0;
+    Settings_Set(SET_CARD_BROWSE, 0);
+    assert(asked == 2 && Settings_Get(SET_CARD_BROWSE) == 1 && !told);
+    assert(Settings_Save() && contains(path, "card_browse=0\n"));
+    Settings_SetNow(SET_CARD_BROWSE, 1);   /* the player's value is what is stored, the replay's what is read */
+    assert(Settings_Get(SET_CARD_BROWSE) == 1 && Settings_Save() && contains(path, "card_browse=1\n"));
+    Settings_SetNow(SET_CARD_BROWSE, 0);
+    assert(Settings_DropOverrides() == 1 && Settings_Get(SET_CARD_BROWSE) == 0);
+    Settings_Hold(NULL);
+    Settings_Set(SET_CARD_BROWSE, 1);   /* nobody to ask */
+    assert(Settings_Get(SET_CARD_BROWSE) == 1 && asked == 2);
+    Settings_Set(SET_CARD_BROWSE, 0);
+    assert(Settings_Save());
+}
+
 int main(void)
 {
     char directory[SCRATCH_MAX], path[SCRATCH_MAX + 16];
@@ -327,6 +373,7 @@ int main(void)
     assert(Settings_Get(SET_MASTER_VOLUME) != 99 && !contains(path, "bad="));
     assert(!*Settings_LastError() && !Settings_TakeNewError());
     overrides(path);
+    holding(path);
     named_overlay(path);
     unlink(path);
     assert(!setenv("MEMORIES_SETTINGS", "/dev/null/settings", 1));

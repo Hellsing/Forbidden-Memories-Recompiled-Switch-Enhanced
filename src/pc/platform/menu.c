@@ -2000,31 +2000,17 @@ void Menu_Draw(MenuCanvas *into)
 
 /* --- behaviour ------------------------------------------------------- */
 
-/* What a recording must end for when a setting is about to become `value` (Recorder_HostAction's words), or
- * NULL. The cheats' and the game's and picture's settings change what the guest computes or reads (settings.h,
- * Settings_InReplay), and a change in the middle is not in the file: the recording ends just before it. A
- * click that changes nothing does not. */
-static const char *setting_breaker(SettingId id, int value)
-{
-    static char what[64];
-    if (id < 0 || !Settings_InReplay(id)) return NULL;
-    if (id == SET_LANGUAGE) return NULL; /* taken up at the next launch: nothing in this run changes (choose_language) */
-    if (id == SET_CHEAT_LIFE_POINTS || id == SET_CHEAT_SHOW_HAND || id == SET_CHEAT_FREE_SPENDING) return "A cheat";
-    if (Settings_Get(id) == value) return NULL;
-    snprintf(what, sizeof(what), "A game setting (%s)", Settings_Key(id));
-    return what;
-}
-
+/* A change of a setting that is in a replay (the cheats', the game's and the picture's: settings.h, Settings_InReplay)
+ * is not a host action that ends a recording: Settings_Set hands it to the recorder (Settings_Hold), which holds it
+ * for its next safe point and writes it there as a P line, so that a play changes it at the same place. Here
+ * is only what takes a setting to its value. */
 /* A slider that is off (Card drops while a mod locks it) keeps the
  * player's value as it is, whichever way it is reached. */
 static void set_slider(const Item *item, int value)
 {
-    const char *breaker;
     int minimum = Settings_Min(item->setting), maximum = Settings_Max(item->setting);
     if (item_off(item)) return;
-    /* As Settings_Set will clamp it: a slider nudged at its end changes nothing and ends no recording. */
     value = value < minimum ? minimum : value > maximum ? maximum : value;
-    if ((breaker = setting_breaker(item->setting, value)) != NULL) Recorder_HostAction(breaker);
     Settings_Set(item->setting, value);
 }
 
@@ -2205,13 +2191,9 @@ static const char *replay_breaker(const Item *item)
     case ACT_LOAD_STATE: return "Load state";
     case ACT_GIVE_CARDS: case ACT_UNLOCK_FREE_DUELISTS: case ACT_SET_STARCHIPS: return "A cheat";
     case ACT_JUMP: case MENU_ITEM_TITLE: case MENU_ITEM_RESTART: return "Jump to";
-    case MENU_ITEM_DECKS: return "The deck slots";
     default: break;
     }
-    /* A game or picture setting (settings.h, Settings_InReplay), or a cheat's: a change is not part of a replay. */
-    if (item->setting >= 0 && item->kind == ITEM_CHECK) return setting_breaker(item->setting, !Settings_Get(item->setting));
-    if (item->setting >= 0 && item->kind == ITEM_RADIO) return setting_breaker(item->setting, item->value);
-    if (item->setting >= 0) return setting_breaker(item->setting, Settings_Get(item->setting)); /* the cheats, any row */
+    /* The deck slots and the settings a replay carries are in the file (recorder.h); the rest of the rows are not host actions. */
     return NULL;
 }
 
@@ -2382,7 +2364,7 @@ static void activate(const Item *item, int *quit)
         break;
     }
     case MENU_ITEM_RESTART: TitleJump_Confirm(); break;
-    case MENU_ITEM_DECKS: DeckMenu_Request(); break;
+    case MENU_ITEM_DECKS: Recorder_DeckSlots(); break; /* a recording holds it for its next safe point; a play ignores it */
     case ACT_RELOAD_SETTINGS:
         /* The file may hold other game settings than the ones the recording started with. A play keeps the
          * replay's (Settings_Load lays them over again). */

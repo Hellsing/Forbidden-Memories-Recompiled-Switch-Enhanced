@@ -37,6 +37,7 @@ int Recorder_DeckScreenPad(uint16_t *bits, uint16_t *fixed)
     *fixed = recorded_fixed;
     return 1;
 }
+void Recorder_DeckSlots(void) { DeckMenu_Request(); } /* nothing records or plays here */
 int Menu_Height(void) { return 26; }
 void Menu_OverlayArea(const MenuCanvas *canvas, int *left, int *right, int *top)
 {

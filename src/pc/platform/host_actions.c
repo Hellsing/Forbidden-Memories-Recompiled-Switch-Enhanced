@@ -73,8 +73,7 @@ static void press(int action, int *quit)
         Settings_Save();
         break;
     case CTRL_HOST_DECK_SLOTS:
-        Recorder_HostAction("The deck slots");
-        DeckMenu_Request();
+        Recorder_DeckSlots(); /* a recording holds it for its next safe point; a play ignores it */
         break;
     case CTRL_HOST_RECORD_REPLAY: HostActions_ToggleRecording(); break;
     default: break;

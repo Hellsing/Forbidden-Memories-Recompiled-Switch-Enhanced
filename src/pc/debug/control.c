@@ -436,9 +436,16 @@ static int handle(char *text)
         send_error(error);
         return 0;
     case CONTROL_INFO:
-        snprintf(reply, sizeof(reply), "ok frame %u vblank %u mode %u build %08x jumps %u clock %s",
-                 Memories_PresentedFrames(), Platform_VBlankCount(), (unsigned)*guest(MODE_BYTE, 1, &ram),
-                 (unsigned)Memories_StateBuildId(), TitleJump_Count(), Platform_VirtualClock() ? "virtual" : "real");
+        {
+            unsigned parted_at = 0;
+            int replay = Recorder_ReplayState(&parted_at);
+            char where[24] = "";
+            if (replay == 2) snprintf(where, sizeof(where), " %u", parted_at);
+            snprintf(reply, sizeof(reply), "ok frame %u vblank %u mode %u build %08x jumps %u clock %s replay %s%s",
+                     Memories_PresentedFrames(), Platform_VBlankCount(), (unsigned)*guest(MODE_BYTE, 1, &ram),
+                     (unsigned)Memories_StateBuildId(), TitleJump_Count(), Platform_VirtualClock() ? "virtual" : "real",
+                     replay == 2 ? "parted" : replay ? "playing" : "none", where);
+        }
         send_line(reply);
         return 0;
     case CONTROL_JUMP:
