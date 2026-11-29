@@ -661,16 +661,19 @@ def refuse_damaged_state(work: Path, file: Path) -> None:
                                 MEMORIES_DUMP_FRAME="400", MEMORIES_DUMP_PATH=str(work / "damaged.ppm")),
                     work / "damaged.log")
     assert "start state could not be loaded" in text, f"not refused; see {work / 'damaged.log'}"
+    # The play that did not start gives the settings it had laid over the viewer's back.
+    assert "the replay is over: the player's own game settings are back (16)" in text, "a refused start kept them"
     assert not any(line.startswith("H ") for line in played.read_text().splitlines()), "it played anyway"
     print("player_replay_test: a replay whose start state does not load is stopped")
 
 
-# Not the defaults (1, 0, 0, 1, 0). Of these the frames show Use deck slots, which puts a fifth entry in the card
-# shop's menu (the guest's own text): the opening's pads reach the shop by frame 6000, and a play with the
-# viewer's default has another menu there. MEMORIES_INPUT's pads are exempt from the Japanese buttons (libetc.c,
-# fixed bits), nothing here duels or browses cards, and the aspect is the host's to draw: those are checked by
-# what the play says it ran with.
-GAME_SETTINGS = {"card_drops": 3, "jp_buttons": 1, "card_browse": 1, "deck_slots": 0, "aspect": 2}
+# Not the defaults (1, 0, 0, 1, 0, US English). Of these the frames show the language (the text is built before the
+# game starts: French, from the game's languages/ folder) and Use deck slots, which puts a fifth entry in the card
+# shop's menu (the guest's own text): the opening's pads reach the shop by frame 6000, and a play with the viewer's
+# defaults has another text and another menu. MEMORIES_INPUT's pads are exempt from the Japanese buttons (libetc.c,
+# fixed bits), nothing here duels or browses cards, and the aspect is the host's to draw: those are checked by what
+# the play says it ran with.
+GAME_SETTINGS = {"card_drops": 3, "jp_buttons": 1, "card_browse": 1, "deck_slots": 0, "aspect": 2, "language": 2}
 
 
 def settings_words(lines: list[str]) -> dict[str, str]:
@@ -709,6 +712,9 @@ def settings_follow_the_replay(work: Path) -> Path:
     assert "the replay's card_drops=3 wins over the variable MEMORIES_CARD_DROPS=5" in text, "the variable was not told"
     assert text.count("wins over the variable") == 1, "told more than once"
     assert settings_file.read_bytes() == settings_before, "the play wrote the viewer's settings.txt"
+    # The play's end (headless: the E line) is where the replay stops driving the game: its settings let go.
+    assert "the replay is over: the player's own game settings are back (16)" in text, "the end did not release them"
+    assert "Replay language not installed" not in text, "French is in the game's languages folder"
     assert before == progress_digest(user), "the play changed the viewer's saves"
     in_play = settings_words(played.read_text(encoding="utf-8").splitlines())
     assert {key: in_play[key] for key in GAME_SETTINGS} == {key: str(value) for key, value in GAME_SETTINGS.items()}, \
@@ -816,12 +822,31 @@ def audio_interpolation_is_the_viewers(work: Path) -> None:
     assert checked(folder, played, "audio_interpolation 0 recorded, 1 played") > 3000
 
 
+def language_not_installed(work: Path, file: Path) -> None:
+    """A replay in a language this game has no text for (MEMORIES_LANGUAGES_DIR names a folder with none, so
+    the French of `file` is gone) plays on in English (US) and says so, once, to the player (a notice) and in the
+    log: it is not refused (language.c only logs the fallback)."""
+    empty = work / "no-languages"
+    empty.mkdir()
+    text = run_game(environment(work / "nolang-user", MEMORIES_PLAY=str(file), MEMORIES_LANGUAGES_DIR=str(empty),
+                                MEMORIES_DUMP_FRAME="300", MEMORIES_DUMP_PATH=str(work / "nolang.ppm")), work / "nolang.log")
+    assert "replay: playing" in text, f"it was refused; see {work / 'nolang.log'}"
+    assert text.count("Replay language not installed: This replay was recorded in") == 1, \
+        f"not told once; see {work / 'nolang.log'}"
+    assert "which is not installed here: it may not play as it was recorded." in text
+    print("player_replay_test: a replay in a language that is not installed plays on, and says so once")
+
+
 def markers_are_taken_early(work: Path, file: Path) -> None:
     """The markers are taken by Recorder_Prepare (before the window opens) with every rule they had at
     Recorder_Init (where they were taken before): a marker made 100 s ago is still an order (the limit is 120 s) and starts the play, the
     replay's settings and all; one made 130 s ago is dropped with its notice, removed, and plays nothing; the
     from-boot target's own `.parts` is kept for its recording to take over (ReplayFile_RemoveLeftovers is told
-    the name Prepare took) while another leftover of the same age is removed."""
+    the name Prepare took) while another leftover of the same age is removed. The play through next.txt matches
+    its recording frame for frame, and `file` is in French (GAME_SETTINGS): the text is built in the language of the
+    replay only if the marker was taken, the replay read and its language laid over the viewer's before
+    Platform_Open and main()'s Text_Build, as Recorder_Prepare does. Taken at Recorder_Init, as it was, the viewer's
+    US English would have been built, and the first dialog would part from the recording."""
     user = work / "marker-user"
     (user / "replays").mkdir(parents=True)
     # Bytes, not text: a marker's stamp line ends in a bare newline, which Windows' text mode would not write.
@@ -915,6 +940,7 @@ def main() -> int:
         setting_change_ends_the_recording(work)
         audio_interpolation_is_the_viewers(work)
         markers_are_taken_early(work, settings_file)
+        language_not_installed(work, settings_file)
         refuse_real_clock_and_newer_format(work, boot_file)
     except BaseException:
         print(f"player_replay_test: kept {work}")

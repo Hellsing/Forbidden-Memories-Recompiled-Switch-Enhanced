@@ -2008,6 +2008,7 @@ static const char *setting_breaker(SettingId id, int value)
 {
     static char what[64];
     if (id < 0 || !Settings_InReplay(id)) return NULL;
+    if (id == SET_LANGUAGE) return NULL; /* taken up at the next launch: nothing in this run changes (choose_language) */
     if (id == SET_CHEAT_LIFE_POINTS || id == SET_CHEAT_SHOW_HAND || id == SET_CHEAT_FREE_SPENDING) return "A cheat";
     if (Settings_Get(id) == value) return NULL;
     snprintf(what, sizeof(what), "A game setting (%s)", Settings_Key(id));

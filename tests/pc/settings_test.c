@@ -126,6 +126,15 @@ int main(void)
     fputs("volume=40\nmusic_volume=70\nunknown=7\npgxp=2\nhd_hud=1\n", file);
     assert(!fclose(file));
     assert(!setenv("MEMORIES_SETTINGS", path, 1));
+    /* A replay is read before the settings are (Recorder_Prepare): an override registered ahead of the first
+     * load is still there after it, over what the file and the defaults say, and the file's other values load. */
+    Settings_Override(SET_CARD_DROPS, 9);
+    Settings_Override(SET_ASPECT, 2);
+    Settings_Load();
+    assert(Settings_Get(SET_CARD_DROPS) == 9 && Settings_Get(SET_ASPECT) == 2 && Settings_Overridden(SET_CARD_DROPS));
+    assert(Settings_Get(SET_MASTER_VOLUME) == 40 && Settings_Get(SET_MUSIC_VOLUME) == 70);
+    assert(Settings_DropOverrides() == 2);
+    assert(Settings_Get(SET_CARD_DROPS) == 1 && Settings_Get(SET_ASPECT) == 0);   /* what the load made of the file */
     Settings_Load();
     assert(Settings_Get(SET_MASTER_VOLUME) == 40);
     assert(Settings_Get(SET_MUSIC_VOLUME) == 70);

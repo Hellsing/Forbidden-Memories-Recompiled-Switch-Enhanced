@@ -12,6 +12,7 @@
 #include "pc/platform/platform.h"
 #include "pc/platform/settings.h"
 #include "pc/sdk/display.h"
+#include "pc/text/language.h"
 #include "pc/tower/tower.h"
 #include "pc/compat/signal.h"
 #include <stdio.h>
@@ -360,7 +361,9 @@ static int header_line(FILE *file, char **line, size_t *capacity)
             break;
         }
         length += strlen(*line + length);
-        if ((*line)[length - 1] == '\n') break;
+        /* A NUL in the line ends strlen early (the next read then starts over where it stopped, which is
+         * progress: fgets always takes at least a character), and a length of 0 is no place to look behind. */
+        if (length && (*line)[length - 1] == '\n') break;
     }
     (*line)[strcspn(*line, "\r\n")] = '\0';
     return 1;
@@ -389,7 +392,7 @@ static int read_header(const char *path, ReplayHeader *header)
             header->format = format;
         } else if (!strncmp(line, "F settings: ", 12)) {
             free(header->settings);
-            header->settings = strdup(line + 12);
+            if (!(header->settings = strdup(line + 12))) more = -1;
         } else if (!strncmp(line, "F clock: ", 9)) {
             header->real_clock = !strcmp(line + 9, "real");
         } else if (strncmp(line, "build ", 6) && strncmp(line, "start ", 6) && strncmp(line, "F ", 2)) {
@@ -467,7 +470,8 @@ static void setting_changed(SettingId id, int value)
 {
     char what[64];
     (void)value;
-    if (!recording || !player_record || !Settings_InReplay(id)) return;
+    /* A language chosen takes effect at the next launch: nothing in this run changes (menu.c, choose_language). */
+    if (!recording || !player_record || !Settings_InReplay(id) || id == SET_LANGUAGE) return;
     snprintf(what, sizeof(what), "A game setting (%s)", Settings_Key(id));
     Recorder_HostAction(what);
 }
@@ -610,6 +614,14 @@ void Recorder_Init(void)
         read_script(plain_play);
     }
     state = getenv("MEMORIES_LOAD_STATE");
+    /* The text is built by now (main.c): a replay in a language this game has no text for plays in English (US)
+     * (language.c says so in the log only), and parts from its recording where the text shows. Told once, and
+     * played on. A replay from a start state is refused by the state's own language check instead. */
+    if (player_play && !(state && *state) && Settings_Get(SET_LANGUAGE) != Language_Current()) {
+        notify("Replay language not installed",
+               "This replay was recorded in %s, which is not installed here: it may not play as it was recorded.",
+               Language_Label(Settings_Get(SET_LANGUAGE)), NULL);
+    }
     if (record && *record) {
         snprintf(out_path, sizeof(out_path), "%s", record);
         out = fopen(record, "w");

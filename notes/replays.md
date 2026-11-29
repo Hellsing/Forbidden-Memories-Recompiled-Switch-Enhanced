@@ -100,7 +100,15 @@ sweep of what a game that did not finish left (`ReplayFile_RemoveLeftovers`,
 still in `Recorder_Init`) is still told the name the take got, so it leaves
 the from-boot target's own folder alone. `player_replay_test.py`
 (`markers_are_taken_early`) checks the 100 s and 130 s cases and that
-folder. When the restart itself fails,
+folder. A marker is used up a little sooner than it was: before the window
+opens, so a start that dies in `Platform_Open` (or whose loading window is
+closed) has consumed a Play or Record request that, taken at `Recorder_Init`, would
+have waited out its 120 s for the next start. That is accepted: the player asks
+again, and a request that cannot be honoured is not left to fire at a later,
+unrelated launch. `Recorder_Prepare` runs on Android too (`main()` is the same
+code there): it finds no marker, since nothing on the phone makes one (the
+replay items are off), and reads `MEMORIES_PLAY` only if the environment sets it.
+When the restart itself fails,
 the request is taken back (`ReplayFile_DropNextRecord`, `ReplayFile_DropNext`)
 and the player is told: the menu with a notice, the control channel by
 detaching (its `ok` went out before: a restart that works never returns,
@@ -256,7 +264,14 @@ setting changes the viewer's value only (what is saved, and what the setting
 goes back to), not what the game sees. The replay also wins over a
 `MEMORIES_<KEY>` variable for these settings, with one line on stderr
 (`the replay's card_drops=3 wins over the variable MEMORIES_CARD_DROPS=5`).
-The language is one of them, applied before the text is built. The menu rows
+The language is one of them, applied before the text is built. A replay in
+a language this game has no text for plays on in English (US), as
+`language.c` always did (it logs the fallback), and the player is told once, by
+a notice: "This replay was recorded in <language>, which is not installed
+here: it may not play as it was recorded." (A replay from a start state is
+refused instead, by the state's own language check.) Choosing a language while
+recording does not end the recording: it takes effect at the next launch, and
+nothing in this run changes. The menu rows
 of an overridden setting are dimmed with "set by the replay" while it holds,
 and change nothing. The settings are the viewer's again, with no restart,
 when the replay stops driving the game and the game goes on in the same
