@@ -142,6 +142,33 @@ void Settings_SetNamed(const char *key, int value);
  * fallback again, and the next save leaves it out. */
 void Settings_RemoveNamed(const char *key);
 
+/* What the game sees: a replay's values (Settings_OverrideNamed) and the player's own, but not the player's
+ * under a prefix a replay holds (Settings_OverrideNamedPrefix). Mods_Signature reads it, so that a replay's
+ * start state is checked against the mods and options it was made with. */
 void Settings_VisitNamed(void (*visit)(const char *, int, void *), void *context);
+
+/* A replay's mod settings (notes/replays.md, Mods). The mod set and options a replay was recorded with are laid
+ * over the player's own, as Settings_Override does for the fixed settings, and are never saved:
+ *
+ *  - Settings_OverrideNamed: Settings_GetNamed gives `value` for `key` (`mod.<id>`, `mod.<id>.order`,
+ *    `mod.<id>.<key>`) from now on. May be registered before the first Settings_Load.
+ *  - Settings_OverrideNamedPrefix: the player's own values under `prefix` ("mod.<id>.") are not seen: a key the
+ *    replay does not have reads as not set. That is what keeps an option of the viewer's out of the play.
+ *  - Settings_SetNamed and Settings_RemoveNamed on a key under a prefix, or that has a value of the replay's,
+ *    change the replay's alone: a mod's set_setting during a play goes nowhere.
+ *  - Settings_Save writes the player's own, as ever. The Stored functions are what the files that keep the
+ *    player's mod settings aside (modpacks) and write a profile see and set: never the replay's.
+ *
+ * Nothing releases them: the process that played a replay keeps the mods the replay turned on until it ends
+ * (recorder.h, "When a replay stops"). Only the port sets these: mods cannot (build_config.py). */
+#ifndef MEMORIES_MOD
+void Settings_OverrideNamed(const char *key, int value);
+void Settings_OverrideNamedPrefix(const char *prefix);
+int Settings_NamedOverridden(void);
+int Settings_GetStoredNamed(const char *key, int fallback);
+void Settings_SetStoredNamed(const char *key, int value);
+void Settings_RemoveStoredNamed(const char *key);
+void Settings_VisitStoredNamed(void (*visit)(const char *, int, void *), void *context);
+#endif
 
 #endif

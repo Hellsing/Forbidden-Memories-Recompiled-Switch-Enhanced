@@ -115,6 +115,85 @@ static void overrides(const char *path)
     assert(Settings_Save());
 }
 
+/* A replay's mod settings (Settings_OverrideNamed, Settings_OverrideNamedPrefix): the game sees them, the player's
+ * own are not seen under a held prefix, a write under them stays in the replay's copy, and none of it is ever
+ * saved. */
+static void count_keys(const char *key, int value, void *context)
+{
+    (void)value;
+    if (!strncmp(key, "mod.held", 8)) ++*(int *)context;
+}
+
+static void named_visit(const char *key, int value, void *context)
+{
+    char *seen = context;
+    size_t length = strlen(seen);
+    snprintf(seen + length, 400 - length, "%s=%d;", key, value);
+}
+
+static void named_overlay(const char *player)
+{
+    static char before[16384], after[16384];
+    char seen[400] = "", path[1100];
+    int count = 0;
+    /* A file of its own: the one the test has been writing holds a thousand keys. */
+    snprintf(path, sizeof(path), "%s.named", player);
+    unlink(path);
+    assert(!setenv("MEMORIES_SETTINGS", path, 1));
+    Settings_Load();
+    Settings_SetNamed("mod.held", 0);               /* the player's own: off */
+    Settings_SetNamed("mod.held.order", 5);
+    Settings_SetNamed("mod.held.mine", 9);          /* an option the replay does not have */
+    Settings_SetNamed("mod.other", 1);
+    assert(Settings_Save());
+    slurp(path, before, sizeof(before));
+    assert(!Settings_NamedOverridden());
+    /* The replay says mod "held" is on with order 2 and one option; nothing of the player's under "mod.held." is seen. */
+    Settings_OverrideNamedPrefix("mod.held.");
+    Settings_OverrideNamed("mod.held", 1);
+    Settings_OverrideNamed("mod.held.order", 2);
+    Settings_OverrideNamed("mod.held.level", 3);
+    assert(Settings_NamedOverridden());
+    assert(Settings_GetNamed("mod.held", -1) == 1 && Settings_GetNamed("mod.held.order", -1) == 2 &&
+           Settings_GetNamed("mod.held.level", -1) == 3);
+    assert(Settings_GetNamed("mod.held.mine", -1) == -1);       /* hidden: reads as not set */
+    assert(Settings_GetNamed("mod.other", -1) == 1);            /* another mod's: the player's */
+    /* The game's view for a start state's signature: the replay's values, the player's others, nothing hidden. */
+    Settings_VisitNamed(count_keys, &count);
+    assert(count == 3);
+    Settings_VisitNamed(named_visit, seen);
+    assert(strstr(seen, "mod.other=1;") && strstr(seen, "mod.held.level=3;") && !strstr(seen, "mod.held.mine") &&
+           !strstr(seen, "mod.held=0") && !strstr(seen, "mod.held.order=5"));
+    /* A mod's own writes during the play: the replay's copy, a key it did not list included. */
+    Settings_SetNamed("mod.held.level", 4);
+    Settings_SetNamed("mod.held.token", 77);
+    assert(Settings_GetNamed("mod.held.level", -1) == 4 && Settings_GetNamed("mod.held.token", -1) == 77);
+    Settings_RemoveNamed("mod.held.level");
+    assert(Settings_GetNamed("mod.held.level", -1) == -1);
+    /* Never saved, and the player's own are as they were, byte for byte, after a save and a reload. */
+    assert(Settings_Save());
+    slurp(path, after, sizeof(after));
+    assert(!strcmp(before, after) && !contains(path, "mod.held.token") && contains(path, "mod.held.mine=9\n"));
+    Settings_Load();
+    assert(Settings_GetNamed("mod.held", -1) == 1 && Settings_GetNamed("mod.held.order", -1) == 2);
+    /* The Stored functions (what the files that keep the player's settings aside use) see the player's alone. */
+    assert(Settings_GetStoredNamed("mod.held", -1) == 0 && Settings_GetStoredNamed("mod.held.mine", -1) == 9 &&
+           Settings_GetStoredNamed("mod.held.token", -1) == -1);
+    count = 0;
+    Settings_VisitStoredNamed(count_keys, &count);
+    assert(count == 3 && Settings_GetNamed("mod.held.order", -1) == 2);
+    Settings_SetStoredNamed("mod.held.stored", 6);
+    Settings_RemoveStoredNamed("mod.held.mine");
+    assert(Settings_GetNamed("mod.held.stored", -1) == -1 && Settings_GetStoredNamed("mod.held.stored", -1) == 6);
+    assert(Settings_Save() && contains(path, "mod.held.stored=6\n") && !contains(path, "mod.held.mine"));
+    /* Not released by a reload or a save: the process that played a replay keeps its mods (settings.h). */
+    Settings_Load();
+    assert(Settings_GetNamed("mod.held.order", -1) == 2);
+    unlink(path);
+    assert(!setenv("MEMORIES_SETTINGS", player, 1));
+    Settings_Load();
+}
+
 int main(void)
 {
     char directory[SCRATCH_MAX], path[SCRATCH_MAX + 16];
@@ -230,6 +309,7 @@ int main(void)
     assert(Settings_Get(SET_MASTER_VOLUME) != 99 && !contains(path, "bad="));
     assert(!*Settings_LastError() && !Settings_TakeNewError());
     overrides(path);
+    named_overlay(path);
     unlink(path);
     assert(!setenv("MEMORIES_SETTINGS", "/dev/null/settings", 1));
     assert(!Settings_Save());
