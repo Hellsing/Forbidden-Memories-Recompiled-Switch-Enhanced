@@ -1296,7 +1296,7 @@ def a_file_from_before_the_mod_lines_plays(work: Path, file: Path) -> None:
                                MEMORIES_RECORD=str(played), MEMORIES_REPLAY_STRICT="1"), work / "old-play.log")
     assert "2 mods and 0 of their settings follow the recording" in out, out[-800:]
     assert not differs(out), differs(out)
-    assert facts(played, "mod-set")["mod-set"].split()[0].startswith("example-cards="), "the ids of F mods: were not turned on"
+    assert sorted(word.split("=")[0] for word in facts(played, "mod-set")["mod-set"].split()) == ["example-cards", "yamyi-mods"],         "the ids of F mods: were not turned on"
     assert checked(old, played, "a file from before the mods' lines") > 500
     print("player_replay_test: a file from before the mod lines plays with its F mods ids and nothing compared")
 
