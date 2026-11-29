@@ -1468,7 +1468,7 @@ A recording can **hold** a change of a setting (`Settings_Hold`, settings.h): `S
 it in `stored[]` (the player's choice is saved at once), and asks the recorder, which for a game or picture setting
 (`Settings_InReplay`, not the language) keeps it until its next safe point and answers 1; then `values[]`
 and the observers do not change until the recorder calls `Settings_SetNow` there (`notes/replays.md`, "Host actions in
-the file"). So `Settings_Get` reads the old value for up to a frame after a click, while a recording runs; nothing
+the file"). So `Settings_Get` reads the old value until the recording's next safe point after a click (a frame, or longer while the game is paused: a second click on a row then does not toggle it back); nothing
 else about how settings apply changes. A play never holds (its settings are overridden, whose `Settings_Set` never
 asks), and a play's `P` lines go through `Settings_Override`.
 

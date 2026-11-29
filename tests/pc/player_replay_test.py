@@ -480,6 +480,7 @@ def record_at_run_time(work: Path) -> Path:
         else:
             raise AssertionError("the recording never started")
         assert "clock virtual" in game.command("info")
+        assert game.command("info").endswith(" replay none"), game.command("info")   # the replay's state is last: a recording plays nothing
         try:
             game.command(f"record {work / 'second.yfmreplay'}")
             raise AssertionError("a second recording was started")
@@ -805,7 +806,7 @@ def setting_change_is_recorded(work: Path) -> None:
     settings_follow_the_replay test has it recorded); the one-shot cheats and Reload settings, which are menu rows,
     still end a recording (a host action: the control channel's `load` is the headless one, in stop_at_once)."""
     for key, value, ends in (("card_drops", 7, False), ("jp_buttons", 1, False), ("aspect", 2, False),
-                             ("cheat_free_spending", 1, False), ("master_volume", 50, False)):
+                             ("cheat_free_spending", 1, False), ("master_volume", 50, False), ("language", 2, False)):
         file = work / f"set-{key}.yfmreplay"
         game = yfm_control.Game(EXE, out=work / f"set-{key}", env={"MEMORIES_USER_DIR": str(work / f"set-{key}-user"),
                                                                   "SDL_AUDIODRIVER": "dummy",
@@ -833,8 +834,9 @@ def setting_change_is_recorded(work: Path) -> None:
         assert "is not part of a replay" not in log, f"{key}: a setting ended the recording"
         assert length >= 140, f"{key}: the recording is {length} VBlanks"
         p_lines = [line for line in lines if line.startswith("P ")]
-        if key == "master_volume":
-            assert not p_lines, f"a host setting wrote a P line: {p_lines}"
+        if key in ("master_volume", "language"):
+            # The volume is the host's; the language takes effect at the next launch: neither is a P line, neither ends it.
+            assert not p_lines, f"{key} wrote a P line: {p_lines}"
         else:
             assert len(p_lines) == 1 and p_lines[0].split()[3] == f"{key}={value}" and int(p_lines[0].split()[1]) >= 60, p_lines
             # A P line in a replay from a start state (this one is) plays back as recorded, and the play that is recorded too
@@ -846,7 +848,7 @@ def setting_change_is_recorded(work: Path) -> None:
             assert [line for line in played.read_text(encoding="utf-8").splitlines() if line.startswith("P ")] == p_lines, key
             checked(file, played, f"{key} changed mid-recording, from a state, played back")
     print("player_replay_test: a game or picture setting changed mid-recording is a P line and does not end the recording; "
-          "the volume writes nothing")
+          "the volume and the language write nothing")
 
 
 def audio_interpolation_is_the_viewers(work: Path) -> None:
@@ -1439,6 +1441,25 @@ def out_of_step_is_told_once(work: Path, file: Path) -> None:
     assert cost and int(cost.group(2)) == count, out[-500:]
     print(f"player_replay_test: out of step: {count} frames checked, all as recorded; the check cost {cost.group(1)} ms a frame")
 
+    # A thinned file (every 7th H line kept, the shape replay.py's --update leaves): the points between have no line and are not
+    # looked at; the end counts the kept lines, and none is out of step.
+    def thin(data: bytes) -> bytes:
+        kept, lines = 0, []
+        for line in data.decode().split("\n"):
+            if line.startswith("H "):
+                kept += 1
+                if kept % 7:
+                    continue
+            lines.append(line)
+        return "\n".join(lines).encode()
+    thinned = altered(file, work / "oos-thin.yfmreplay", "recording.txt", thin)
+    out = play_the_check(work, thinned, "oos-thin")
+    done = CHECKED.search(out)
+    kept_count = len(hashes_of(thinned))
+    assert kept_count == count // 7 and "out of step" not in out, (kept_count, count, out[-300:])
+    assert done and done.group(2) == "all as recorded" and int(done.group(1)) == kept_count, (done and done.group(0), kept_count)
+    print(f"player_replay_test: out of step: a thinned file (every 7th line) plays with {kept_count} frames checked, none out of step")
+
     changed = with_hashes_changed(file, work / "oos-one.yfmreplay", lambda frame: frame == target)
     # The control channel's own run of the same file: `info` before, at and after the frame it parts at.
     game = yfm_control.Game(EXE, out=work / "oos-one", env={"MEMORIES_PLAY": str(changed), "MEMORIES_USER_DIR": str(work / "oos-one-user"),
@@ -1583,11 +1604,15 @@ def settings_are_in_the_replay(work: Path) -> None:
         assert int(line.split()[1]) >= at, (line, at)
     user = work / "p-viewer"
     played = work / "p-played.txt"
-    env = environment(user, MEMORIES_PLAY=str(file), MEMORIES_RECORD=str(played))
+    # The viewer's settings.txt as the game writes it, and a save that really runs during the play after the last P line
+    # (MEMORIES_REPLAY_SAVE_AT): the stored values are the viewer's, not the P lines'.
+    before = primed_settings(user, SETTINGS, work, "p-viewer")
+    env = environment(user, MEMORIES_PLAY=str(file), MEMORIES_RECORD=str(played), MEMORIES_REPLAY_SAVE_AT="500,3000")
     settings_file = Path(env["MEMORIES_SETTINGS"])
-    before = settings_file.read_bytes()
+    settings_file.write_bytes(before)
     out = run_game(env, work / "p-play.log")
     assert "out of step" not in out, "a replay with its P lines parted"
+    assert out.count("the settings were saved at VBlank") == 2, "the saves the check relies on never ran (MEMORIES_REPLAY_SAVE_AT)"
     assert settings_file.read_bytes() == before, "the play changed the viewer's settings.txt"
     assert [line for line in played.read_text(encoding="utf-8").splitlines() if line.startswith("P ")] == p_lines, \
         "the play did not write the P lines again"
