@@ -837,6 +837,14 @@ def setting_change_is_recorded(work: Path) -> None:
             assert not p_lines, f"a host setting wrote a P line: {p_lines}"
         else:
             assert len(p_lines) == 1 and p_lines[0].split()[3] == f"{key}={value}" and int(p_lines[0].split()[1]) >= 60, p_lines
+            # A P line in a replay from a start state (this one is) plays back as recorded, and the play that is recorded too
+            # writes it again at the same point.
+            played = work / f"set-{key}-played.txt"
+            out = run_game(environment(work / f"set-{key}-viewer", MEMORIES_PLAY=str(file), MEMORIES_RECORD=str(played)),
+                           work / f"set-{key}-play.log")
+            assert "out of step" not in out, f"{key}: the play of a file with its P line parted"
+            assert [line for line in played.read_text(encoding="utf-8").splitlines() if line.startswith("P ")] == p_lines, key
+            checked(file, played, f"{key} changed mid-recording, from a state, played back")
     print("player_replay_test: a game or picture setting changed mid-recording is a P line and does not end the recording; "
           "the volume writes nothing")
 
