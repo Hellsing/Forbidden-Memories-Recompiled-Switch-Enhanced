@@ -12,6 +12,7 @@
 #include "pc/platform/platform.h"
 #include "pc/platform/settings.h"
 #include "pc/sdk/display.h"
+#include "pc/text/language.h"
 #include "pc/tower/tower.h"
 #include "pc/compat/signal.h"
 #include <stdio.h>
@@ -63,6 +64,12 @@ typedef struct {
 } Command;
 static Command *commands;
 static size_t command_count, command_at;
+/* Recorder_Prepare's results, for Recorder_Init: the markers it took and a plain recording MEMORIES_PLAY names. */
+static int prepared;
+static int boot_taken = REPLAY_MARKER_NONE, next_taken = REPLAY_MARKER_NONE;
+static char boot_file[1024], next_file[1024];
+static char *plain_play;
+static char replay_progress[1200];  /* a player's replay's scratch progress: made the game's by Recorder_Init */
 static volatile uint16_t played_fixed[2]; /* ...and the part of them the Japanese buttons leave alone */
 static volatile uint16_t played[2]; /* the bits given at the last VBlank, played or recorded */
 
@@ -334,15 +341,164 @@ static void write_header(const char *state)
     }
 }
 
+/* A recording's next line, whole, whatever its length (a settings line grows with the settings), in *line, a
+ * heap buffer of *capacity bytes. 1 for a line, 0 at the end of the file or for one a header cannot have (a
+ * megabyte long), -1 when memory ran out. */
+static int header_line(FILE *file, char **line, size_t *capacity)
+{
+    size_t length = 0;
+    for (;;) {
+        if (*capacity - length < 4096) {
+            char *grown;
+            if (*capacity >= (1u << 20)) return 0;
+            grown = realloc(*line, *capacity * 2);
+            if (!grown) return -1;
+            *line = grown;
+            *capacity *= 2;
+        }
+        if (!fgets(*line + length, (int)(*capacity - length), file)) {
+            if (!length) return 0;
+            break;
+        }
+        length += strlen(*line + length);
+        /* A NUL in the line ends strlen early (the next read then starts over where it stopped, which is
+         * progress: fgets always takes at least a character), and a length of 0 is no place to look behind. */
+        if (length && (*line)[length - 1] == '\n') break;
+    }
+    (*line)[strcspn(*line, "\r\n")] = '\0';
+    return 1;
+}
+
+/* What a recording's header says that a play must know before the game starts: its format, its clock and its
+ * game settings. The header is the file's first lines: the F facts, and the clock's, written with the first
+ * point, ahead of the first pad change. */
+typedef struct {
+    int format;
+    int real_clock;
+    char *settings; /* "key=value ..." or NULL */
+} ReplayHeader;
+
+static int read_header(const char *path, ReplayHeader *header)
+{
+    FILE *file = fopen(path, "r");
+    size_t capacity = 8192;
+    char *line = malloc(capacity);
+    int more = line && file ? 1 : -1, lines = 0;
+    memset(header, 0, sizeof(*header));
+    header->format = 1;
+    while (more > 0 && lines++ < 200 && (more = header_line(file, &line, &capacity)) > 0) {
+        int format;
+        if (sscanf(line, "yfm-recording %d", &format) == 1) {
+            header->format = format;
+        } else if (!strncmp(line, "F settings: ", 12)) {
+            free(header->settings);
+            if (!(header->settings = strdup(line + 12))) more = -1;
+        } else if (!strncmp(line, "F clock: ", 9)) {
+            header->real_clock = !strcmp(line + 9, "real");
+        } else if (strncmp(line, "build ", 6) && strncmp(line, "start ", 6) && strncmp(line, "F ", 2)) {
+            break; /* the pads and the frames: the body */
+        }
+    }
+    if (file) fclose(file);
+    free(line);
+    return more < 0 ? -1 : 0;
+}
+
+/* The game's settings of a replay, laid over the player's for this run (settings.h, Settings_Override): every G
+ * and P setting of the file's `F settings:` line. A key the line lacks (a file that predates a setting) stays
+ * the player's. 0, or -1 with a notice when the file is no one to play: made by a newer format, or on the
+ * real-time clock, where each VBlank came at its own moment. */
+static int apply_replay_settings(const char *file, const char *recording)
+{
+    ReplayHeader header;
+    char *word, *next;
+    int count = 0;
+    if (read_header(recording, &header)) {
+        free(header.settings);
+        notify("Replay not played", "%s could not be read: out of memory.", file, NULL);
+        return -1;
+    }
+    if (header.format > 1) {
+        free(header.settings);
+        notify("Replay not played", "%s was made by a newer version of the game, which this one cannot play.", file,
+               NULL);
+        return -1;
+    }
+    if (header.real_clock) {
+        free(header.settings);
+        notify("Replay not played",
+               "%s was recorded on the real-time clock, where each frame came at its own moment: it cannot be played "
+               "back.", file, NULL);
+        return -1;
+    }
+    for (word = header.settings; word && *word; word = next) {
+        char *equals;
+        int id;
+        next = strchr(word, ' ');
+        if (next) *next++ = '\0';
+        equals = strchr(word, '=');
+        if (!equals || !equals[1]) continue;
+        *equals = '\0';
+        id = Settings_IdForKey(word);
+        if (id < 0 || !Settings_InReplay((SettingId)id)) continue;
+        Settings_Override((SettingId)id, (int)strtol(equals + 1, NULL, 10));
+        count++;
+    }
+    fprintf(stderr, "memories-pc: replay: %d game settings follow the recording; the player's settings.txt is left "
+                    "as it is\n", count);
+    free(header.settings);
+    return 0;
+}
+
+/* The settings a replay laid over the player's go back to the player's when it stops driving the game and the
+ * game goes on in this process (a host action ended it, its end came, or its start state did not load): the pads
+ * are the player's again, and so is what the menu shows. A process that ends has nothing to put back. */
+static void release_settings(void)
+{
+    int count;
+    if (player_play && (count = Settings_DropOverrides()) != 0) {
+        Platform_ApplyDisplaySettings();
+        fprintf(stderr, "memories-pc: replay: the replay is over: the player's own game settings are back (%d)\n", count);
+    }
+}
+
+/* A game or picture setting changed while a player's recording runs (the menu, or any other way: this watches
+ * Settings_Set, where the menu's replay_breaker only knows its own rows) is not in the file: the recording ends
+ * with a notice. A play's settings are the replay's and are not set (Settings_Set under an override tells no
+ * observer). */
+static void setting_changed(SettingId id, int value)
+{
+    char what[64];
+    (void)value;
+    /* A language chosen takes effect at the next launch: nothing in this run changes (menu.c, choose_language). */
+    if (!recording || !player_record || !Settings_InReplay(id) || id == SET_LANGUAGE) return;
+    snprintf(what, sizeof(what), "A game setting (%s)", Settings_Key(id));
+    Recorder_HostAction(what);
+}
+
+/* MEMORIES_REPLAY_SET_AT=<VBlank>:<key>=<value> (tests): the setting is set at the first safe point from that
+ * VBlank of the recording or the play, as the menu does between two frames. A headless run has no menu. */
+static int set_at_id = -1, set_at_value;
+static unsigned set_at_index;
+
+static void set_at_parse(void)
+{
+    const char *text = getenv("MEMORIES_REPLAY_SET_AT");
+    char key[64];
+    if (text && *text && sscanf(text, "%u:%63[^=]=%d", &set_at_index, key, &set_at_value) == 3)
+        set_at_id = Settings_IdForKey(key);
+}
+
 /* A .yfmreplay to play (MEMORIES_PLAY, or the one File > Play replay...
  * left for this start): unpacked, its progress made the game's for this
- * run, its start state the one loaded at startup. 0 with the recording's
- * path in `recording`, -1 when it cannot be played (with a notice). */
+ * run, its start state the one loaded at startup, its game settings laid
+ * over the player's. 0 with the recording's path in `recording`, -1 when it
+ * cannot be played (with a notice). */
 static int open_player_replay(const char *file, char *recording, size_t size)
 {
-    static char state[1200], progress[1200];
-    char why[400];
-    if (ReplayFile_Open(file, recording, size, state, sizeof(state), progress, sizeof(progress), why, sizeof(why))) {
+    static char state[1200];
+    char why[400], *progress = replay_progress;
+    if (ReplayFile_Open(file, recording, size, state, sizeof(state), progress, sizeof(replay_progress), why, sizeof(why))) {
         notify("Replay not played", "%s could not be read: %s", file, why);
         return -1;
     }
@@ -356,7 +512,10 @@ static int open_player_replay(const char *file, char *recording, size_t size)
         drop_script();
         return -1;
     }
-    Paths_SetProgressDir(progress);
+    if (apply_replay_settings(file, recording)) {
+        drop_script();
+        return -1;
+    }
     if (state[0]) setenv("MEMORIES_LOAD_STATE", state, 1);
     else unsetenv("MEMORIES_LOAD_STATE");
     player_play = 1;
@@ -395,27 +554,23 @@ static int record_from_boot(const char *file)
     return 0;
 }
 
-void Recorder_Init(void)
+void Recorder_Prepare(void)
 {
-    static char next[1024], unpacked[1200], boot[1024];
-    const char *record = getenv("MEMORIES_RECORD"), *play = getenv("MEMORIES_PLAY");
-    const char *state, *every = getenv("MEMORIES_RECORD_STATES");
+    static char unpacked[1200];
+    const char *play = getenv("MEMORIES_PLAY");
+    if (prepared) return;
+    prepared = 1;
     /* Both taken at every start, MEMORIES_PLAY or not, so a request that is
      * not honoured does not come back. One that was there and was refused
      * (too old: the restart took long, or never came; or it could not be
-     * removed) is told to the player, who asked for something. */
-    int boot_taken = ReplayFile_TakeNextRecord(boot, sizeof(boot));
-    int next_taken = ReplayFile_TakeNext(next, sizeof(next));
-    int boot_asked = !boot_taken;
-    const char *hold = getenv("MEMORIES_REPLAY_PACK_HOLD_MS");
-    if (hold && *hold && (pack_hold_ms = (unsigned)strtoul(hold, NULL, 10)) != 0) ReplayFile_SetPackHook(hold_pack);
-    /* What an earlier game left in replays/ (a pack cut off by a kill or a crash): not the file this start
-     * records to from its first frame, which has its own folder made below, and not what is fresh (a
-     * game that shares the folder). */
-    ReplayFile_RemoveLeftovers(boot_asked ? boot : NULL, LEFTOVER_SECONDS);
+     * removed) is told to the player, who asked for something. Taken here,
+     * in the game's own process (main.c calls this after the Windows
+     * monitor's process has returned: the monitor never takes one). */
+    boot_taken = ReplayFile_TakeNextRecord(boot_file, sizeof(boot_file));
+    next_taken = ReplayFile_TakeNext(next_file, sizeof(next_file));
     if (next_taken == 0) {
         if (play && *play) fprintf(stderr, "memories-pc: replay: MEMORIES_PLAY is set: replays/next.txt is not played\n");
-        else play = next;
+        else play = next_file;
     } else if (next_taken == REPLAY_MARKER_DROPPED) {
         notify("Replay not played",
                "The request to play a replay (replays/next.txt) was too old to be honoured, or could not be removed. "
@@ -428,12 +583,45 @@ void Recorder_Init(void)
                "asks again.", NULL, NULL);
     }
     if (play && *play && ReplayFile_Is(play)) {
+        /* Read now, before the settings are loaded and the mods and the text are built: the replay's game
+         * settings go over the player's (settings.h, Settings_Override), the language included. */
         if (!open_player_replay(play, unpacked, sizeof(unpacked))) playing = 1;
     } else if (play && *play) {
+        plain_play = strdup(play);
+    }
+}
+
+void Recorder_Init(void)
+{
+    const char *record = getenv("MEMORIES_RECORD");
+    const char *state, *every = getenv("MEMORIES_RECORD_STATES");
+    const char *hold = getenv("MEMORIES_REPLAY_PACK_HOLD_MS");
+    int boot_asked;
+    Recorder_Prepare(); /* for a start that did not (main.c does it, before the window) */
+    boot_asked = !boot_taken;
+    Settings_Observe(setting_changed);
+    set_at_parse();
+    if (hold && *hold && (pack_hold_ms = (unsigned)strtoul(hold, NULL, 10)) != 0) ReplayFile_SetPackHook(hold_pack);
+    /* What an earlier game left in replays/ (a pack cut off by a kill or a crash): not the file this start
+     * records to from its first frame, which has its own folder made below, and not what is fresh (a
+     * game that shares the folder). The marker was taken by Recorder_Prepare: its name is still here. */
+    ReplayFile_RemoveLeftovers(boot_asked ? boot_file : NULL, LEFTOVER_SECONDS);
+    /* Not in Recorder_Prepare: the start still migrates the player's older saves (Paths_MigrateLegacySaves, in
+     * Platform_Open), which are the player's, not the replay's. */
+    if (player_play) Paths_SetProgressDir(replay_progress);
+    if (plain_play) {
         playing = 1;
-        read_script(play);
+        read_script(plain_play);
     }
     state = getenv("MEMORIES_LOAD_STATE");
+    /* The text is built by now (main.c): a replay in a language this game has no text for plays in English (US)
+     * (language.c says so in the log only), and parts from its recording where the text shows. Told once, and
+     * played on. A replay from a start state is refused by the state's own language check instead. */
+    if (player_play && !(state && *state) && Settings_Get(SET_LANGUAGE) != Language_Current()) {
+        notify("Replay language not installed",
+               "This replay was recorded in %s, which is not installed here: it may not play as it was recorded.",
+               Language_Label(Settings_Get(SET_LANGUAGE)), NULL);
+    }
     if (record && *record) {
         snprintf(out_path, sizeof(out_path), "%s", record);
         out = fopen(record, "w");
@@ -451,7 +639,7 @@ void Recorder_Init(void)
                    "to record or play something else (MEMORIES_RECORD, MEMORIES_PLAY, MEMORIES_LOAD_STATE or "
                    "the marker replays/next.txt).", NULL, NULL);
         } else {
-            record_from_boot(boot);
+            record_from_boot(boot_file);
         }
     }
     states_every = every ? (unsigned)strtoul(every, NULL, 10) : 0;
@@ -559,6 +747,7 @@ void Recorder_Point(unsigned frame)
         if (player_play && Memories_StateStartupFailed()) {
             /* Played on a game booting from scratch, the pads would mean nothing. */
             playing = 0;
+            release_settings();
             notify("Replay not played",
                    "Its start state could not be loaded (made by another version of the game, or damaged): "
                    "the reason is in the log.%s%s", NULL, NULL);
@@ -568,6 +757,11 @@ void Recorder_Point(unsigned frame)
     }
     index = Platform_VBlankCount() - start_vblank;
     frame -= start_frame;
+    if (set_at_id >= 0 && index >= set_at_index) {
+        int id = set_at_id;
+        set_at_id = -1;
+        Settings_Set((SettingId)id, set_at_value);
+    }
     if (recording && out) {
         /* The VBlank's buffer, taken whole: with MEMORIES_CLOCK=interrupt
          * the timer may append to it at any moment. */
@@ -657,6 +851,7 @@ void Recorder_Point(unsigned frame)
         const char *control = getenv("MEMORIES_CONTROL");
         fprintf(stderr, "memories-pc: replay: the recording ends at VBlank %u; done\n", play_end);
         playing = 0;
+        release_settings();
         if (player_play && !getenv("MEMORIES_HEADLESS") && !(control && *control)) {
             Platform_SetClockRate(0);
             notify("Replay finished", "The replay is over. File > Stop replay goes back to the title.", NULL, NULL);
@@ -844,7 +1039,8 @@ void Recorder_HostAction(const char *what)
                    saved);
         }
     } else if (playing && player_play) {
-        playing = 0; /* the pads are the player's again */
+        playing = 0; /* the pads are the player's again, and the game settings */
+        release_settings();
         notify("Replay stopped", "%s ended the replay. File > Stop replay goes back to the title.", what, NULL);
     }
 }

@@ -58,14 +58,23 @@
  * restarts the game and records from its first frame instead: the same
  * file with no start state. File > Play replay... restarts into
  * one, or MEMORIES_PLAY names it: its progress is a scratch copy, and a file
- * with a C line is refused. A host action while either runs (a state load,
- * the deck slots, a cheat, Jump to, a mod turned on or off, a client's
- * command) ends it with a notice instead of being recorded or played.
+ * with a C line is refused. A play uses the recording's game settings, not the
+ * player's (Recorder_Prepare), and gives them back when it stops driving the
+ * game. A host action while either runs (a state load, the deck slots, a
+ * cheat or another game setting changed, Jump to, a mod turned on or off, a
+ * client's command) ends it with a notice instead of being recorded or played.
  *
  * Unset, both cost one test per VBlank and one per frame. */
 #include <stddef.h>
 #include <stdint.h>
 
+/* main(), before the window opens (before the settings are loaded, the mods applied and the text built): takes
+ * the two markers a restart leaves (replays/next.txt, next-record.txt: both at every start, so the Windows
+ * monitor, which returns before this, never takes one) and, for a .yfmreplay to play (MEMORIES_PLAY or the
+ * marker), unpacks and reads it: its game settings are laid over the player's (settings.h, Settings_Override;
+ * the language and the picture's included, the host's not), so the game starts as it was recorded. A file made
+ * by a newer format, or on the real-time clock, is refused with a notice. Once; Recorder_Init calls it too. */
+void Recorder_Prepare(void);
 /* ResetCallback: read MEMORIES_PLAY's file, open MEMORIES_RECORD's. */
 void Recorder_Init(void);
 /* run_vblank, before anything reads the pads: the bits from every source

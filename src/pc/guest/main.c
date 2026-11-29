@@ -251,6 +251,10 @@ int main(int argc, char **argv)
     if (Memories_ModulesInit() != 0) {
         return 1;
     }
+    /* A replay to play is read here, before Platform_Open loads the settings and applies the mods, and before
+     * the text is built: it plays with the settings it was recorded with (recorder.h). The markers a restart
+     * left are taken here too, by the game's own process: the monitor returned above and never gets this far. */
+    Recorder_Prepare();
     /* Platform_Open begins the loading screen once its window is open, before
      * it reads the mods (loading.h). */
     Loading_SetQuit(quit_while_loading);

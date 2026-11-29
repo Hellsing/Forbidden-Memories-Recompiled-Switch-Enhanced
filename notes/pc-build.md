@@ -1437,6 +1437,40 @@ antivirus heuristics. Help > System info opens `system-info.txt` before it
 reads the facts, so what it shows answers the question when nothing had been
 saved yet.
 
+### Settings: the stored value and the one the game sees (`platform/settings.c`)
+
+`stored[]` is what `settings.txt` holds, the player's; `values[]` is what
+`Settings_Get` says. They are the same except where something is laid over the
+stored value without being the player's choice: a `MEMORIES_<KEY>` variable
+(it sets `values[]` at every `Settings_Load`, and never what is saved) and a
+replay's value (`Settings_Override`, settings.h; `notes/replays.md`, Playing).
+The override layer is a table (`overridden[]`, `override_value[]`) that
+`Settings_Load` applies last, so a Game > Reload settings keeps it, and that
+may be filled **before** the first load: a replay is read in
+`Recorder_Prepare`, which `main()` calls before `Platform_Open` loads the
+settings (nothing before it loads them, or keeps a value: `GameFiles_Setup`,
+the Windows monitor, `Paths` and the loading screen read none; the monitor
+returns from `Monitor_Main` before `Recorder_Prepare` runs). While a setting is
+overridden:
+
+- `Settings_Get` gives the replay's value, and `Settings_Line` (the settings
+  fact, a recording's `F settings:`) too;
+- `Settings_Set` stores the player's value (`stored[]`, and `base[]`, what the
+  setting goes back to) and changes nothing the game sees, and no observer is
+  told;
+- `Settings_Save` writes `stored[]`: the overrides are never saved;
+- an environment variable loses to it, with a line on stderr, once;
+- `Settings_DropOverrides` ends it all, and tells the observers of each value
+  that changed: the replay stopped driving the game and the game goes on in
+  this process (`release_settings`, recorder.c).
+
+Only the port sets one (`Settings_Override` and `Settings_DropOverrides` are in
+`NOT_LENT_TO_MODS`, tools/pc/build_config.py). `Settings_InReplay` says which
+settings a replay carries (the game's and the picture's, not the host's: the
+table is in `notes/replays.md`, What is not in a replay). The menu dims the row
+of an overridden setting with "set by the replay" (`item_locked`, menu.c),
+computed at each draw, so the rows come back when the overrides go.
+
 ### Window and menu bar
 
 Two window backends exist under `src/pc/platform`, chosen at build time

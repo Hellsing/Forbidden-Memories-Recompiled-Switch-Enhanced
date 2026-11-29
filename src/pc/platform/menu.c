@@ -118,6 +118,24 @@ typedef struct {
 } Item;
 typedef struct { const char *label; Item items[20]; int count; int x, w; } Menu;
 
+/* Whether a replay's value is laid over the item's setting (settings.h, Settings_Override): while a replay
+ * plays, its game settings are the replay's, so these rows are dimmed, with the reason, and change nothing. The
+ * rows come back by themselves when the replay stops driving the game (Settings_DropOverrides). */
+static int item_locked(const Item *item)
+{
+    return item->setting >= 0 && Settings_Overridden(item->setting);
+}
+
+static int item_off(const Item *item)
+{
+    return (item->flags & ITEM_DISABLED) || item_locked(item);
+}
+
+static const char *item_shortcut(const Item *item)
+{
+    return item_locked(item) ? "set by the replay" : item->shortcut;
+}
+
 enum { MENU_FILE, MENU_VIDEO, MENU_AUDIO, MENU_GAME, MENU_VIEW, MENU_DEBUG, MENU_HELP, MENU_COUNT };
 #ifdef __ANDROID__
 #define HELP_ITEMS 7 /* with Offer crash reports at start */
@@ -1380,8 +1398,8 @@ static void drop_box(int level, int *x, int *y, int *w, int *h, int *full)
             wide += 12 * ui + SLIDER_W + 12 * ui + text_width("100");
         }
         widest = wide > widest ? wide : widest;
-        if (item->shortcut) {
-            int s = text_width(item->shortcut);
+        if (item_shortcut(item)) {
+            int s = text_width(item_shortcut(item));
             shortcuts = s > shortcuts ? s : shortcuts;
         } else if (item->kind == ITEM_SUBMENU) {
             shortcuts = shortcuts > 8 * ui ? shortcuts : 8 * ui;
@@ -1918,7 +1936,7 @@ void Menu_Draw(MenuCanvas *into)
         for (i = 0; i < menu->count; i++) {
             const Item *item = &menu->items[i];
             int middle, hot = i == hot_row;
-            int disabled = item->flags & ITEM_DISABLED;
+            int disabled = item_off(item);
             uint32_t ink = disabled ? C_TEXT_DIM : hot ? C_TEXT_ON_ACCENT : C_TEXT;
             uint32_t dim = disabled ? C_TEXT_DIM : hot ? C_TEXT_ON_ACCENT : C_TEXT_DIM;
             if (item->kind == ITEM_SEPARATOR) {
@@ -1940,8 +1958,8 @@ void Menu_Draw(MenuCanvas *into)
                 draw_radio(x + ITEM_PAD, middle, item_state(item));
             }
             draw_text(x + ITEM_PAD + MARK_W, middle, item->label, ink);
-            if (item->shortcut) {
-                draw_text(x + w - ITEM_PAD - text_width(item->shortcut), middle, item->shortcut, dim);
+            if (item_shortcut(item)) {
+                draw_text(x + w - ITEM_PAD - text_width(item_shortcut(item)), middle, item_shortcut(item), dim);
             } else if (item->kind == ITEM_SUBMENU) {
                 draw_arrow(x + w - ITEM_PAD - 6 * ui, middle, ink);
             }
@@ -1982,11 +2000,31 @@ void Menu_Draw(MenuCanvas *into)
 
 /* --- behaviour ------------------------------------------------------- */
 
+/* What a recording must end for when a setting is about to become `value` (Recorder_HostAction's words), or
+ * NULL. The cheats' and the game's and picture's settings change what the guest computes or reads (settings.h,
+ * Settings_InReplay), and a change in the middle is not in the file: the recording ends just before it. A
+ * click that changes nothing does not. */
+static const char *setting_breaker(SettingId id, int value)
+{
+    static char what[64];
+    if (id < 0 || !Settings_InReplay(id)) return NULL;
+    if (id == SET_LANGUAGE) return NULL; /* taken up at the next launch: nothing in this run changes (choose_language) */
+    if (id == SET_CHEAT_LIFE_POINTS || id == SET_CHEAT_SHOW_HAND || id == SET_CHEAT_FREE_SPENDING) return "A cheat";
+    if (Settings_Get(id) == value) return NULL;
+    snprintf(what, sizeof(what), "A game setting (%s)", Settings_Key(id));
+    return what;
+}
+
 /* A slider that is off (Card drops while a mod locks it) keeps the
  * player's value as it is, whichever way it is reached. */
 static void set_slider(const Item *item, int value)
 {
-    if (item->flags & ITEM_DISABLED) return;
+    const char *breaker;
+    int minimum = Settings_Min(item->setting), maximum = Settings_Max(item->setting);
+    if (item_off(item)) return;
+    /* As Settings_Set will clamp it: a slider nudged at its end changes nothing and ends no recording. */
+    value = value < minimum ? minimum : value > maximum ? maximum : value;
+    if ((breaker = setting_breaker(item->setting, value)) != NULL) Recorder_HostAction(breaker);
     Settings_Set(item->setting, value);
 }
 
@@ -2043,7 +2081,7 @@ static void press_row(int level, int index, int px, int *quit)
     const Item *item = &level_menu(level)->items[index];
     if (level == 0 && item->kind == ITEM_SUBMENU) {
         open_submenu(index);
-    } else if (item->kind == ITEM_SLIDER && !(item->flags & ITEM_DISABLED)) {
+    } else if (item->kind == ITEM_SLIDER && !item_off(item)) {
         *(level ? &hot_sub : &hot_item) = index;
         slider_from_pointer(level, index, px);
         grabbed = level + 1;
@@ -2170,9 +2208,10 @@ static const char *replay_breaker(const Item *item)
     case MENU_ITEM_DECKS: return "The deck slots";
     default: break;
     }
-    if (item->setting == SET_CHEAT_FREE_SPENDING || item->setting == SET_CHEAT_LIFE_POINTS ||
-        item->setting == SET_CHEAT_SHOW_HAND)
-        return "A cheat";
+    /* A game or picture setting (settings.h, Settings_InReplay), or a cheat's: a change is not part of a replay. */
+    if (item->setting >= 0 && item->kind == ITEM_CHECK) return setting_breaker(item->setting, !Settings_Get(item->setting));
+    if (item->setting >= 0 && item->kind == ITEM_RADIO) return setting_breaker(item->setting, item->value);
+    if (item->setting >= 0) return setting_breaker(item->setting, Settings_Get(item->setting)); /* the cheats, any row */
     return NULL;
 }
 
@@ -2274,7 +2313,7 @@ static void update_replay_items(void)
 static void activate(const Item *item, int *quit)
 {
     const char *breaker;
-    if (item->flags & ITEM_DISABLED) return;
+    if (item_off(item)) return;
     if ((breaker = replay_breaker(item)) != NULL) Recorder_HostAction(breaker);
     switch (item->id) {
 #ifndef __ANDROID__
@@ -2336,6 +2375,9 @@ static void activate(const Item *item, int *quit)
     case MENU_ITEM_RESTART: TitleJump_Confirm(); break;
     case MENU_ITEM_DECKS: DeckMenu_Request(); break;
     case ACT_RELOAD_SETTINGS:
+        /* The file may hold other game settings than the ones the recording started with. A play keeps the
+         * replay's (Settings_Load lays them over again). */
+        if (Recorder_Recording()) Recorder_HostAction("Reload settings");
         Menu_LoadSettings();
         Platform_ApplyDisplaySettings();
         break;
@@ -2382,7 +2424,7 @@ static int step_item(int level, int from, int direction)
     int i, index = from;
     for (i = 0; i < menu->count; i++) {
         index = (index + direction + menu->count) % menu->count;
-        if (menu->items[index].kind != ITEM_SEPARATOR && !(menu->items[index].flags & ITEM_DISABLED)) {
+        if (menu->items[index].kind != ITEM_SEPARATOR && !item_off(&menu->items[index])) {
             return index;
         }
     }
@@ -2539,7 +2581,7 @@ int Menu_Event(const MenuEvent *event, int *quit)
              * wheel on a lit slider, as before. */
             drop_box(level, &x, &y, &w, &h, &full);
             if (full > h) slider_geometry(level, index, &sx, &middle);
-            if (item->kind == ITEM_SLIDER && !(item->flags & ITEM_DISABLED) &&
+            if (item->kind == ITEM_SLIDER && !item_off(item) &&
                 (full <= h || (item_at(level, event->x, event->y) == index && event->x >= sx))) {
                 set_slider(item, Settings_Get(item->setting) + slider_step(item) * event->wheel);
                 Settings_Save();
@@ -2629,7 +2671,7 @@ int Menu_Event(const MenuEvent *event, int *quit)
             if (item && item->kind == ITEM_SLIDER) {
                 /* The pointer can rest on a slider that is off: the key
                  * does nothing there. */
-                if (!(item->flags & ITEM_DISABLED)) {
+                if (!item_off(item)) {
                     set_slider(item, Settings_Get(item->setting) + (event->key == MENU_KEY_RIGHT ? 1 : -1) * slider_step(item));
                     Settings_Save();
                 }
