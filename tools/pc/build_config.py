@@ -136,11 +136,20 @@ MODULES += MODEL_MODULES
 # raster's patches.
 # Settings_Override and Settings_DropOverrides: a replay's hold on the settings
 # (settings.h); a mod that set one would change what the viewer's game does,
-# and a replay that ended would give it back.
+# and a replay that ended would give it back. The named ones and the Stored
+# readers and writers (a replay's mod set and options, settings.h), Mods_Replay*
+# (the registry of mods.h), Mods_LookOnly, Mods_DataHash and Paths_SetModDataDir
+# (paths.h): a replay's mods are the port's to hold, never a mod's.
 NOT_LENT_TO_MODS = {"SoftGpu_VramRaw", "SoftGpu_SettleObserver", "SoftGpu_SetDeferred", "SoftGpu_Deferred",
                     "SoftGpu_SetModVramUsers", "SoftGpu_HoldClock", "SoftGpu_InTick", "SoftGpu_Clock",
                     "SoftGpu_DeferredStats", "SoftGpu_UndoSaves", "SoftGpu_CopyTaken", "SoftGpu_CopyPatches", "SoftGpu_SetCopyReach",
-                    "Mods_VramUsersChanged", "Settings_Override", "Settings_DropOverrides"}
+                    "Mods_VramUsersChanged", "Settings_Override", "Settings_DropOverrides",
+                    "Settings_OverrideNamed", "Settings_OverrideNamedPrefix", "Settings_NamedOverridden",
+                    "Settings_GetStoredNamed", "Settings_SetStoredNamed", "Settings_RemoveStoredNamed",
+                    "Settings_VisitStoredNamed", "Mods_ReplayBegin", "Mods_ReplayAdd", "Mods_ReplaySetting",
+                    "Mods_ReplayHeld", "Mods_ReplayChanged", "Mods_ReplayDifferences", "Mods_ReplayHash",
+                    "Mods_ReplaySetLine", "Mods_ReplaySettingsLine", "Mods_LookOnly", "Mods_DataHash",
+                    "Paths_SetModDataDir", "Paths_ModDataDir"}
 MODULE_CONFIG = {"overworld": "overworld_before_coup"}
 GATED_MODULES = {"duel_effects", "credits"} | {name for name, _, _, _ in MODEL_MODULES}
 # The modules that have no retail ELF or function list in config/slus_01411.

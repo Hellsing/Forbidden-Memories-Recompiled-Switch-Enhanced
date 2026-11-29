@@ -5215,7 +5215,7 @@ static int normal_settings_save(const char *pack)
         !(file = fopen(temporary, "wb")))
         return -1;
     fprintf(file, "modpack=%s\n", pack);
-    Settings_VisitNamed(normal_settings_line, file);
+    Settings_VisitStoredNamed(normal_settings_line, file);
     failed = ferror(file);
     if (fclose(file)) failed = 1;
     if (failed || rename(temporary, path)) {
@@ -5274,7 +5274,7 @@ static int normal_settings_restore(const char *pack)
         fclose(file);
         return 1;
     }
-    Settings_VisitNamed(key_collect, &current);
+    Settings_VisitStoredNamed(key_collect, &current);
     if (current.failed) {   /* out of memory: try again at the next launch */
         fclose(file);
         for (int i = 0; i < current.count; i++) free(current.keys[i]);
@@ -5282,7 +5282,7 @@ static int normal_settings_restore(const char *pack)
         return 0;
     }
     for (int i = 0; i < current.count; i++) {
-        Settings_RemoveNamed(current.keys[i]);
+        Settings_RemoveStoredNamed(current.keys[i]);
         free(current.keys[i]);
     }
     free(current.keys);
@@ -5290,7 +5290,7 @@ static int normal_settings_restore(const char *pack)
         line[strcspn(line, "\r\n")] = '\0';
         if (!strncmp(line, "mod.", 4) && (equals = strchr(line, '=')) && sscanf(equals + 1, "%d", &value) == 1) {
             *equals = '\0';
-            Settings_SetNamed(line, value);
+            Settings_SetStoredNamed(line, value);
         }
     }
     fclose(file);
@@ -5320,10 +5320,10 @@ static void modpack_settings(const char *folder)
         const char *id = Json_String(Json_Member(mod, "id"), "");
         if (!*id) continue;
         if (Json_TypeOf(Json_Member(mod, "order")) == JSON_NUMBER && setting_key(key, sizeof(key), id, "order"))
-            Settings_SetNamed(key, (int)Json_Number(Json_Member(mod, "order"), 0));
+            Settings_SetStoredNamed(key, (int)Json_Number(Json_Member(mod, "order"), 0));
         for (const JsonValue *v = Json_At(settings, 0); v; v = Json_Next(v))
             if (Json_Name(v) && setting_key(key, sizeof(key), id, Json_Name(v)))
-                Settings_SetNamed(key, (int)Json_Number(v, 0));
+                Settings_SetStoredNamed(key, (int)Json_Number(v, 0));
     }
 }
 /* The selected modpack's folder, when there is one that exists: the scan
@@ -5456,12 +5456,219 @@ int Mods_Forget(int index)
 }
 int Mods_Removed(int index) { return at(index) && mods[index].removed; }
 
+/* --- a replay's mod set (recorder.c; notes/replays.md, Mods) ----------------
+ *
+ * A replay plays with the mods it was made with. What it says is registered before the mods are read
+ * (Recorder_Prepare: the ids, their hashes and kinds, the options), and what an installed mod does about it is
+ * decided here, when Mods_Load reads its manifest: a rule, replay_choice, and not a list, because whether a mod
+ * is look-only (Mods_LookOnly) is known only once it is parsed, and the mods that are installed are not known
+ * before. The mods the replay names are on; the others are off, except a look-only mod, which a replay from
+ * boot leaves as the player has it. Never undone: the process that played a replay keeps its mods until it
+ * ends (a settings reload runs Mods_Load again, and the rule says the same). */
+typedef struct {
+    char id[ID_MAX];
+    unsigned hash;
+    int has_hash;       /* an older file names the mods, with no hash */
+    int look;           /* recorded as look-only: listed, not compared on a play from boot */
+    char version[64];
+} ReplayMod;
+static ReplayMod replay_mods[MODS_MAX];
+static int replay_count, replay_held, replay_from_here, replay_changed;
+
+void Mods_ReplayBegin(int from_here)
+{
+    replay_held = 1;
+    replay_from_here = from_here != 0;
+    replay_count = 0;
+}
+
+int Mods_ReplayAdd(const char *id, unsigned hash, int has_hash, int look, const char *version)
+{
+    ReplayMod *entry;
+    if (!replay_held || replay_count >= MODS_MAX || !id || !*id || strlen(id) >= ID_MAX) return -1;
+    entry = &replay_mods[replay_count++];
+    memset(entry, 0, sizeof(*entry));
+    copy_text(entry->id, sizeof(entry->id), id);
+    entry->hash = hash;
+    entry->has_hash = has_hash;
+    entry->look = look != 0;
+    copy_text(entry->version, sizeof(entry->version), version ? version : "");
+    /* The player's options of a mod the replay holds are not seen (a key the replay lacks reads as not set), and
+     * the mod's own writes during the play stay in the replay's copy (settings.h). A look-only mod of a play
+     * from boot stays the player's own. */
+    if (!entry->look || replay_from_here) {
+        char prefix[ID_MAX + 8], key[ID_MAX + 8];
+        snprintf(prefix, sizeof(prefix), "mod.%s.", id);
+        Settings_OverrideNamedPrefix(prefix);
+        snprintf(key, sizeof(key), "mod.%s", id);
+        Settings_OverrideNamed(key, 1);
+    }
+    return 0;
+}
+
+/* One of the replay's mod options (`mod.<id>.<key>` or `mod.<id>.order`), when its mod is one the replay holds. */
+int Mods_ReplaySetting(const char *key, int value)
+{
+    int i;
+    if (!key || strncmp(key, "mod.", 4)) return 0;
+    for (i = 0; i < replay_count; i++) {
+        size_t length = strlen(replay_mods[i].id);
+        if (strncmp(key + 4, replay_mods[i].id, length) || key[4 + length] != '.') continue;
+        if (replay_mods[i].look && !replay_from_here) return 0;
+        Settings_OverrideNamed(key, value);
+        return 1;
+    }
+    return 0;
+}
+
+int Mods_ReplayHeld(void) { return replay_held; }
+int Mods_ReplayChanged(void) { return replay_changed; }
+
+/* What a replay says about an installed mod: -1 nothing (the player's own choice stands), else on or off. */
+static int replay_choice(int index)
+{
+    int i, look;
+    if (!replay_held) return -1;
+    look = Mods_LookOnly(index);
+    for (i = 0; i < replay_count; i++) {
+        if (strcmp(replay_mods[i].id, mods[index].id)) continue;
+        return replay_mods[i].look && look && !replay_from_here ? -1 : 1;
+    }
+    return look && !replay_from_here ? -1 : 0;
+}
+
+/* The player's own choice of a mod, as Mods_Load would read it without a replay (an environment variable
+ * aside). */
+static int replay_viewers_choice(int index)
+{
+    char key[256];
+    if (modpack_launched[0]) {
+        if (modpack_locked) return 1;
+        return setting_key(key, sizeof(key), mods[index].id, NULL) ? Settings_GetStoredNamed(key, 1) : 1;
+    }
+    return setting_key(key, sizeof(key), mods[index].id, NULL)
+        ? Settings_GetStoredNamed(key, mods[index].default_enabled) : mods[index].default_enabled;
+}
+
+/* How this game differs from what the replay was made with, a line a difference, one per mod, '\n' between:
+ * a mod it names that is not installed, did not start, or is another version; a mod that is on and the replay
+ * does not name. A look-only mod is not compared on a play from boot. Returns how many; a line that does not
+ * fit in `size` is left out whole. Called once the mods are loaded. */
+int Mods_ReplayDifferences(char *out, size_t size)
+{
+    int i, count = 0;
+    size_t used = 0;
+    if (out && size) out[0] = '\0';
+    for (i = 0; replay_held && i < replay_count + mod_count; i++) {
+        char line[400];
+        int mod, named = i < replay_count;
+        const ReplayMod *entry = named ? &replay_mods[i] : NULL;
+        line[0] = '\0';
+        if (named) {
+            mod = by_id(entry->id);
+            if (mod < 0) {
+                if (entry->look && !replay_from_here) continue;   /* not compared from boot */
+                snprintf(line, sizeof(line), "mod %s %s: recorded, not installed here", entry->id, entry->version);
+            } else if (entry->look && Mods_LookOnly(mod) && !replay_from_here) {
+                continue;
+            } else if (!mods[mod].active) {
+                snprintf(line, sizeof(line), "mod %s %s: recorded, here it is %s", entry->id, entry->version,
+                         mods[mod].broken || mods[mod].failed ? "not working"
+                         : mods[mod].restart ? "waiting for a restart" : "off");
+            } else if (entry->has_hash && Mods_ReplayHash(mod) != entry->hash) {
+                snprintf(line, sizeof(line), "mod %s: recorded %08x %s, here %08x %s", entry->id, entry->hash,
+                         entry->version, Mods_ReplayHash(mod), Mods_Metadata(mod, "version"));
+            }
+        } else {
+            int j;
+            mod = i - replay_count;
+            if (!mods[mod].active || (Mods_LookOnly(mod) && !replay_from_here)) continue;
+            for (j = 0; j < replay_count && strcmp(replay_mods[j].id, mods[mod].id); j++) {}
+            if (j == replay_count) snprintf(line, sizeof(line), "mod %s: on here, not in the recording", mods[mod].id);
+        }
+        if (!line[0]) continue;
+        count++;
+        if (out && size) {
+            size_t length = strlen(line);
+            if (used + length + 2 <= size) {
+                snprintf(out + used, size - used, "%s%s", used ? "\n" : "", line);
+                used += length + (used ? 1 : 0);
+            }
+        }
+    }
+    return count;
+}
+
+/* Whether this mod changes nothing a replay's frames show, so that a replay made without it plays the same: no
+ * code, no data, no roster, nothing but metadata and `audio` (the replaced sound is mixed over the game's own,
+ * which keeps running underneath: replace.h). Not `textures` and not `assets`: a texture pack is applied where
+ * the picture is made, at the console's resolution, and a recording of the same pads with and without one
+ * has other frame hashes from the first screen it replaces (player_replay_test.py shows it, with the repo's
+ * x64-gate-textures), so a replay made with one is not the same replay without; `assets` go through the same
+ * code (TexturePack_LoadAssets). An unknown key counts too: a needless "different mods" costs less than a silent
+ * divergence. */
+int Mods_LookOnly(int index)
+{
+    static const char *const allowed[] = {"id", "name", "version", "author", "description", "api", "min_api", "restart",
+                                          "enabled", "legacy_setting", "settings", "audio"};
+    static const char *const folders[] = {"duelists", "decks", "drops", "portraits"};
+    const JsonValue *root, *member;
+    const Mod *mod = at(index);
+    size_t i, k;
+    if (!mod || !mod->manifest || Mods_HasCode(index) || mod->library[0] || mod->fusions.found || mod->fusions.filled ||
+        mod->cards.found || mod->cards.filled)
+        return 0;
+    root = Json_Root(mod->manifest);
+    if (!root || Json_TypeOf(root) != JSON_OBJECT) return 0;
+    for (member = Json_At(root, 0); member; member = Json_Next(member)) {
+        const char *name = Json_Name(member);
+        for (k = 0; k < sizeof(allowed) / sizeof(allowed[0]); k++) if (name && !strcmp(name, allowed[k])) break;
+        if (k == sizeof(allowed) / sizeof(allowed[0])) return 0;
+    }
+    /* A roster is four folders beside the manifest, with no key at all (read_manifest). */
+    for (i = 0; i < sizeof(folders) / sizeof(folders[0]); i++) {
+        char folder[PATH_MAX_];
+        if (snprintf(folder, sizeof(folder), "%s/%s", mod->directory, folders[i]) < (int)sizeof(folder) &&
+            !access(folder, R_OK))
+            return 0;
+    }
+    return 1;
+}
+
+/* A hash of what this mod puts on the disc, from what its own files hold (the disc regions' and the models'
+ * content, the patches' bytes): nothing that depends on the other mods, such as where a region lands. Made when
+ * the files were mapped; nothing is read here. */
+unsigned Mods_DataHash(int index)
+{
+    unsigned hash = 2166136261u;
+    int i;
+    for (i = 0; i < region_count; i++) {
+        if (regions[i].mod != index) continue;
+        hash = hash_bytes(hash, &regions[i].hash, sizeof(regions[i].hash));
+        hash = hash_bytes(hash, &regions[i].sectors, sizeof(regions[i].sectors));
+    }
+    for (i = 0; i < patch_count; i++) {
+        if (patches[i].mod != index) continue;
+        hash = hash_bytes(hash, &patches[i].offset, sizeof(patches[i].offset));
+        hash = hash_bytes(hash, patches[i].bytes, (size_t)patches[i].length);
+    }
+    for (i = 0; i < model_count; i++) {
+        if (models[i].mod != index) continue;
+        hash = hash_bytes(hash, &models[i].hash, sizeof(models[i].hash));
+        hash = hash_bytes(hash, &models[i].size, sizeof(models[i].size));
+        hash = hash_bytes(hash, &models[i].geometry, sizeof(models[i].geometry));
+        hash = hash_bytes(hash, &models[i].pages, sizeof(models[i].pages));
+    }
+    return hash;
+}
+
 void Mods_Load(void)
 {
     const char *all = getenv("MEMORIES_MODS");
     char path[PATH_MAX_];
-    int i, enabled[MODS_MAX], order[MODS_MAX], count, first = !scanned;
+    int i, enabled[MODS_MAX], order[MODS_MAX], count, first = !scanned, forced;
     char error[160];
+    replay_changed = 0;
     Mods_HoldModuleNotes(1);   /* the module notes once every mod has started (refresh_module_notes) */
     if (!scanned) {
         const char *named = getenv("MEMORIES_MODS_DIR");
@@ -5500,10 +5707,21 @@ void Mods_Load(void)
              * after that as the player left them, on by default. */
             if (modpack_locked || (first && modpack_first)) {
                 want = 1;
-                if (setting_key(key, sizeof(key), mods[i].id, NULL)) Settings_SetNamed(key, 1);
+                if (setting_key(key, sizeof(key), mods[i].id, NULL)) Settings_SetStoredNamed(key, 1);
             } else if (setting_key(key, sizeof(key), mods[i].id, NULL))
                 want = Settings_GetNamed(key, 1);
         } else if (setting_key(key, sizeof(key), mods[i].id, NULL)) want = Settings_GetNamed(key, want);
+        /* A replay playing (Mods_ReplayBegin) says which mods are on, the mods it names and those it does not:
+         * decided here, per mod, once its manifest is read, because whether a mod is look-only is known only
+         * then. A modpack's own choice and the saved setting are what it is compared with. */
+        if ((forced = replay_choice(i)) >= 0) {
+            if (forced != (environment_choice(mods[i].id, replay_viewers_choice(i)) != 0)) replay_changed++;
+            want = forced;
+            if (setting_key(key, sizeof(key), mods[i].id, NULL)) Settings_OverrideNamed(key, forced);
+            if ((environment_choice(mods[i].id, want) != 0) != want)
+                fprintf(stderr, "memories-pc: replay: the variable MEMORIES_MOD_%s beats the replay's choice for it\n",
+                        mods[i].id);
+        }
         want = environment_choice(mods[i].id, want) != 0;
         if (all && (!strcmp(all, "0") || !strcmp(all, "off"))) want = 0;
         mods[i].enabled = want;
@@ -5661,7 +5879,7 @@ int Mods_RequiresRestart(int mod) { return at(mod) ? mods[mod].restart : 0; }
 void Mods_SetEnabled(int mod, int enabled)
 {
     char key[256];
-    if (!at(mod)) return;
+    if (!at(mod) || replay_held) return;   /* a replay's mods stay on until the game restarts */
     enabled = enabled != 0;
     /* Unchanged, nothing is written: the choice stored stays, even when an
      * environment variable overrides it for this run. */

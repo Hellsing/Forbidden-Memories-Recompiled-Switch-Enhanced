@@ -1,0 +1,163 @@
+/* A replay's mod set (mods.h, Mods_ReplayBegin; notes/replays.md, "Mods"): the mods the replay names are on and
+ * the others off, but a look-only mod of a play from boot, which stays the player's; the player's own options
+ * of a mod the replay holds are not seen; nothing is saved; and while it is held, no mod can be changed.
+ * `here` is a replay from a start state, where every active mod's manifest is part of what the state checks. */
+#define main original_mods_test
+#include "pc/compat/fs.h"
+#include "mods_test.c"
+#undef main
+
+static void slurp(const char *path, char *text, size_t size)
+{
+    FILE *file = fopen(path, "rb");
+    size_t length;
+    assert(file);
+    length = fread(text, 1, size - 1, file);
+    text[length] = '\0';
+    fclose(file);
+}
+
+/* The texture and audio loaders of the menu and the sound player, as they say yes. */
+static int pack_load(const char *directory, unsigned rank, int (*part)(const char *, void *), void *context,
+                     char *problems, size_t size)
+{
+    (void)directory; (void)rank; (void)part; (void)context;
+    if (problems && size) problems[0] = '\0';
+    return 1;
+}
+static void pack_unload(void) {}
+static int assets_load(const char *directory, const JsonValue *assets, unsigned rank,
+                       int (*part)(const char *, void *), void *context, char *problems, size_t size)
+{
+    (void)assets;
+    return pack_load(directory, rank, part, context, problems, size);
+}
+static int asset_folder_load(const char *directory, unsigned rank, int (*part)(const char *, void *), void *context,
+                             char *problems, size_t size)
+{
+    return pack_load(directory, rank, part, context, problems, size);
+}
+
+static void mod(const char *id, const char *extra)
+{
+    char folder[128], manifest[1024];
+    snprintf(folder, sizeof(folder), "mods/%s", id);
+    make_dir(folder);
+    snprintf(manifest, sizeof(manifest), "{\"id\":\"%s\",\"name\":\"%s\",\"version\":\"1.0 beta\"%s%s}", id, id,
+             extra[0] ? "," : "", extra);
+    snprintf(folder, sizeof(folder), "mods/%s/mod.json", id);
+    write_text(folder, manifest);
+}
+
+int main(int argc, char **argv)
+{
+    static char before[4096], after[4096];
+    char path[1024], lines[2048], error[200];
+    int here = argc > 1 && !strcmp(argv[1], "here"), i, enabled[MODS_MAX] = {0};
+    Mods_SetTexturePack(pack_load, pack_unload);
+    Mods_SetAssets(assets_load, asset_folder_load);
+    assert(scratch_dir(root, sizeof(root), here ? "memories-replay-here" : "memories-replay"));
+    make_dir("mods");
+    mod("data-mod", "\"data\":[{\"lba\":5000,\"patch\":[{\"at\":0,\"bytes\":\"AA\"}]}],"
+                    "\"settings\":[{\"key\":\"level\",\"default\":1,\"min\":0,\"max\":9}]");
+    mod("other-data", "\"data\":[{\"lba\":5001,\"patch\":[{\"at\":0,\"bytes\":\"BB\"}]}]");
+    /* A texture pack and named images change the frames' hashes (mods.c, Mods_LookOnly): they count. */
+    mod("texture-pack", "\"textures\":\"images\"");
+    make_dir("mods/texture-pack/images");
+    mod("image-assets", "\"assets\":{}");
+    mod("look-audio", "\"audio\":{}");
+    mod("look-meta", "\"settings\":[{\"key\":\"tone\",\"default\":1,\"min\":0,\"max\":3}]");
+    mod("roster", "\"description\":\"decks in a folder\"");
+    make_dir("mods/roster/decks");
+    mod("unknown-key", "\"limits\":{}");
+    mod("not-in-replay", "\"min_api\":1");   /* look-only, and the player's, which the replay does not name */
+    snprintf(path, sizeof(path), "%s/mods", root);
+    assert(!setenv("MEMORIES_MODS_DIR", path, 1));
+    assert(!setenv("MEMORIES_USER_DIR", root, 1));
+    snprintf(path, sizeof(path), "%s/settings", root);
+    assert(!setenv("MEMORIES_SETTINGS", path, 1));
+    /* The player's own settings: the data mod off with options of its own, another data mod on, two look-only
+     * mods on and one off. */
+    write_text("settings", "mod.data-mod=0\nmod.data-mod.level=9\nmod.data-mod.mine=4\nmod.other-data=1\n"
+                           "mod.texture-pack=1\nmod.image-assets=0\nmod.look-audio=1\nmod.look-meta=0\nmod.not-in-replay=1\n"
+                           "mod.roster=1\nmod.unknown-key=1\n");
+    Settings_Load();
+    assert(Settings_Save());   /* as the game writes it: what a save during the play is compared with */
+    slurp(path, before, sizeof(before));
+    /* What the replay says, before the mods are read (Recorder_Prepare). */
+    Mods_ReplayBegin(here);
+    assert(Mods_ReplayHeld());
+    assert(!Mods_ReplayAdd("data-mod", 0x1234u, 1, 0, "1.0 beta"));         /* another hash than here: told */
+    assert(!Mods_ReplayAdd("look-audio", 0, 0, 1, ""));
+    assert(!Mods_ReplayAdd("look-meta", 0, 0, 1, ""));
+    assert(!Mods_ReplayAdd("texture-pack", 0, 0, 0, ""));
+    assert(!Mods_ReplayAdd("gone-mod", 0xabcdu, 1, 0, "2.5"));             /* not installed here */
+    assert(Mods_ReplayAdd("", 0, 0, 0, "") < 0 && Mods_ReplayAdd("a-very-long-id-that-cannot-be-a-mod-id-at-all-because-it-is-over-sixty-four-bytes",
+                                                                 0, 0, 0, "") < 0);
+    assert(Mods_ReplaySetting("mod.data-mod.level", 2));
+    assert(Mods_ReplaySetting("mod.data-mod.order", 3));
+    assert(!Mods_ReplaySetting("mod.look-audio.x", 1) == !here);        /* a look-only mod's, from boot: the player's */
+    assert(!Mods_ReplaySetting("mod.nobody.level", 1) && !Mods_ReplaySetting("data-mod.level", 1));
+    Mods_Load();
+    /* Look-only, by the rule: nothing in the manifest but metadata and the presentation keys. */
+    assert(Mods_LookOnly(find("look-audio")) && Mods_LookOnly(find("look-meta")) && Mods_LookOnly(find("not-in-replay")));
+    assert(!Mods_LookOnly(find("texture-pack")) && !Mods_LookOnly(find("image-assets")));
+    assert(!Mods_LookOnly(find("data-mod")) && !Mods_LookOnly(find("roster")) && !Mods_LookOnly(find("unknown-key")));
+    /* On: the mod the replay names. Off: the player's own other data mod, the roster and the unknown key. */
+    assert(Mods_Active(find("data-mod")) && !Mods_Active(find("other-data")));
+    assert(!Mods_Active(find("roster")) && !Mods_Active(find("unknown-key")));
+    /* Look-only: from boot as the player has it; from a state, as the replay has it (named: on, not named: off). */
+    assert(Mods_Active(find("look-audio")));
+    assert(Mods_Active(find("look-meta")) == here);
+    assert(Mods_Active(find("not-in-replay")) == !here);
+    /* A texture pack counts: the replay names it, so it is on; the images' mod it does not name, off. */
+    assert(Mods_Active(find("texture-pack")) && !Mods_Active(find("image-assets")));
+    /* The replay's options, not the player's; the player's own are not seen, but another mod's are. */
+    assert(Settings_GetNamed("mod.data-mod.level", -1) == 2 && Mods_Setting("data-mod", "level", -5) == 2);
+    assert(Settings_GetNamed("mod.data-mod.mine", -1) == -1 && Settings_GetNamed("mod.data-mod.order", -1) == 3);
+    assert(Settings_GetNamed("mod.other-data", -1) == 0 && Settings_GetNamed("mod.data-mod", -1) == 1);
+    assert(Settings_GetStoredNamed("mod.data-mod", -1) == 0 && Settings_GetStoredNamed("mod.data-mod.level", -1) == 9);
+    /* A mod's own write goes into the replay's copy. */
+    Settings_SetNamed("mod.data-mod.token", 7);
+    assert(Settings_GetNamed("mod.data-mod.token", -1) == 7 && Settings_GetStoredNamed("mod.data-mod.token", -1) == -1);
+    /* The player's file is as it was: a save, then the bytes. */
+    assert(Settings_Save());
+    slurp(path, after, sizeof(after));
+    assert(!strcmp(before, after) && !strstr(after, "token"));
+    /* What differs from the recording: a mod that is not here and one with another hash, and from a state the mods
+     * that are on and the replay does not name; a look-only mod from boot is not counted. */
+    assert(Mods_ReplayDifferences(lines, sizeof(lines)) == 2);
+    assert(strstr(lines, "mod gone-mod 2.5: recorded, not installed here") && strstr(lines, "mod data-mod: recorded 00001234 1.0 beta, here "));
+    /* The mods it turned on or off against the player's own choice: the data mod, the other data mod, the roster
+     * and the unknown key, and the one the player had off: the texture pack stays on, the image assets were off; from
+     * a state also the look-only mods that differ (the other one the player had on, the one it had off). */
+    assert(Mods_ReplayChanged() == (here ? 6 : 4));
+    /* The identity of a mod is the same each time, and not another mod's. */
+    assert(Mods_ReplayHash(find("data-mod")) == Mods_ReplayHash(find("data-mod")));
+    assert(Mods_ReplayHash(find("data-mod")) != Mods_ReplayHash(find("other-data")));
+    assert(Mods_ReplayHash(find("look-audio")) != Mods_ReplayHash(find("look-meta")));
+    /* The recording's own lines: each active mod, in the order it was put in place. */
+    {
+        char set[1024], options[1024];
+        assert(Mods_ReplaySetLine(set, sizeof(set)) < sizeof(set) && strstr(set, "data-mod=") && strstr(set, "/data/1.0%20beta"));
+        assert(strstr(set, "look-audio=") && strstr(set, "/look/"));
+        assert(Mods_ReplaySettingsLine(options, sizeof(options)) < sizeof(options) && strstr(options, "mod.data-mod.order=3") &&
+               strstr(options, "mod.data-mod.level=2") && strstr(options, "mod.data-mod.token=7"));
+    }
+    /* No mod can be changed while the replay's are held, and nothing is written. */
+    for (i = 0; i < Mods_Count(); i++) enabled[i] = Mods_Active(i);
+    enabled[find("other-data")] = 1;
+    assert(!Mods_Apply(enabled, error, sizeof(error)) && strstr(error, "Mods cannot change while a replay plays"));
+    Mods_SetEnabled(find("other-data"), 1);
+    assert(!Mods_Active(find("other-data")) && !Mods_OptionSet(find("data-mod"), 0, 5));
+    assert(!Mods_ProfileSave("replay-test") && strstr(Mods_ProfileSaveError(), "Mods cannot change"));
+    /* A reload of the settings (Game > Reload settings) says the same again. */
+    Settings_Load();
+    Mods_Load();
+    assert(Mods_Active(find("data-mod")) && !Mods_Active(find("other-data")) && Settings_GetNamed("mod.data-mod.level", -1) == 2);
+    assert(Settings_Save());
+    slurp(path, after, sizeof(after));
+    assert(!strcmp(before, after));
+    printf("mods replay (%s): ok\n", here ? "from a state" : "from boot");
+    return 0;
+}
