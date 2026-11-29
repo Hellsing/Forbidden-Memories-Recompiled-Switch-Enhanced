@@ -5485,7 +5485,11 @@ void Mods_ReplayBegin(int from_here)
 int Mods_ReplayAdd(const char *id, unsigned hash, int has_hash, int look, const char *version)
 {
     ReplayMod *entry;
+    int i;
     if (!replay_held || replay_count >= MODS_MAX || !id || !*id || strlen(id) >= ID_MAX) return -1;
+    for (i = 0; i < replay_count; i++) {
+        if (!strcmp(replay_mods[i].id, id)) return -1;   /* a file that repeats an id: the first says it */
+    }
     entry = &replay_mods[replay_count++];
     memset(entry, 0, sizeof(*entry));
     copy_text(entry->id, sizeof(entry->id), id);
@@ -5569,8 +5573,8 @@ int Mods_ReplayDifferences(char *out, size_t size)
             if (mod < 0) {
                 if (entry->look && !replay_from_here) continue;   /* not compared from boot */
                 snprintf(line, sizeof(line), "mod %s %s: recorded, not installed here", entry->id, entry->version);
-            } else if (entry->look && Mods_LookOnly(mod) && !replay_from_here) {
-                continue;
+            } else if (entry->look && !replay_from_here && (Mods_LookOnly(mod) || mods[mod].broken)) {
+                continue;   /* a look-only mod is not compared from boot, and one that does not load is not here */
             } else if (!mods[mod].active) {
                 snprintf(line, sizeof(line), "mod %s %s: recorded, here it is %s", entry->id, entry->version,
                          mods[mod].broken || mods[mod].failed ? "not working"
@@ -5602,10 +5606,12 @@ int Mods_ReplayDifferences(char *out, size_t size)
 /* Whether this mod changes nothing a replay's frames show, so that a replay made without it plays the same: no
  * code, no data, no roster, nothing but metadata and `audio` (the replaced sound is mixed over the game's own,
  * which keeps running underneath: replace.h). Not `textures` and not `assets`: a texture pack is applied where
- * the picture is made, at the console's resolution, and a recording of the same pads with and without one
- * has other frame hashes from the first screen it replaces (player_replay_test.py shows it, with the repo's
- * x64-gate-textures), so a replay made with one is not the same replay without; `assets` go through the same
- * code (TexturePack_LoadAssets). An unknown key counts too: a needless "different mods" costs less than a silent
+ * the picture is made, and the game reads pictures back into its own memory (StoreImage: the duel's card
+ * readback, the model textures' tint, the ritual effect). The repo's x64-gate-textures duel replay, played with
+ * and without the pack, has 3114 of 4580 frame hashes apart and, at 3 of 94 RAM checkpoints (VBlanks 5059 to 5179),
+ * 15 bytes of guest RAM apart at 0x801E006C (the same replay twice differs only in 6 bytes at the first
+ * checkpoint): a replay made with a pack is not the same play without it. `assets` go through the same code
+ * (TexturePack_LoadAssets). An unknown key counts too: a needless "different mods" costs less than a silent
  * divergence. */
 int Mods_LookOnly(int index)
 {
@@ -5724,6 +5730,14 @@ void Mods_Load(void)
         }
         want = environment_choice(mods[i].id, want) != 0;
         if (all && (!strcmp(all, "0") || !strcmp(all, "off"))) want = 0;
+        if (replay_held && want && !Mods_LookOnly(i)) {
+            /* Whatever turned it on (the replay's list, a file that called it look-only, a variable): while a replay
+             * is held its options are the replay's and what it writes stays there, never the player's stored ones.
+             * A look-only mod has no code to write, and keeps the player's options. */
+            char prefix[ID_MAX + 8];
+            snprintf(prefix, sizeof(prefix), "mod.%s.", mods[i].id);
+            Settings_OverrideNamedPrefix(prefix);
+        }
         mods[i].enabled = want;
         enabled[i] = want;
     }

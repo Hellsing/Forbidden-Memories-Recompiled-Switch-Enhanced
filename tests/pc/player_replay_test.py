@@ -85,6 +85,9 @@ Headless, on the virtual clock, with SDL's dummy sound:
      until a restart and the notice says so, and the viewer's settings.txt is as it was after saves during the
      play and after the stop.
  17. A file from before the mod lines (only `F mods:`) plays with those ids on and nothing compared.
+ 18. A texture pack is not look-only: the repo's x64-gate-textures duel replay has other guest RAM, not only other
+     frame hashes, with the pack and without it. What an earlier play left in the replay's mod-data is gone at the
+     next start, and after a play stops the saves and mod data are the replay's own copy, which the notice says is lost.
 
 What this does not cover. MEMORIES_PLAY is the environment's way into the
 same unpack, progress folder and playback that File > Play replay... reaches
@@ -1155,6 +1158,35 @@ def look_only_mods_are_not_compared(work: Path, fixtures: Path) -> None:
           f"{' and '.join(counted)} count")
 
 
+def textures_reach_guest_ram(work: Path) -> None:
+    """Why a texture pack is not look-only (Mods_LookOnly): the repo's x64-data-mods recording, a duel under the
+    recolored sheets, played with the pack and without it, has not only other frame hashes but other guest RAM
+    where the game reads a picture back (StoreImage: the duel's card readback). One state is taken in each play at
+    the same frame, inside the stretch where they part (VBlanks 5059 to 5179, 15 bytes at 0x801E006C), and
+    the two RAMs are compared. Needs the disc's files at game/DATA (the pack is made from them)."""
+    if not (ROOT / "game/DATA").is_dir():
+        print("player_replay_test: textures and guest RAM: skipped (no game/DATA)")
+        return
+    source = ROOT / "tests/pc/replays/x64-data-mods"
+    recorded = replay.parse(source / "recording.txt")
+    frame = next(frame for (index, frame), _ in sorted(recorded["H"].items()) if index >= 5120)
+    states = {}
+    for name in ("on", "off"):
+        folder = work / f"ram-{name}-replay"
+        shutil.copytree(source, folder, ignore=shutil.ignore_patterns("__pycache__"))
+        game = replay.Replay(folder)
+        if name == "off":
+            game.meta["header"]["mods"] = [mod for mod in game.meta["header"]["mods"] if mod != "x64-gate-textures"]
+        states[name] = work / f"ram-{name}.state"
+        played = replay.play_recorded(game, EXE, work / f"ram-{name}", 900, {"MEMORIES_SAVE_STATE": f"{frame}:{states[name]}"})
+        assert played and states[name].is_file(), f"the {name} play made no state"
+    difference = replay.first_ram_difference(states["on"], states["off"])
+    assert difference, "the texture pack did not change guest RAM at the checkpoint: it may be look-only after all"
+    for state in states.values():
+        state.unlink()
+    print(f"player_replay_test: a texture pack changes guest RAM at frame {frame} ({difference}): it counts")
+
+
 def a_missing_mod_is_told_and_the_play_goes_on(work: Path, fixtures: Path, file: Path) -> None:
     """The replay of `mods_follow_the_replay` played by a viewer who lacks the data mod: one `differs` line, and the
     play goes on to its end, every frame the game's own (the mod changes no frame early on). With
@@ -1216,6 +1248,11 @@ def mods_from_a_state(work: Path, fixtures: Path) -> None:
     ini.write_text("the viewer's own file\n", encoding="utf-8")
     text = settings_for(**{"mod.example-cards": 0, "mod.audio-replace": 0, "mod.yamyi-mods": 0, "mod.yamyi-mods.drop_rows": 3})
     data_before, mods_before = tree_digest(viewer / "mod-data"), tree_digest(viewer / "mods")
+    # What an earlier play left in the replay's own mod-data cannot change this one: the folder is emptied at the start.
+    stale = viewer / "replays/.playing/mod-data/yamyi-mods"
+    stale.mkdir(parents=True)
+    (stale / "card_name_color.ini").write_text("stale from an earlier play\n", encoding="utf-8")
+    (stale / "left-over.txt").write_text("stale\n", encoding="utf-8")
     played = work / "mods-state-played.txt"
     out = run_game(environment(viewer, text, MEMORIES_PLAY=str(file), MEMORIES_RECORD=str(played), MEMORIES_REPLAY_STRICT="1"),
                    work / "mods-state-play.log")
@@ -1224,8 +1261,9 @@ def mods_from_a_state(work: Path, fixtures: Path) -> None:
     assert facts(played, *MOD_FACTS) == recorded, (facts(played, *MOD_FACTS), recorded)
     assert tree_digest(viewer / "mod-data") == data_before and tree_digest(viewer / "mods") == mods_before
     inside = viewer / "replays/.playing/mod-data/yamyi-mods/card_name_color.ini"
-    assert inside.is_file() and not inside.read_text(encoding="utf-8", errors="replace").startswith("the viewer's"), \
-        "the code mod's file was not the replay's"
+    assert inside.is_file() and not inside.read_text(encoding="utf-8", errors="replace").startswith(("the viewer's", "stale")), \
+        "the code mod's file was not the replay's, made fresh"
+    assert not (inside.parent / "left-over.txt").exists(), "a file of an earlier play was still in the replay's mod-data"
     assert checked(file, played, "a replay from a start state, the viewer's mods off") > 500
     # A viewer without the look-only mod: its manifest is part of what the state checks, so the state is refused.
     bare = work / "mods-state-bare"
@@ -1268,7 +1306,10 @@ def a_play_that_stops_keeps_the_replays_mods(work: Path, file: Path) -> None:
         stopped = log_path.read_text(encoding="utf-8", errors="replace")
         assert "the player's own game settings are back" in stopped, stopped[-600:]
         assert "the replay's mods stay on until the game restarts" in stopped, "the stop does not say the mods stay"
-        assert "stay that way until the game restarts" in stopped, "the notice does not say the mods stay"
+        assert re.search(r"saves go to \S*\.playing\S*progress and mod data to \S*\.playing", stopped), \
+            "after the stop the saves and the mod data are not the replay's own copy"
+        assert "Anything saved now goes to the replay's own copy and is lost" in stopped, "the notice does not say saves are not kept"
+        assert "stay that way until then" in stopped, "the notice does not say the mods stay"
         game.step(250)   # past the save after the stop: the game saves its settings with the replay's mods on
         game.quit()
     finally:
@@ -1328,6 +1369,7 @@ def main() -> int:
         fixtures = mod_fixtures(work)
         modded = mods_follow_the_replay(work, fixtures)
         look_only_mods_are_not_compared(work, fixtures)
+        textures_reach_guest_ram(work)
         a_missing_mod_is_told_and_the_play_goes_on(work, fixtures, modded)
         mods_from_a_state(work, fixtures)
         a_play_that_stops_keeps_the_replays_mods(work, modded)

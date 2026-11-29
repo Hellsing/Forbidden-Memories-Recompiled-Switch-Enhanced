@@ -259,7 +259,8 @@ def settings_text(header: dict, executable: Path, mods: Path | None = None) -> s
 def mod_set_warnings(header: dict, executable: Path, mods: Path | None = None) -> list[str]:
     """How the mods installed here differ from the ones the recording was made with (its `mod_set`, which a
     file from before the game wrote it lacks): a mod that counts and is not here, or is another version. The
-    verdict stays the frames', as for the build; a look-only mod is not told. The mods' own data is not copied
+    verdict stays the frames', as for the build; a look-only mod (kind `look`: metadata and sounds only, the game's
+    `Mods_LookOnly`; a texture pack or named images are kind `data`) is not told. The mods' own data is not copied
     (mod-data/ is the in-game player's, and starts empty there): a code mod that reads it plays from its
     defaults."""
     recorded = header.get("mod_set") or {}

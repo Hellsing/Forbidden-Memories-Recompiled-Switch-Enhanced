@@ -514,7 +514,8 @@ unsigned Mods_Signature(void);
  * Mods_ReplayDifferences: once the mods are loaded, how they differ from the replay's, a line each in `out`, and
  * how many. Mods_ReplayChanged: how many mods the replay turned on or off against the player's own choice.
  * Mods_ReplayHash: one mod's identity for a recording, from what is in memory (nothing is read); equal for the same
- * manifest, code, data and options. Mods_LookOnly: whether the mod changes only how the game looks or sounds. */
+ * manifest, code, data and options. Mods_LookOnly: whether the mod changes nothing a replay shows: metadata and `audio` only (a texture pack and named
+ * images change the frames and the guest's RAM: they count). */
 int Mods_ReplayHeld(void);
 void Mods_ReplayBegin(int from_here);
 int Mods_ReplayAdd(const char *id, unsigned hash, int has_hash, int look, const char *version);

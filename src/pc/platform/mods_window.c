@@ -1603,6 +1603,10 @@ static void pack_export(const char *chosen)
     int count = 0;
     size_t n = strlen(chosen);
     if (export_job.running) return;
+    if (Mods_ReplayHeld()) {   /* the order and options it would write are the replay's, not the player's */
+        put(status, sizeof(status), "Mods cannot change while a replay plays: File > Stop replay first");
+        return;
+    }
     snprintf(export_job.path, sizeof(export_job.path), "%s%s", chosen, n > 4 && !strcmp(chosen + n - 4, ".zip") ? "" : ".zip");
     for (int i = 0; i < export_count; i++) count += export_mods[i].selected;
     if (!count) {

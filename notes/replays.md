@@ -299,7 +299,11 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
   does about it is decided by `Mods_Load` as it reads each manifest (`replay_choice`, mods.c), because
   whether a mod is look-only is known only then, and the mods installed are not known before. On: a mod the
   replay names. Off: every other mod, **except** a look-only mod on a play from boot, which stays the viewer's
-  (the HD pack on or off changes nothing the game computes). From a start state a look-only mod is set as
+  (a mod of sounds only: on or off changes nothing the game computes). A file that calls a mod look-only when the
+  installed one is not (a mod that gained code, or a file that lies) is on, as a mod that counts. Whatever turns
+  a mod with code or data on while a replay is held (the replay, that file, a `MEMORIES_MOD_<ID>` variable), its
+  `mod.<id>.` settings are the replay's: the viewer's are hidden and its `set_setting` stays in the replay's copy.
+  From a start state a look-only mod is set as
   recorded too: the state's signature (`Mods_Signature`, state.c) hashes every active manifest, look-only ones
   included, and refuses any difference. (`Settings_VisitNamed`, which the signature reads, shows the replay's
   values and not the hidden ones; the files that keep the viewer's own settings, the modpacks' aside file and the
@@ -307,8 +311,20 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
 - **Which mods are look-only** (`Mods_LookOnly`, mods.c): no code, no disc data, no roster folder
   (`duelists/`, `decks/`, `drops/`, `portraits/` beside the manifest), and no top-level manifest key but metadata
   (`id`, `name`, `version`, `author`, `description`, `min_api`, `restart`, `enabled`, `legacy_setting`,
-  `settings`) and the presentation keys (`textures`, `assets`, `audio`). Any other key makes it count: a needless
-  "different mods" costs less than a silent divergence. The HD pack is look-only.
+  `settings`) and `audio`. Any other key makes it count: a needless "different mods" costs less than a silent
+  divergence. **A texture pack and named images (`textures`, `assets`) count, and so does the HD pack**, which the
+  design had as look-only: they were tested and are not. Played with and without the pack, the repo's
+  x64-gate-textures duel replay has 3114 of 4580 frame hashes apart (the hashes cover the framebuffer, which
+  alone would not matter) and, besides, guest RAM apart: 15 bytes at 0x801E006C at 3 of 94 checkpoints
+  (VBlanks 5059 to 5179), where the game reads a picture back with `StoreImage` (the duel's card readback; the model
+  textures' tint and the ritual effect do too), while the same replay played twice differs only in 6 bytes at the
+  first checkpoint (`player_replay_test.py`, `textures_reach_guest_ram`). The repo has no `assets` fixture of its
+  own; they go through the same load code (`TexturePack_LoadAssets`), so they count. A replay made with a pack
+  is told to a friend who lacks it (`kind` `data` in `F mod-set`; `replay.py` skips only `look`). **For the
+  out-of-step check (the next part):** its frame hashes cover the framebuffer and a pack moves them for the
+  whole play, so when the play's texture or asset mods are not the recording's it must say so by the difference
+  already told at the start and not by a hash, and compare the RAM checkpoints (replay.py's check) rather
+  than the `H` lines for a replay with such a difference.
 - **Mod identity** (`Mods_ReplayHash`, manager.c): the hash of what is already in memory and nothing read from disk: the
   mod's id and manifest, the lists read from it (fusions, cards), the code's fingerprint, what it put on the disc
   (`Mods_DataHash`: the regions', models' and patches' own content, nothing that depends on the other mods)
@@ -344,10 +360,20 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
   does not load) the replay's mods **stay on until the game restarts**: the fixed settings go back to the viewer's
   live (`release_settings`), but unloading mods mid-run is not safe (a code mod's hooks and data, the card tables, the
   texture packs), and a settings reload would run `Mods_Load` again and say the same. The notice
-  ("Replay finished", "Replay stopped") adds "The mods it turned on or off stay that way until the game restarts"
+  ("Replay finished", "Replay stopped") adds "The mods it turned on or off stay that way until then" (after "Anything saved now ... lost when the game restarts")
   when the replay changed any of the viewer's choices. `File > Stop replay` restarts from the viewer's
   `settings.txt`, which was never changed (`tests/pc/player_replay_test.py` forces saves during and after a play
-  and compares the bytes).
+  and compares the bytes). **Saves after such a stop are the replay's, not the player's**: the game in memory is
+  the replay's, so the progress redirect (saves, memory cards, decks) and the mod-data one stay until the game
+  restarts, nothing reaches the player's own files, and what is saved is lost then. The stop's log line names both
+  folders and the notice says "Anything saved now goes to the replay's own copy and is lost when the game
+  restarts" (`after_stop`); the Mods window's export of a modpack is refused as Apply is, since it would write
+  the replay's order and options.
+- **mod-data is empty at every start.** `ReplayFile_Open` removes the whole of `replays/.playing/` first, and
+  `fresh_mod_data` removes `.playing/mod-data` again before the redirect is set (a folder that cannot be emptied is
+  left and another is used, said on stderr). #544's sweep of leftovers takes only `.partial` files and `.parts`
+  folders of `replays/` and never this one. A file repeated in the replay's mod list is taken once; a mod that does
+  not load is not a difference on a play from boot when the file calls it look-only.
 
 **A replay never writes the player's saves.** It is unpacked into the user
 folder's `replays/.playing/`, and for as long as the game runs its

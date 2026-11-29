@@ -7,6 +7,7 @@
 #include "notice_queue.h"
 #include "pc/debug/monitor.h"
 #include "pc/guest/state.h"
+#include "pc/mods/import.h"
 #include "pc/mods/mods.h"
 #include "pc/platform/paths.h"
 #include "pc/platform/platform.h"
@@ -493,6 +494,24 @@ static void unescape_word(char *out, size_t size, const char *text)
     out[n] = '\0';
 }
 
+/* The replay's own mod-data/ is empty when a play starts: ReplayFile_Open removed the whole of replays/.playing
+ * (and #544's sweep of leftovers only takes ".partial" files and ".parts" folders of replays/, never this one),
+ * and what is there still, because a file could not be removed, is not used: the mods' data goes under a folder
+ * of this start's own. `folder` is the replay's folder; it is left as it is, or made another one. */
+static void fresh_mod_data(char *folder, size_t size)
+{
+    char data[1300];
+    struct stat info;
+    if (snprintf(data, sizeof(data), "%s/mod-data", folder) >= (int)sizeof(data)) return;
+    if (!stat(data, &info)) Mods_ImportRemoveTree(data);
+    if (!stat(data, &info)) {
+        char other[1300];
+        snprintf(other, sizeof(other), "%s/fresh-%lu", folder, (unsigned long)time(NULL));
+        fprintf(stderr, "memories-pc: replay: %s could not be emptied: the mods' data goes under %s\n", data, other);
+        snprintf(folder, size, "%s", other);
+    }
+}
+
 /* The build that made the replay playing, for the differences told at the start (0: it says none). */
 static unsigned replay_build;
 /* The mods (and the data) of the replay, laid over the player's before the mods are read (mods.h,
@@ -509,6 +528,7 @@ static void apply_replay_mods(ReplayHeader *header, const char *recording)
         while (length && folder[length - 1] != '/' && folder[length - 1] != '\\') length--;
         if (length) {
             folder[length - 1] = '\0';
+            fresh_mod_data(folder, sizeof(folder));
             Paths_SetModDataDir(folder);
         }
     }
@@ -597,13 +617,17 @@ static int apply_replay_settings(const char *file, const char *recording)
     return 0;
 }
 
-/* What a notice adds when the replay's mods (mods.h, Mods_ReplayBegin) turned some of the player's on or off: they
- * stay as the replay had them until the game restarts, and the Mods window says so. */
-static const char *mods_stay(void)
+/* What a notice adds once the replay no longer drives the game and the game goes on in this process: its state is
+ * the replay's, so what is saved now goes to the replay's own copy of the saves, memory cards and mod data (the
+ * progress folder and mod-data redirects stay, paths.h) and never to the player's own, and is lost when the game
+ * restarts; and the mods the replay turned on or off stay that way until then (the Mods window says so). */
+static const char *after_stop(void)
 {
-    return player_play && Mods_ReplayHeld() && Mods_ReplayChanged()
-        ? " The mods it turned on or off stay that way until the game restarts."
-        : "";
+    static char text[300];
+    if (!player_play) return "";
+    snprintf(text, sizeof(text), " Anything saved now goes to the replay's own copy and is lost when the game restarts.%s",
+             Mods_ReplayHeld() && Mods_ReplayChanged() ? " The mods it turned on or off stay that way until then." : "");
+    return text;
 }
 
 /* The settings a replay laid over the player's go back to the player's when it stops driving the game and the
@@ -612,6 +636,9 @@ static const char *mods_stay(void)
 static void release_settings(void)
 {
     int count;
+    if (player_play)
+        fprintf(stderr, "memories-pc: replay: saves go to %s and mod data to %s, never the player's own, until the game restarts\n",
+                Paths_ProgressDir() ? Paths_ProgressDir() : "(none)", Paths_ModDataDir() ? Paths_ModDataDir() : "(none)");
     if (player_play && Mods_ReplayHeld() && Mods_ReplayChanged())
         fprintf(stderr, "memories-pc: replay: the replay's mods stay on until the game restarts (%d changed from the player's own)\n",
                 Mods_ReplayChanged());
@@ -998,12 +1025,14 @@ void Recorder_Point(unsigned frame)
         if (!Memories_StateStartupDone()) return;
         if (player_play && Memories_StateStartupFailed()) {
             /* Played on a game booting from scratch, the pads would mean nothing. */
+            char more[700];
             playing = 0;
             release_settings();
+            snprintf(more, sizeof(more), "%s%s%s", differs_first[0] ? " This game differs from the recording: " : "", differs_first,
+                     after_stop());
             notify("Replay not played",
                    "Its start state could not be loaded (made by another version of the game, or damaged): "
-                   "the reason is in the log.%s%s", differs_first[0] ? " This game differs from the recording: " : "",
-                   differs_first);
+                   "the reason is in the log.%s", more, NULL);
             return;
         }
         begin();
@@ -1107,7 +1136,7 @@ void Recorder_Point(unsigned frame)
         release_settings();
         if (player_play && !getenv("MEMORIES_HEADLESS") && !(control && *control)) {
             Platform_SetClockRate(0);
-            notify("Replay finished", "The replay is over. File > Stop replay goes back to the title.%s", mods_stay(), NULL);
+            notify("Replay finished", "The replay is over. File > Stop replay goes back to the title.%s", after_stop(), NULL);
         } else {
             Platform_RequestQuit();
         }
@@ -1294,7 +1323,7 @@ void Recorder_HostAction(const char *what)
     } else if (playing && player_play) {
         playing = 0; /* the pads are the player's again, and the game settings */
         release_settings();
-        notify("Replay stopped", "%s ended the replay. File > Stop replay goes back to the title.%s", what, mods_stay());
+        notify("Replay stopped", "%s ended the replay. File > Stop replay goes back to the title.%s", what, after_stop());
     }
 }
 

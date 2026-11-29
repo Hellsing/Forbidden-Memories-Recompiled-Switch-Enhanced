@@ -71,6 +71,11 @@ int main(int argc, char **argv)
     make_dir("mods/roster/decks");
     mod("unknown-key", "\"limits\":{}");
     mod("not-in-replay", "\"min_api\":1");   /* look-only, and the player's, which the replay does not name */
+    /* A file that calls a mod with data look-only, a variable that turns one on, and a mod that does not load. */
+    mod("liar", "\"data\":[{\"lba\":5002,\"patch\":[{\"at\":0,\"bytes\":\"CC\"}]}]");
+    mod("env-on", "\"data\":[{\"lba\":5003,\"patch\":[{\"at\":0,\"bytes\":\"DD\"}]}]");
+    make_dir("mods/broken-look");
+    write_text("mods/broken-look/mod.json", "{ \"id\": \"broken-look\", ");
     snprintf(path, sizeof(path), "%s/mods", root);
     assert(!setenv("MEMORIES_MODS_DIR", path, 1));
     assert(!setenv("MEMORIES_USER_DIR", root, 1));
@@ -80,7 +85,8 @@ int main(int argc, char **argv)
      * mods on and one off. */
     write_text("settings", "mod.data-mod=0\nmod.data-mod.level=9\nmod.data-mod.mine=4\nmod.other-data=1\n"
                            "mod.texture-pack=1\nmod.image-assets=0\nmod.look-audio=1\nmod.look-meta=0\nmod.not-in-replay=1\n"
-                           "mod.roster=1\nmod.unknown-key=1\n");
+                           "mod.roster=1\nmod.unknown-key=1\nmod.liar=0\nmod.liar.mine=3\nmod.env-on=0\nmod.env-on.mine=6\n");
+    assert(!setenv("MEMORIES_MOD_ENV_ON", "1", 1));
     Settings_Load();
     assert(Settings_Save());   /* as the game writes it: what a save during the play is compared with */
     slurp(path, before, sizeof(before));
@@ -91,6 +97,9 @@ int main(int argc, char **argv)
     assert(!Mods_ReplayAdd("look-audio", 0, 0, 1, ""));
     assert(!Mods_ReplayAdd("look-meta", 0, 0, 1, ""));
     assert(!Mods_ReplayAdd("texture-pack", 0, 0, 0, ""));
+    assert(!Mods_ReplayAdd("liar", 0, 0, 1, ""));                          /* a counted mod the file calls look-only */
+    assert(!Mods_ReplayAdd("broken-look", 0, 0, 1, ""));
+    assert(Mods_ReplayAdd("data-mod", 0x9999u, 1, 0, "9") < 0);            /* an id the file repeats: the first stands */
     assert(!Mods_ReplayAdd("gone-mod", 0xabcdu, 1, 0, "2.5"));             /* not installed here */
     assert(Mods_ReplayAdd("", 0, 0, 0, "") < 0 && Mods_ReplayAdd("a-very-long-id-that-cannot-be-a-mod-id-at-all-because-it-is-over-sixty-four-bytes",
                                                                  0, 0, 0, "") < 0);
@@ -110,6 +119,14 @@ int main(int argc, char **argv)
     assert(Mods_Active(find("look-audio")));
     assert(Mods_Active(find("look-meta")) == here);
     assert(Mods_Active(find("not-in-replay")) == !here);
+    /* A mod that is on and has data or code has the replay's options and no others, whatever turned it on: the file
+     * that called it look-only, or a variable. What it writes stays the replay's. */
+    assert(Mods_Active(find("liar")) && Mods_Active(find("env-on")) && !Mods_Active(find("broken-look")));
+    assert(Settings_GetNamed("mod.liar.mine", -1) == -1 && Settings_GetNamed("mod.env-on.mine", -1) == -1);
+    Settings_SetNamed("mod.liar.token", 5);
+    Settings_SetNamed("mod.env-on.token", 6);
+    assert(Settings_GetNamed("mod.liar.token", -1) == 5 && Settings_GetStoredNamed("mod.liar.token", -1) == -1 &&
+           Settings_GetStoredNamed("mod.env-on.token", -1) == -1 && Settings_GetStoredNamed("mod.liar.mine", -1) == 3);
     /* A texture pack counts: the replay names it, so it is on; the images' mod it does not name, off. */
     assert(Mods_Active(find("texture-pack")) && !Mods_Active(find("image-assets")));
     /* The replay's options, not the player's; the player's own are not seen, but another mod's are. */
@@ -126,12 +143,15 @@ int main(int argc, char **argv)
     assert(!strcmp(before, after) && !strstr(after, "token"));
     /* What differs from the recording: a mod that is not here and one with another hash, and from a state the mods
      * that are on and the replay does not name; a look-only mod from boot is not counted. */
-    assert(Mods_ReplayDifferences(lines, sizeof(lines)) == 2);
+    assert(Mods_ReplayDifferences(lines, sizeof(lines)) == (here ? 4 : 3));
+    assert(strstr(lines, "mod env-on: on here, not in the recording"));
+    /* A mod that does not load is not compared as a look-only one from boot; from a state it is a difference. */
+    assert(!!strstr(lines, "mod broken-look") == here);
     assert(strstr(lines, "mod gone-mod 2.5: recorded, not installed here") && strstr(lines, "mod data-mod: recorded 00001234 1.0 beta, here "));
     /* The mods it turned on or off against the player's own choice: the data mod, the other data mod, the roster
      * and the unknown key, and the one the player had off: the texture pack stays on, the image assets were off; from
      * a state also the look-only mods that differ (the other one the player had on, the one it had off). */
-    assert(Mods_ReplayChanged() == (here ? 6 : 4));
+    assert(Mods_ReplayChanged() == (here ? 9 : 7));
     /* The identity of a mod is the same each time, and not another mod's. */
     assert(Mods_ReplayHash(find("data-mod")) == Mods_ReplayHash(find("data-mod")));
     assert(Mods_ReplayHash(find("data-mod")) != Mods_ReplayHash(find("other-data")));
@@ -158,6 +178,23 @@ int main(int argc, char **argv)
     assert(Settings_Save());
     slurp(path, after, sizeof(after));
     assert(!strcmp(before, after));
+    {   /* Where a save, a memory card and a mod's data go while the replay's mods are held, which is also after the play
+         * stops with the game going on: the replay's own copy, never the player's folders. */
+        char progress[1024], data[1024], out[1024];
+        snprintf(progress, sizeof(progress), "%s/playing/progress", root);
+        snprintf(data, sizeof(data), "%s/playing", root);
+        Paths_SetProgressDir(progress);
+        Paths_SetModDataDir(data);
+        assert(!Paths_User(out, sizeof(out), "saves/slot01.sav") && strstr(out, "playing/progress/saves/slot01.sav"));
+        assert(!Paths_User(out, sizeof(out), "memcard1.mcd") && strstr(out, "playing/progress/memcard1.mcd"));
+        assert(!Paths_User(out, sizeof(out), "decks/ABCD.txt") && strstr(out, "playing/progress/decks/"));
+        assert(!Paths_User(out, sizeof(out), "mod-data/data-mod/a.ini") && strstr(out, "playing/mod-data/data-mod/a.ini"));
+        assert(!Paths_User(out, sizeof(out), "settings.txt") && !strstr(out, "playing"));
+        assert(!Paths_User(out, sizeof(out), "mods/x") && !strstr(out, "playing"));
+        Paths_SetProgressDir(NULL);
+        Paths_SetModDataDir(NULL);
+        assert(!Paths_User(out, sizeof(out), "mod-data/data-mod/a.ini") && !strstr(out, "playing"));
+    }
     printf("mods replay (%s): ok\n", here ? "from a state" : "from boot");
     return 0;
 }

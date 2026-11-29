@@ -591,7 +591,7 @@ size_t Mods_ReplaySettingsLine(char *out, size_t size)
                  Settings_GetNamed(key, (int)Json_Number(member(i, "priority"), 0)));
         for (int j = 0; j < Mods_OptionCount(i); j++)
             line_add(&line, " mod.%s.%s=%d", Mods_Id(i), Json_String(Json_Member(Mods_Option(i, j), "key"), ""),
-                     Mods_OptionValue(i, j));
+                     Mods_RuntimeOption(i, j));   /* as applied: what the hash and a start state's signature read */
         snprintf(visit.prefix, sizeof(visit.prefix), "mod.%s.", Mods_Id(i));
         Settings_VisitNamed(option_visit, &visit);
     }

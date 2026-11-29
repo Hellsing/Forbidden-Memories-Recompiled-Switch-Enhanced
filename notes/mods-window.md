@@ -46,7 +46,8 @@ writes nothing (the same refusal comes from `Mods_Apply`, `Mods_SetEnabled`, `Mo
 for whatever else asks). The window still shows what is on, which is the replay's set and its options, and the
 lock stays after the replay ends or is stopped by a host action, because the game goes on in the same
 process with the replay's mods; **File > Stop replay** restarts into the player's own settings, which a
-replay never changes.
+replay never changes. The Modpack tab's **Export** is refused the same way (what it writes is each mod's order and
+options, which are the replay's while it is held).
 
 A warning is text beside a mod that is still applied: manifest keys the game
 does not know (with the key it most likely meant), `enabled`/`restart` that are

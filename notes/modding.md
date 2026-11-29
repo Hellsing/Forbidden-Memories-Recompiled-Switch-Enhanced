@@ -213,13 +213,15 @@ has on. Two things change for a mod while one plays; neither needs anything from
 The mods of a play are the replay's and cannot be changed from the Mods window until the game restarts.
 
 A replay is made with some mods and played, at a friend's, with others. A mod only **changes how the game looks or
-sounds** is not compared on a play from boot (the HD pack on or off plays the same replay): it is *look-only*, when
-it has no code, no disc data or roster folder (`duelists`, `decks`, `drops`, `portraits`) and no top-level key other
-than the metadata (`id`, `name`, `version`, `author`, `description`, `min_api`, `restart`, `enabled`,
-`legacy_setting`, `settings`) and the presentation keys `textures`, `assets` and `audio`. Anything else, an unknown key
-included, makes the mod count: the replay then plays only with the mod on, and a friend who lacks it is asked once
-before the replay plays. Keep a mod's presentation in a separate look-only mod when it should not be a condition
-of the replays made with it.
+sounds** is not compared on a play from boot: it is *look-only*, when it has no code, no disc data or roster
+folder (`duelists`, `decks`, `drops`, `portraits`) and no top-level key other than the metadata (`id`, `name`,
+`version`, `author`, `description`, `min_api`, `restart`, `enabled`, `legacy_setting`, `settings`) and `audio`.
+Anything else, an unknown key included, makes the mod count: the replay then plays only with the mod on, and a
+friend who lacks it is asked once before the replay plays. **A texture pack (`textures`) and named images
+(`assets`) count, the HD pack with them**: the game reads some pictures back into its own memory, so a replay of
+a duel made with a pack has other guest RAM without it, not only other frames (`notes/replays.md`, "Which mods are
+look-only"). Keep a mod's sounds in a mod of their own when they should not be a condition of the replays made
+with it.
 
 ## Data mods: no code at all
 
