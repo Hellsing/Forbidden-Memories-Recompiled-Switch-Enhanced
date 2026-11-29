@@ -61,7 +61,7 @@ def failed_runs(work: Path) -> None:
 
 
 MODDED = HEAD.replace("F clock: virtual\n", "F clock: virtual\nF mods: alpha look-pack\n"
-                      "F mod-set: alpha=1a2b3c4d/code/1.2%20beta look-pack=00000000/look/ gone=deadbeef/data/2.0\n"
+                      "F mod-set: alpha=1a2b3c4d/code/1.2%20beta/i386:00c0ffee look-pack=00000000/look/ gone=deadbeef/data/2.0\n"
                       "F data-signatures: cards=0000abcd packs=00000000 disc=00000000\n"
                       "F mod-settings: mod.alpha.order=2 mod.alpha.level=3\nF mod-signature: 0badf00d\n")
 
@@ -75,7 +75,7 @@ def mod_lines(work: Path) -> None:
     plain = work / "modded.txt"
     plain.write_text(recorded)
     header = replay.header_from(replay.parse(plain))
-    assert header["mod_set"] == {"alpha": "1a2b3c4d/code/1.2%20beta", "look-pack": "00000000/look/",
+    assert header["mod_set"] == {"alpha": "1a2b3c4d/code/1.2%20beta/i386:00c0ffee", "look-pack": "00000000/look/",
                                  "gone": "deadbeef/data/2.0"}, header
     assert header["mod_settings"] == {"mod.alpha.order": "2", "mod.alpha.level": "3"}
     assert header["data_signatures"]["cards"] == "0000abcd" and header["mod_signature"] == "0badf00d"

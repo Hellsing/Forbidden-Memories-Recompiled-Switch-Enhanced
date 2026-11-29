@@ -1054,7 +1054,7 @@ def mods_follow_the_replay(work: Path, fixtures: Path) -> Path:
     lines = recording_lines(file)
     recorded = facts(lines, *MOD_FACTS)
     assert re.search(r"(^| )example-cards=[0-9a-f]{8}/data/1\.0( |$)", recorded["mod-set"]), recorded
-    assert re.search(r"(^| )yamyi-mods=[0-9a-f]{8}/code/1\.0( |$)", recorded["mod-set"]), recorded
+    assert re.search(r"(^| )yamyi-mods=[0-9a-f]{8}/code/1\.0/[A-Za-z0-9_-]+:[0-9a-f]{8}( |$)", recorded["mod-set"]), recorded
     assert "mod.yamyi-mods.drop_rows=7" in recorded["mod-settings"].split(), recorded["mod-settings"]
     assert sorted(recorded["mods"].split()) == ["example-cards", "yamyi-mods"], recorded
     assert re.fullmatch(r"[0-9a-f]{8}", recorded["mod-signature"]), recorded
@@ -1063,10 +1063,11 @@ def mods_follow_the_replay(work: Path, fixtures: Path) -> Path:
         header = json.loads(archive.read("replay.json"))["header"]
     assert set(header["mod_set"]) == {"example-cards", "yamyi-mods"} and header["mod_settings"]["mod.yamyi-mods.drop_rows"] == "7", header
     assert header["mod_signature"] == recorded["mod-signature"] and "cards" in header["data_signatures"], header
-    # What hashing the mods cost, said on the line that begins the recording (a limit of 1 ms: about 0.05 here).
+    # What hashing the mods cost is said on the line that begins the recording (about 0.2 ms here; no limit is tested:
+    # a loaded machine would make it flaky, and notes/replays.md has the measure).
     log = (work / "mods-boot" / "game.log").read_text(encoding="utf-8", errors="replace")
     began = re.search(r"record: recording to \S+ from boot \(the mods hashed in ([0-9.]+) ms\)", log)
-    assert began and float(began.group(1)) < 1.0, f"the mods took too long to hash, or the line is not there: {began and began.group(0)}"
+    assert began and float(began.group(1)) >= 0.0, "the line that begins the recording does not say how long the mods took"
     print(f"player_replay_test: the recording began with its mods hashed in {began.group(1)} ms")
 
     viewer = work / "mods-viewer"
@@ -1085,6 +1086,7 @@ def mods_follow_the_replay(work: Path, fixtures: Path) -> Path:
     out = run_game(env, log)
     assert "2 mods and " in out and "follow the recording" in out, f"the replay's mods were not laid over the viewer's; see {log}"
     assert not differs(out), f"a play of its own mods differs from the recording: {differs(out)}"
+    assert "the settings were saved at VBlank" in out, "the save the check relies on never ran (MEMORIES_REPLAY_SAVE_AT)"
     assert settings_file.read_bytes() == settings_bytes, "the play changed the viewer's settings.txt"
     assert tree_digest(viewer / "mods") == mods_before, "the play changed the viewer's mods folder"
     assert tree_digest(viewer / "mod-data") == data_before and ini.read_text(encoding="utf-8") == "the viewer's own file\n", \
@@ -1240,7 +1242,7 @@ def mods_from_a_state(work: Path, fixtures: Path) -> None:
     assert "mod.yamyi-mods.drop_rows=7" in recorded["mod-settings"].split(), recorded
     log = (work / "mods-state" / "game.log").read_text(encoding="utf-8", errors="replace")
     began = re.search(r"record: recording to \S+ from a state taken at VBlank \d+ \(the mods hashed in ([0-9.]+) ms\)", log)
-    assert began and float(began.group(1)) < 1.0, began and began.group(0)
+    assert began and float(began.group(1)) >= 0.0, "the line that begins the recording does not say how long the mods took"
     viewer = work / "mods-state-viewer"
     install(viewer, fixtures, "example-cards", "audio-replace")
     ini = viewer / "mod-data/yamyi-mods/card_name_color.ini"
@@ -1311,6 +1313,8 @@ def a_play_that_stops_keeps_the_replays_mods(work: Path, file: Path) -> None:
         assert "Anything saved now goes to the replay's own copy and is lost" in stopped, "the notice does not say saves are not kept"
         assert "stay that way until then" in stopped, "the notice does not say the mods stay"
         game.step(250)   # past the save after the stop: the game saves its settings with the replay's mods on
+        saves = log_path.read_text(encoding="utf-8", errors="replace").count("the settings were saved at VBlank")
+        assert saves == 2, f"the game saved {saves} times, not during the play and after the stop"
         game.quit()
     finally:
         game.close()

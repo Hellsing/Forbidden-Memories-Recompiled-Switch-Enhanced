@@ -791,7 +791,12 @@ int ReplayFile_Open(const char *file, char *recording, size_t recording_size, ch
         snprintf(why, why_size, "The user folder's path is too long.");
         return -1;
     }
-    if (!access(folder, F_OK)) Mods_ImportRemoveTree(folder);
+    /* The last play's folder goes first, and a play whose folder cannot be emptied does not start: what is left in
+     * it (a mod's data, a save) would be the new play's. */
+    if (!access(folder, F_OK) && (Mods_ImportRemoveTree(folder) || !access(folder, F_OK))) {
+        snprintf(why, why_size, "The last replay's folder %s could not be emptied.", folder);
+        return -1;
+    }
     if (snprintf(progress, progress_size, "%s/progress", folder) >= (int)progress_size ||
         snprintf(recording, recording_size, "%s/recording.txt", folder) >= (int)recording_size ||
         snprintf(state, state_size, "%s/start.state", folder) >= (int)state_size || Paths_MakeDirs(progress)) {
@@ -855,6 +860,71 @@ int ReplayFile_Peek(const char *file, void (*mod)(const char *id, const char *de
     }
     Json_Free(document);
     return 0;
+}
+
+/* The bytes a "%XX" word stands for (manager.c, Mods_ReplaySetLine writes a version so). A file is someone's: a
+ * control character is a '?', so that what is printed or shown from it is one line of text. */
+void ReplayFile_UnescapeWord(char *out, size_t size, const char *text)
+{
+    size_t n = 0;
+    while (*text && n + 1 < size) {
+        unsigned value = (unsigned char)*text;
+        if (*text == '%' && text[1] && text[2]) {
+            char pair[3] = {text[1], text[2], 0};
+            unsigned hex;
+            if (sscanf(pair, "%2x", &hex) == 1) {
+                value = hex;
+                text += 2;
+            }
+        }
+        text++;
+        out[n++] = value < 0x20 || value == 0x7f ? '?' : (char)value;
+    }
+    out[n] = '\0';
+}
+
+typedef struct {
+    char *text;
+    size_t size, used;
+    int missing;
+    int (*installed)(const char *id);
+} Missing;
+
+static void note_missing(const char *id, const char *detail, void *context)
+{
+    Missing *list = context;
+    const char *slash = strchr(detail, '/'), *last = slash ? strchr(slash + 1, '/') : NULL;
+    char version[64], *end;
+    size_t length;
+    if (!*id || strspn(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != strlen(id)) return;
+    if (slash && !strncmp(slash + 1, "look/", 5)) return;   /* a look-only mod's absence changes nothing */
+    if (list->installed(id) || list->used + 1 >= list->size) return;
+    ReplayFile_UnescapeWord(version, sizeof(version), last ? last + 1 : "");
+    if ((end = strchr(version, '/')) != NULL) *end = '\0';   /* what follows the version is the code's fingerprint */
+    length = (size_t)snprintf(list->text + list->used, list->size - list->used, "%s%s%s%s", list->missing++ ? ", " : "", id,
+                              version[0] ? " " : "", version);
+    list->used = list->used + length >= list->size ? list->size - 1 : list->used + length;
+}
+
+int ReplayFile_Warning(const char *file, int (*installed)(const char *id), int (*available)(int language),
+                       const char *(*label)(int language), char *text, size_t size)
+{
+    char names[300] = "";
+    Missing list = {names, sizeof(names), 0, 0, installed};
+    int language = -1;
+    size_t used = 0;
+    if (size) text[0] = '\0';
+    if (ReplayFile_Peek(file, note_missing, &list, &language) || !size) return 0;
+    if (list.missing)
+        used += (size_t)snprintf(text, size, "This replay was made with mods you don't have: %s.", names);
+    if (language >= 0 && !available(language) && used < size) {
+        const char *name = label(language);
+        used += (size_t)snprintf(text + used, size - used, "%sIt was made in %s, which is not installed here.", used ? " " : "",
+                                 name && *name ? name : "?");
+    }
+    if (used >= size) used = size - 1;
+    if (used && used + 40 < size) snprintf(text + used, size - used, " It may not play as it was recorded.");
+    return text[0] != '\0';
 }
 
 int ReplayFile_Is(const char *path)

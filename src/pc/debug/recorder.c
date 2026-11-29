@@ -473,27 +473,6 @@ static int read_header(const char *path, ReplayHeader *header)
     return more < 0 ? -1 : 0;
 }
 
-/* The bytes a "%XX" word stands for (manager.c, Mods_ReplaySetLine writes a version so). */
-static void unescape_word(char *out, size_t size, const char *text)
-{
-    size_t n = 0;
-    while (*text && n + 1 < size) {
-        unsigned value;
-        char pair[3] = {0, 0, 0};
-        if (*text == '%' && text[1] && text[2]) {
-            pair[0] = text[1];
-            pair[1] = text[2];
-            if (sscanf(pair, "%2x", &value) == 1) {
-                out[n++] = (char)value;
-                text += 3;
-                continue;
-            }
-        }
-        out[n++] = *text++;
-    }
-    out[n] = '\0';
-}
-
 /* The replay's own mod-data/ is empty when a play starts: ReplayFile_Open removed the whole of replays/.playing
  * (and #544's sweep of leftovers only takes ".partial" files and ".parts" folders of replays/, never this one),
  * and what is there still, because a file could not be removed, is not used: the mods' data goes under a folder
@@ -536,8 +515,9 @@ static void apply_replay_mods(ReplayHeader *header, const char *recording)
     Mods_ReplayBegin(header->from_here);
     if (header->mod_set) {
         for (word = header->mod_set; word && *word; word = next) {
-            char *equals, *slash, *last, version[64];
-            unsigned hash;
+            char *equals, *slash, *last, *code, version[64];
+            char target[32] = "";
+            unsigned hash, fingerprint = 0;
             next = strchr(word, ' ');
             if (next) *next++ = '\0';
             equals = strchr(word, '=');
@@ -546,14 +526,24 @@ static void apply_replay_mods(ReplayHeader *header, const char *recording)
             if (sscanf(equals + 1, "%8x", &hash) != 1) continue;
             slash = strchr(equals + 1, '/');
             last = slash ? strchr(slash + 1, '/') : NULL;
-            unescape_word(version, sizeof(version), last ? last + 1 : "");
-            if (!Mods_ReplayAdd(word, hash, 1, slash && !strncmp(slash + 1, "look/", 5), version)) count++;
+            /* <hash>/<kind>/<version>[/<target>:<code fingerprint>] */
+            if (last && (code = strchr(last + 1, '/')) != NULL) {
+                char *colon;
+                *code++ = '\0';
+                if ((colon = strchr(code, ':')) != NULL && (size_t)(colon - code) < sizeof(target)) {
+                    *colon = '\0';
+                    snprintf(target, sizeof(target), "%s", code);
+                    fingerprint = (unsigned)strtoul(colon + 1, NULL, 16);
+                }
+            }
+            ReplayFile_UnescapeWord(version, sizeof(version), last ? last + 1 : "");
+            if (!Mods_ReplayAdd(word, hash, 1, slash && !strncmp(slash + 1, "look/", 5), version, target, fingerprint)) count++;
         }
     } else {
         for (word = header->mods; word && *word; word = next) {
             next = strchr(word, ' ');
             if (next) *next++ = '\0';
-            if (strcmp(word, "none") && !Mods_ReplayAdd(word, 0, 0, 0, "")) count++;
+            if (strcmp(word, "none") && !Mods_ReplayAdd(word, 0, 0, 0, "", NULL, 0)) count++;
         }
     }
     for (word = header->mod_settings; word && *word; word = next) {
@@ -752,46 +742,17 @@ static int record_from_boot(const char *file)
     return 0;
 }
 
-/* What File > Play replay...'s question says on top: the mods the replay was made with that are not installed here
- * (the ones that count: a look-only mod's absence changes nothing), and its language when this game has no text
- * for it. Collected from the replay's replay.json. */
-typedef struct {
-    char *text;
-    size_t size, used;
-    int missing;
-} Missing;
-
-static void note_missing(const char *id, const char *detail, void *context)
+static int replay_installed(const char *id)
 {
-    Missing *list = context;
-    const char *slash = strchr(detail, '/'), *last = slash ? strchr(slash + 1, '/') : NULL;
-    char version[64];
-    int i, installed = 0;
-    if (slash && !strncmp(slash + 1, "look/", 5)) return;
-    for (i = 0; i < Mods_Count(); i++) installed |= !strcmp(Mods_Id(i), id);
-    if (installed) return;
-    unescape_word(version, sizeof(version), last ? last + 1 : "");
-    list->used += (size_t)snprintf(list->text + list->used, list->size - list->used, "%s%s%s%s", list->missing++ ? ", " : "",
-                                   id, version[0] ? " " : "", version);
-    if (list->used >= list->size) list->used = list->size - 1;
+    int i;
+    for (i = 0; i < Mods_Count(); i++)
+        if (!strcmp(Mods_Id(i), id)) return !Mods_Removed(i) && !Mods_Failed(i);   /* gone or not loading: not here */
+    return 0;
 }
 
 int Recorder_PlayWarning(const char *file, char *text, size_t size)
 {
-    char names[300] = "";
-    Missing list = {names, sizeof(names), 0, 0};
-    int language = -1;
-    size_t used = 0;
-    if (size) text[0] = '\0';
-    if (ReplayFile_Peek(file, note_missing, &list, &language) || !size) return 0;
-    if (list.missing)
-        used += (size_t)snprintf(text, size, "This replay was made with mods you don't have: %s.", names);
-    if (language >= 0 && !Language_Available(language) && used < size)
-        used += (size_t)snprintf(text + used, size - used, "%sIt was made in %s, which is not installed here.", used ? " " : "",
-                                 Language_Label(language));
-    if (used >= size) used = size - 1;
-    if (used && used + 40 < size) snprintf(text + used, size - used, " It may not play as it was recorded.");
-    return text[0] != '\0';
+    return ReplayFile_Warning(file, replay_installed, Language_Available, Language_Label, text, size);
 }
 
 void Recorder_Prepare(void)

@@ -91,6 +91,14 @@ int ReplayFile_Open(const char *file, char *recording, size_t recording_size, ch
  * not told). Only replay.json is read. 0, or -1 when it cannot be read (an older file, or not a replay). */
 int ReplayFile_Peek(const char *file, void (*mod)(const char *id, const char *detail, void *context), void *context,
                     int *language);
+/* The bytes a "%XX" word stands for, a control character a '?' (what a file says is shown as one line). */
+void ReplayFile_UnescapeWord(char *out, size_t size, const char *text);
+/* The sentence File > Play replay...'s question adds when `file` was made with mods that count and are not
+ * installed (`installed` says by id; a look-only mod's absence changes nothing), or in a language `available`
+ * denies (`label` names it, "?" when it has no name): written in `text`, 1, else 0 and `text` empty. Reads
+ * replay.json only (ReplayFile_Peek). */
+int ReplayFile_Warning(const char *file, int (*installed)(const char *id), int (*available)(int language),
+                       const char *(*label)(int language), char *text, size_t size);
 /* Whether `path` names a .yfmreplay. */
 int ReplayFile_Is(const char *path);
 /* A new file's name in the user directory's replays/, by the time. */

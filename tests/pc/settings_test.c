@@ -186,6 +186,24 @@ static void named_overlay(const char *player)
     Settings_RemoveStoredNamed("mod.held.mine");
     assert(Settings_GetNamed("mod.held.stored", -1) == -1 && Settings_GetStoredNamed("mod.held.stored", -1) == 6);
     assert(Settings_Save() && contains(path, "mod.held.stored=6\n") && !contains(path, "mod.held.mine"));
+    /* A file is someone's: the replay's values are a few thousand at most, however many words it has (a scan per
+     * insert would otherwise make a long file take for ever). */
+    {
+        int i;
+        for (i = 0; i < 9000; i++) {
+            char key[40];
+            snprintf(key, sizeof(key), "mod.cap.k%d", i);
+            Settings_OverrideNamed(key, i);
+        }
+        assert(Settings_GetNamed("mod.cap.k100", -1) == 100 && Settings_GetNamed("mod.cap.k8999", -1) == -1);
+        for (i = 0; i < 2000; i++) {
+            char prefix[40];
+            snprintf(prefix, sizeof(prefix), "mod.mask%d.", i);
+            Settings_OverrideNamedPrefix(prefix);
+        }
+        Settings_SetNamed("mod.mask1999.x", 1);   /* past the cap of prefixes: the player's own, stored */
+        assert(Settings_GetStoredNamed("mod.mask1999.x", -1) == 1 && Settings_GetStoredNamed("mod.mask3.x", -1) == -1);
+    }
     /* Not released by a reload or a save: the process that played a replay keeps its mods (settings.h). */
     Settings_Load();
     assert(Settings_GetNamed("mod.held.order", -1) == 2);

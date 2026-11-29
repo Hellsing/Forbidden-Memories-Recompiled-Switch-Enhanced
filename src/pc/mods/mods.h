@@ -514,11 +514,18 @@ unsigned Mods_Signature(void);
  * Mods_ReplayDifferences: once the mods are loaded, how they differ from the replay's, a line each in `out`, and
  * how many. Mods_ReplayChanged: how many mods the replay turned on or off against the player's own choice.
  * Mods_ReplayHash: one mod's identity for a recording, from what is in memory (nothing is read); equal for the same
- * manifest, code, data and options. Mods_LookOnly: whether the mod changes nothing a replay shows: metadata and `audio` only (a texture pack and named
+ * manifest, data and options (not its code, whose fingerprint is of one target: the line writes it beside). Mods_LookOnly: whether the mod changes nothing a replay shows: metadata and `audio` only (a texture pack and named
  * images change the frames and the guest's RAM: they count). */
 int Mods_ReplayHeld(void);
 void Mods_ReplayBegin(int from_here);
-int Mods_ReplayAdd(const char *id, unsigned hash, int has_hash, int look, const char *version);
+int Mods_ReplayAdd(const char *id, unsigned hash, int has_hash, int look, const char *version, const char *code_target,
+                   unsigned code_hash);
+/* Where the mod is in the replay's list (its load order), or INT_MAX when the replay does not name it: equal ranks
+ * load in that order (Mods_Order), not in the folders' order, which another machine does not share. */
+int Mods_ReplayPosition(int mod);
+/* The target the code mods' objects are made for ("i386", "x86_64-windows"...): a code fingerprint is compared only
+ * between recordings and games of one target. */
+const char *Mods_CodeTarget(void);
 int Mods_ReplaySetting(const char *key, int value);
 int Mods_ReplayChanged(void);
 int Mods_ReplayDifferences(char *out, size_t size);

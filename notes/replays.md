@@ -326,7 +326,7 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
   already told at the start and not by a hash, and compare the RAM checkpoints (replay.py's check) rather
   than the `H` lines for a replay with such a difference.
 - **Mod identity** (`Mods_ReplayHash`, manager.c): the hash of what is already in memory and nothing read from disk: the
-  mod's id and manifest, the lists read from it (fusions, cards), the code's fingerprint, what it put on the disc
+  mod's id and manifest, the lists read from it (fusions, cards), what it put on the disc
   (`Mods_DataHash`: the regions', models' and patches' own content, nothing that depends on the other mods)
   and its options as they are applied. The recording says how long that took on its
   `record: recording to` line: 0.35 ms with the repo's biggest fixture mod (3D Monsters) on, 0.17 ms with Yamyi Mods and the card pack, about 1 ms with all five shipped mods on at a cold start (Windows, 32-bit; each time the game's thread pays it once).
@@ -367,13 +367,30 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
   the replay's, so the progress redirect (saves, memory cards, decks) and the mod-data one stay until the game
   restarts, nothing reaches the player's own files, and what is saved is lost then. The stop's log line names both
   folders and the notice says "Anything saved now goes to the replay's own copy and is lost when the game
-  restarts" (`after_stop`); the Mods window's export of a modpack is refused as Apply is, since it would write
-  the replay's order and options.
+  restarts" (`after_stop`); the Mods window's export of a modpack, Import and Remove are refused as Apply is
+  (they would write the replay's order and options, or lose a change into the replay's copy).
 - **mod-data is empty at every start.** `ReplayFile_Open` removes the whole of `replays/.playing/` first, and
   `fresh_mod_data` removes `.playing/mod-data` again before the redirect is set (a folder that cannot be emptied is
   left and another is used, said on stderr). #544's sweep of leftovers takes only `.partial` files and `.parts`
-  folders of `replays/` and never this one. A file repeated in the replay's mod list is taken once; a mod that does
-  not load is not a difference on a play from boot when the file calls it look-only.
+  folders of `replays/` and never this one. A play whose `.playing` folder cannot be removed does not start (a
+  notice says why): what is left in it would be the new play's.
+- **What a file says is checked against what is installed.** A file is someone's. Its option values are checked
+  against the manifest once it is read (`replay_check_options`): one the declaration does not allow (the range, the
+  choices) is the default instead, and a `differs:` line says so. A knob a mod keeps that it does not declare is
+  kept as the file has it: it is part of what a start state checks and the mod reads it by `host->setting`, so it
+  is bounded (at most 8192 named values and 1024 hidden prefixes in all, 4096 options, 256 mods, a header line of 1
+  MiB) and not dropped. A mod id is letters, digits, `-` and `_`, or the entry is left out; a repeated id is taken
+  once; a version has its control characters shown as `?`. A mod that was removed or does not load is not installed
+  (the question before the restart and the differences), and a mod that does not load is no difference on a play
+  from boot when the file calls it look-only.
+- **Load order is the file's.** `mod.<id>.order` is replayed, and mods of one rank load in the order of the
+  recorded `F mod-set` (`Mods_ReplayPosition`, a tie-break in `Mods_Order`), not the folders' (which another machine
+  or `MEMORIES_MODS_DIR` does not share); mods loaded in another order here (a `requires` or `after` of an installed
+  copy) are a `differs:` line.
+- **The code's fingerprint is of one target.** An object is built for each target (i386, x86_64-windows, aarch64...)
+  and its fingerprint differs between them, so the `F mod-set` token of a code mod ends with `/<target>:<fingerprint>`
+  and the hash before it leaves the code out; the play compares the fingerprint only when its target is the
+  recording's. A replay recorded on another target is then compared by manifest, data and options, not by code.
 
 **A replay never writes the player's saves.** It is unpacked into the user
 folder's `replays/.playing/`, and for as long as the game runs its
@@ -419,7 +436,7 @@ them (an older build, `replay.py` before them) skips them:
 | Line | What |
 |---|---|
 | `F mods: <id> ...` | as before: the ids the player had **on** (the choice, not what loaded) |
-| `F mod-set: <id>=<hash>/<kind>/<version> ...` | every **active** mod in the order it was put in place (or `none`). `kind` is `code`, `data` or `look` (look-only); the version is `%XX`-escaped |
+| `F mod-set: <id>=<hash>/<kind>/<version>[/<target>:<code>] ...` | every **active** mod in the order it was put in place (or `none`). `kind` is `code`, `data` or `look` (look-only); the version is `%XX`-escaped; a code mod has its object's target and fingerprint last |
 | `F data-signatures: cards=<hex> packs=<hex> disc=<hex>` | what the mods changed in common (`Mods_CardSignature`, `Mods_PackSignature`, `Mods_DiscSignature`) |
 | `F mod-settings: mod.<id>.order=<n> mod.<id>.<key>=<v> ...` | the active mods' load order and options as applied (declared options, and the knobs a mod keeps that it does not declare) |
 | `F mod-signature: <hex>` | `Mods_Signature`, what a start state's check compares |

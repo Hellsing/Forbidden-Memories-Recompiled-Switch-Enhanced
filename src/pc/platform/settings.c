@@ -171,6 +171,8 @@ static char unknown[MAX_UNKNOWN][MAX_LINE];
 static int unknown_count;
 static Named *named;
 static int named_count, named_capacity, named_error;
+#define OVERLAY_MAX 8192   /* a replay's named values: 256 mods at 32 options each, and the order and the choice */
+#define MASK_MAX 1024
 /* A replay's hold on the named settings (settings.h, Settings_OverrideNamed): its values and the prefixes under
  * which the player's own are not seen. Never saved; named[] is the player's alone. */
 static Named *overlay;
@@ -284,6 +286,8 @@ static Named *make_overlay(const char *key)
     Named *entry = find_overlay(key);
     if (entry) return entry;
     if (!key || !*key || strlen(key) >= MAX_KEY || strpbrk(key, "=\r\n")) return NULL;
+    /* A file is someone's: the 256 mods' options and the fixed ones, and no more (the scan above is linear). */
+    if (overlay_count >= OVERLAY_MAX) return NULL;
     if (overlay_count == overlay_capacity) {
         int capacity = overlay_capacity ? overlay_capacity * 2 : 64;
         Named *grown = realloc(overlay, (size_t)capacity * sizeof(*overlay));
@@ -596,7 +600,7 @@ void Settings_OverrideNamed(const char *key, int value)
 void Settings_OverrideNamedPrefix(const char *prefix)
 {
     int i;
-    if (!prefix || !*prefix || strlen(prefix) >= MAX_KEY) return;
+    if (!prefix || !*prefix || strlen(prefix) >= MAX_KEY || mask_count >= MASK_MAX) return;
     for (i = 0; i < mask_count; i++) {
         if (!strcmp(masks[i], prefix)) return;
     }

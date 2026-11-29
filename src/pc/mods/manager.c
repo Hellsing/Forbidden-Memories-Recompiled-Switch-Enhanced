@@ -133,7 +133,8 @@ static int order_ranked(const int *enabled, const int *ranks, int *order, char *
                 }
                 snprintf(key, sizeof(key), "mod.%s.order", Mods_Id(i));
                 rank = ranks ? ranks[i] : Settings_GetNamed(key, (int)Json_Number(member(i, "priority"), 0));
-                if (!blocked && (best < 0 || rank < priority)) {
+                if (!blocked && (best < 0 || rank < priority ||
+                                 (rank == priority && Mods_ReplayPosition(i) < Mods_ReplayPosition(best)))) {
                     best = i;
                     priority = rank;
                 }
@@ -493,7 +494,6 @@ unsigned Mods_ReplayHash(int i)
     hash = hash_json(hash, Mods_Manifest(i));
     if (Mods_FusionsHash(i)) hash = (hash ^ Mods_FusionsHash(i)) * 16777619u;
     if (Mods_CardsHash(i)) hash = (hash ^ Mods_CardsHash(i)) * 16777619u;
-    hash = (hash ^ Mods_CodeHash(i)) * 16777619u;
     hash = (hash ^ Mods_DataHash(i)) * 16777619u;
     for (int j = 0; j < Mods_OptionCount(i); j++) {
         snprintf(number, sizeof(number), "%d", Mods_RuntimeOption(i, j));
@@ -553,6 +553,9 @@ size_t Mods_ReplaySetLine(char *out, size_t size)
         line_add(&line, "%s%s=%08x/%s/", line.needed ? " " : "", Mods_Id(i), Mods_ReplayHash(i),
                  Mods_HasCode(i) ? "code" : Mods_LookOnly(i) ? "look" : "data");
         line_add_word(&line, Mods_Metadata(i, "version"));
+        /* A code mod's fingerprint is of its object, which each target makes of its own: written with the target, and
+         * compared only where the target is the same. */
+        if (Mods_HasCode(i)) line_add(&line, "/%s:%08x", Mods_CodeTarget(), Mods_CodeHash(i));
     }
     return line.needed;
 }

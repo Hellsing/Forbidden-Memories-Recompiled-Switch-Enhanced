@@ -3399,6 +3399,10 @@ static void import_start(void)
     char why[400];
     if (import_step)
         return;
+    if (Mods_ReplayHeld()) {   /* what it would turn off or on is lost into the replay's copy */
+        put(status, sizeof(status), "Mods cannot change while a replay plays: File > Stop replay first");
+        return;
+    }
     if (import_pick(why, sizeof(why))) {
         put(status, sizeof(status), "%s", why);
         return;
@@ -3456,6 +3460,10 @@ static void remove_start(void)
     if (selected < 0 || Mods_Removed(selected))
         return;
     name = Mods_Name(selected);
+    if (Mods_ReplayHeld()) {
+        put(status, sizeof(status), "Mods cannot change while a replay plays: File > Stop replay first");
+        return;
+    }
     if (hd_step || import_step || import_waiting) {
         put(status, sizeof(status), "Wait for the import or the HD pack to finish first.");
         return;
@@ -3491,6 +3499,10 @@ static void remove_confirm(void)
     int mod = remove_target, next = -1;
     remove_target = -1;
     pending = 0;
+    if (Mods_ReplayHeld()) {
+        put(status, sizeof(status), "Mods cannot change while a replay plays: File > Stop replay first");
+        return;
+    }
     if (mod < 0 || mod >= Mods_Count() || Mods_Removed(mod) || Mods_InUse(mod)) {
         put(status, sizeof(status), "Nothing was removed.");
         return;

@@ -274,7 +274,7 @@ def mod_set_warnings(header: dict, executable: Path, mods: Path | None = None) -
     for mod_id, detail in recorded.items():
         _, _, rest = detail.partition("/")
         kind, _, version = rest.partition("/")
-        version = urllib.parse.unquote(version)
+        version = urllib.parse.unquote(version.partition("/")[0])   # then, for a code mod, "<target>:<code fingerprint>"
         if kind == "look":
             continue
         if mod_id not in installed:
