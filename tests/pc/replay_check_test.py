@@ -60,6 +60,63 @@ def failed_runs(work: Path) -> None:
         assert replay.play(expected.path, Path(sys.executable), True, False, 5)
 
 
+MODDED = HEAD.replace("F clock: virtual\n", "F clock: virtual\nF mods: alpha look-pack\n"
+                      "F mod-set: alpha=1a2b3c4d/code/1.2%20beta look-pack=00000000/look/ gone=deadbeef/data/2.0\n"
+                      "F data-signatures: cards=0000abcd packs=00000000 disc=00000000\n"
+                      "F mod-settings: mod.alpha.order=2 mod.alpha.level=3\nF mod-signature: 0badf00d\n")
+
+
+def mod_lines(work: Path) -> None:
+    """The game's mod lines (recorder.c, write_mod_facts) in the header replay.py makes and reads: the new
+    fields when the recording has them, none when it does not; the options reach the settings the game is
+    started with, and a mod that counts and is not installed is told, as the build is, with the frames
+    still the verdict. Nothing of the mods' own data is copied."""
+    recorded = MODDED + "H 1 1 aa\nE 100 100\n"
+    plain = work / "modded.txt"
+    plain.write_text(recorded)
+    header = replay.header_from(replay.parse(plain))
+    assert header["mod_set"] == {"alpha": "1a2b3c4d/code/1.2%20beta", "look-pack": "00000000/look/",
+                                 "gone": "deadbeef/data/2.0"}, header
+    assert header["mod_settings"] == {"mod.alpha.order": "2", "mod.alpha.level": "3"}
+    assert header["data_signatures"]["cards"] == "0000abcd" and header["mod_signature"] == "0badf00d"
+    assert header["mods"] == ["alpha", "look-pack"]
+    old = replay.header_from(replay.parse(work / "same.txt"))
+    assert not {"mod_set", "mod_settings", "data_signatures", "mod_signature"} & set(old), old
+    # What is installed beside the executable: alpha (another version), a look-only pack, and not "gone".
+    program = work / "program"
+    for name, version in (("alpha", "1.3"), ("look-pack", "1")):
+        (program / "mods" / name).mkdir(parents=True)
+        (program / "mods" / name / "mod.json").write_text(json.dumps({"id": name, "version": version}))
+    executable = program / "memories-pc"
+    warnings = replay.mod_set_warnings(header, executable)
+    assert warnings == ["mod alpha: recorded 1.2 beta, installed 1.3",
+                        "recorded with mod gone 2.0, which is not installed here"], warnings
+    assert replay.mod_set_warnings(old, executable) == [] and replay.mod_set_warnings({"mod_set": {}}, executable) == []
+    text = replay.settings_text(header, executable)
+    assert "mod.alpha.level=3\n" in text and "mod.alpha.order=2\n" in text and "mod.alpha=1\n" in text, text
+    assert "mod.look-pack=1\n" in text
+    assert "mod.alpha.level" not in replay.settings_text(old, executable)
+    # Through a play: the settings the game starts with, and the warning; the frames are the verdict.
+    folder = work / "modded"
+    folder.mkdir()
+    (folder / "recording.txt").write_text(recorded)
+    (folder / "replay.json").write_text(json.dumps({"format": 1, "kind": "recorded", "start": {"kind": "boot"},
+                                                    "recording": "recording.txt", "header": header}))
+    seen = work / "settings-seen.txt"
+    script = work / "modded_game.py"
+    script.write_text("import os, shutil\nfrom pathlib import Path\n"
+                      f"shutil.copy(os.environ['MEMORIES_SETTINGS'], {str(seen)!r})\n"
+                      f"Path(os.environ['MEMORIES_RECORD']).write_text({recorded!r})\n", encoding="utf-8")
+    output = io.StringIO()
+    with mock.patch.object(replay, "OUTPUT", work / "output"), \
+         mock.patch.object(replay, "launcher", return_value=([sys.executable, str(script)], {})), \
+         mock.patch.object(sys, "stdout", output):
+        assert replay.play(folder, executable, True, False, 20)
+    assert "mod.alpha.level=3" in seen.read_text(encoding="utf-8") and "mod.alpha=1" in seen.read_text(encoding="utf-8")
+    assert "recorded with mod gone 2.0, which is not installed here" in output.getvalue(), output.getvalue()
+    assert not list((work / "output").glob("*/user/mod-data")), "no mod-data is copied"
+
+
 def main() -> int:
     work = Path(tempfile.mkdtemp())
     expected = replay_of(work / "replay", RECORDED)
@@ -84,6 +141,7 @@ def main() -> int:
     assert replay.header_from(parsed)["clock"] == "virtual"
     real = replay_of(work / "real", RECORDED.replace("clock: virtual", "clock: real"), clock="real")
     assert not replay.play(real.path, Path(sys.executable), True, False, 1), "a real-time recording is refused"
+    mod_lines(work)
     # Windows CI runs under Unicode temp paths with a legacy stdout code page.
     # Failure reporting must not throw before returning the failed verdict.
     output = io.BytesIO()

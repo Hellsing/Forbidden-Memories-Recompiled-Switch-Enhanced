@@ -40,6 +40,14 @@ rule: it records restart-only mods without putting them in place or taking them
 out. A mod that failed to go in place (a missing replacement file, say) is
 tried again after it is removed and applied again.
 
+**While a replay plays** (File > Play replay...: [Replays](replays.md)) the mods are the replay's, and the window
+cannot change them: **Apply changes** says "Mods cannot change while a replay plays: File > Stop replay first" and
+writes nothing (the same refusal comes from `Mods_Apply`, `Mods_SetEnabled`, `Mods_OptionSet` and the profile save,
+for whatever else asks). The window still shows what is on, which is the replay's set and its options, and the
+lock stays after the replay ends or is stopped by a host action, because the game goes on in the same
+process with the replay's mods; **File > Stop replay** restarts into the player's own settings, which a
+replay never changes.
+
 A warning is text beside a mod that is still applied: manifest keys the game
 does not know (with the key it most likely meant), `enabled`/`restart` that are
 not booleans, another folder with the same id, a replacement larger than the

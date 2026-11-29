@@ -285,12 +285,78 @@ over: one recorded on the real-time clock (`F clock: real`), whose frames
 came each at its own moment, and one whose first line is a newer
 `yfm-recording` format than 1.
 
+**A replay plays with the mods it was made with, never the viewer's.** A recording writes which mods were
+active when it began (below) and `Recorder_Prepare` hands that to the mod system before the mods are read
+(`Mods_ReplayBegin`, `Mods_ReplayAdd`, `Mods_ReplaySetting`: mods.h). The mods the replay names are the ones that
+are on, with the load order and options it had; every other installed mod is off. What the viewer has on, off or
+set is not changed or saved: the replay's values are laid over the named settings
+(`Settings_OverrideNamed`, settings.h) as the fixed settings' are over theirs, so `mod.<id>`, `mod.<id>.order`
+and `mod.<id>.<key>` read as the replay's, a key the replay lacks under a mod it holds reads as not set (the
+viewer's own is hidden: `Settings_OverrideNamedPrefix`), a mod's `set_setting` during the play changes the replay's
+copy and goes nowhere, and `settings.txt` is written from the viewer's own values as ever.
+
+- **A rule, not a list.** The registry is what the file says (ids, hashes, kinds, options); what an installed mod
+  does about it is decided by `Mods_Load` as it reads each manifest (`replay_choice`, mods.c), because
+  whether a mod is look-only is known only then, and the mods installed are not known before. On: a mod the
+  replay names. Off: every other mod, **except** a look-only mod on a play from boot, which stays the viewer's
+  (the HD pack on or off changes nothing the game computes). From a start state a look-only mod is set as
+  recorded too: the state's signature (`Mods_Signature`, state.c) hashes every active manifest, look-only ones
+  included, and refuses any difference. (`Settings_VisitNamed`, which the signature reads, shows the replay's
+  values and not the hidden ones; the files that keep the viewer's own settings, the modpacks' aside file and the
+  profiles, read `Settings_VisitStoredNamed`, which never shows the replay's.)
+- **Which mods are look-only** (`Mods_LookOnly`, mods.c): no code, no disc data, no roster folder
+  (`duelists/`, `decks/`, `drops/`, `portraits/` beside the manifest), and no top-level manifest key but metadata
+  (`id`, `name`, `version`, `author`, `description`, `min_api`, `restart`, `enabled`, `legacy_setting`,
+  `settings`) and the presentation keys (`textures`, `assets`, `audio`). Any other key makes it count: a needless
+  "different mods" costs less than a silent divergence. The HD pack is look-only.
+- **Mod identity** (`Mods_ReplayHash`, manager.c): the hash of what is already in memory and nothing read from disk: the
+  mod's id and manifest, the lists read from it (fusions, cards), the code's fingerprint, what it put on the disc
+  (`Mods_DataHash`: the regions', models' and patches' own content, nothing that depends on the other mods)
+  and its options as they are applied. The recording says how long that took on its
+  `record: recording to` line (about 0.05 ms for the repo's biggest fixture mod).
+- **What differs is told, never asked.** `File > Play replay...` reads `replay.json` of the chosen file
+  (`ReplayFile_Peek`: only that member) and, when it names a mod that counts and is not installed, or a language
+  this game has no text for, adds one sentence to the question and its OK reads "Play anyway" (Cancel stays the
+  default): "This replay was made with mods you don't have: yamyi-mods 1.2. It may not play as it was
+  recorded." After the restart nothing is asked or refused: once the mods are loaded, each difference is one
+  stderr line, `memories-pc: replay: differs: mod X: recorded 1a2b3c4d 1.2, here 5e6f7a8b 1.3` (a mod not
+  installed, not working, waiting for a restart, another version, or on and not in the recording; and the build),
+  and the play goes on. The start state that does not load names the first of them in its notice.
+  `MEMORIES_REPLAY_STRICT=1` (scripts' gate) turns any difference into a refusal with exit status 3 (a crash
+  report's `_exit(3)` is the same number; the line `replay: refused:` on stderr tells which).
+- **`MEMORIES_MODS_DIR` and a locked modpack still decide which folders are read.** The overlay decides which of
+  those mods are on: a mod of the replay that is not in the folder read is "not installed here" like any
+  other, and a locked pack's other mods are off for the play. The modpack's own bookkeeping (the player's
+  settings it keeps aside, its first launch's writes and marker) goes to the viewer's stored settings and is not
+  touched by the replay's values. A variable `MEMORIES_MOD_<ID>` still wins over the replay's choice for that mod,
+  with a line on stderr; so do `MEMORIES_MOD_<ID>_<KEY>` and `MEMORIES_MODS=0` (they are the tests' and agents'
+  own knobs).
+- **A mod's data.** While a replay plays, `mod-data/` is under the replay's own folder
+  (`replays/.playing/mod-data/<id>/`, `Paths_SetModDataDir`, paths.h; set in `Recorder_Prepare`, which is before a mod's
+  `init` reads it): empty at the start, so a code mod uses its defaults, and what it writes stays there. The
+  viewer's `mod-data/` is never read or written by a play. **The recording does not copy a mod's data into
+  the replay yet** (a mod whose look depends on a file in its `mod-data/`, as Yamyi Mods' name colors do on its ini,
+  plays from its defaults): it waits for the owners' decision on what a shared file may carry.
+- **The Mods window cannot change mods during a play** (`Mods_ReplayHeld`): Apply says "Mods cannot change while a
+  replay plays: File > Stop replay first", `Mods_SetEnabled`, `Mods_Apply`, `Mods_OptionSet` and the profile save
+  refuse, as the window shows it.
+- **When a play stops and the game goes on in the same process** (a host action, its end, a start state that
+  does not load) the replay's mods **stay on until the game restarts**: the fixed settings go back to the viewer's
+  live (`release_settings`), but unloading mods mid-run is not safe (a code mod's hooks and data, the card tables, the
+  texture packs), and a settings reload would run `Mods_Load` again and say the same. The notice
+  ("Replay finished", "Replay stopped") adds "The mods it turned on or off stay that way until the game restarts"
+  when the replay changed any of the viewer's choices. `File > Stop replay` restarts from the viewer's
+  `settings.txt`, which was never changed (`tests/pc/player_replay_test.py` forces saves during and after a play
+  and compares the bytes).
+
 **A replay never writes the player's saves.** It is unpacked into the user
 folder's `replays/.playing/`, and for as long as the game runs its
 `progress/` copy is the player's progress (`Paths_SetProgressDir`, paths.h):
 a replay that saves at the shop saves there. `MEMORIES_MEMCARD1/2` are not
 used then. `tests/pc/player_replay_test.py` checks it: the player's
-progress hashes the same before and after a replay that saves.
+progress hashes the same before and after a replay that saves. Nor the
+player's mods' files: the mods' `mod-data/` is redirected the same way (above),
+and a mod's own settings are the replay's copy.
 
 ## A replay from someone else
 
@@ -316,9 +382,26 @@ A `.yfmreplay` is the zip `tools/pc/replay.py` reads (format 1, kind
 `start state start.state`, or `start boot`), `start.state` (not in a
 recording from boot, whose `replay.json` says `"start": {"kind": "boot"}`) and
 `progress/` (the save slots and the memory card images, in both kinds). The
-game reads three things of the recording's own header, and never `replay.json`
-(the two may disagree): the `yfm-recording` format number, `F clock:` and
-`F settings:`. Nothing was added to the format for the settings. `replay.py play
+game reads these things of the recording's own header, and never `replay.json`
+(the two may disagree): the `yfm-recording` format number, `build`, `start`,
+`F clock:`, `F settings:` and, for the mods, `F mods:`, `F mod-set:` and
+`F mod-settings:`. Nothing was added to the format version: the mods' lines are
+optional `F` lines and the matching optional `replay.json` fields (`header.mod_set`,
+`mod_settings`, `data_signatures`, `mod_signature`), and a reader that does not know
+them (an older build, `replay.py` before them) skips them:
+
+| Line | What |
+|---|---|
+| `F mods: <id> ...` | as before: the ids the player had **on** (the choice, not what loaded) |
+| `F mod-set: <id>=<hash>/<kind>/<version> ...` | every **active** mod in the order it was put in place (or `none`). `kind` is `code`, `data` or `look` (look-only); the version is `%XX`-escaped |
+| `F data-signatures: cards=<hex> packs=<hex> disc=<hex>` | what the mods changed in common (`Mods_CardSignature`, `Mods_PackSignature`, `Mods_DiscSignature`) |
+| `F mod-settings: mod.<id>.order=<n> mod.<id>.<key>=<v> ...` | the active mods' load order and options as applied (declared options, and the knobs a mod keeps that it does not declare) |
+| `F mod-signature: <hex>` | `Mods_Signature`, what a start state's check compares |
+
+A file without them (everything before this part) plays with its `F mods:` ids on
+and the others off, no hashes, versions or options compared, and no mod data. The
+recorder writes them itself, with no length limit, at the start of every
+recording (`write_mod_facts`). `replay.py play
 file.yfmreplay --check` plays one headless and compares its frames; it puts
 the progress in the play's user folder.
 
@@ -372,11 +455,17 @@ Outside a recording or a play it reads the
 controller as before. `player_replay_test.py` records an answer to the list
 in Build Deck and plays it back untouched and with the viewer pressing.
 
-Not checked yet (the next parts of PR 2): the mods are not compared (a
-replay made with a mod played without it, or another version of it, parts
-company); a replay made by another build may not play the same. Nothing tells
-the player when a play has parted from its recording (the frame hashes are
-there for it). A mod's own stored data (`mod-data/`) is not copied.
+A **mod turned on or off** or **a mod's option changed** in the Mods window ends a
+recording, as before (`Recorder_HostAction("Turning a mod on or off")`), and **cannot be done during a
+play**: Apply is refused (above), where it used to end the play.
+
+Not checked yet (the next part of PR 2): nothing tells the player when a play has
+parted from its recording (the frame hashes are there for it). A replay made by
+another build is played, not refused (`replay: differs: build:` on stderr; from a start
+state the state's own check relocates it or refuses it by name). **A mod's own stored data
+(`mod-data/`) is not copied into the replay**: a play starts with an empty one, so a code
+mod that draws something from a file there (Yamyi Mods' name colors, from its ini) plays from
+its defaults. A replay made with such a mod set differently from its defaults can part.
 
 Not on Android yet: there are no menu items, and the phone's mixer stays
 on its own thread.

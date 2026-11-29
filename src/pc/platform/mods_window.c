@@ -2992,6 +2992,11 @@ static void apply(void)
         snprintf(status, sizeof(status), "No pending changes");
         return;
     }
+    if (Mods_ReplayHeld()) {   /* the mods a replay plays with stay as it had them until the game restarts */
+        pending = 0;
+        snprintf(status, sizeof(status), "Mods cannot change while a replay plays: File > Stop replay first");
+        return;
+    }
     if (restart && (import_job.running || export_job.running || prep.running)) {
         pending = 0; /* the Modpack tab's job would be cut off (pack_restart_press) */
         put(status, sizeof(status), "Wait for the modpack %s to finish, or stop it, before applying changes.",

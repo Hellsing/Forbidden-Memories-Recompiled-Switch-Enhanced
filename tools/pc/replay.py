@@ -51,6 +51,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 import time
 import zipfile
 
@@ -149,10 +150,19 @@ def header_from(recording: dict, extra_settings: dict | None = None) -> dict:
     settings = dict(item.split("=", 1) for item in recording["F"].get("settings", "").split() if "=" in item)
     settings.update({key: str(value) for key, value in (extra_settings or {}).items()})
     mods = recording["F"].get("mods", "none")
-    return {"build": recording["build"], "clock": recording["F"].get("clock", "virtual"),
-            "os": recording["F"].get("os", sys.platform), "recorded_on": sys.platform,
-            "commit": recording["F"].get("build", ""), "settings": settings,
-            "mods": [] if mods == "none" else mods.split(), "language": settings.get("language", "0")}
+    header = {"build": recording["build"], "clock": recording["F"].get("clock", "virtual"),
+              "os": recording["F"].get("os", sys.platform), "recorded_on": sys.platform,
+              "commit": recording["F"].get("build", ""), "settings": settings,
+              "mods": [] if mods == "none" else mods.split(), "language": settings.get("language", "0")}
+    # The game's own mod lines (recorder.c, write_mod_facts), as replay.json carries them: optional, none in a
+    # recording from before them. mod_set: id -> "hash/kind/version" (the version %XX-escaped).
+    for key, field in (("mod-set", "mod_set"), ("mod-settings", "mod_settings"), ("data-signatures", "data_signatures")):
+        if key in recording["F"]:
+            value = recording["F"][key]
+            header[field] = {} if value == "none" else dict(item.split("=", 1) for item in value.split() if "=" in item)
+    if "mod-signature" in recording["F"]:
+        header["mod_signature"] = recording["F"]["mod-signature"]
+    return header
 
 
 def thin(lines: list[str], every: int) -> list[str]:
@@ -235,12 +245,42 @@ def settings_text(header: dict, executable: Path, mods: Path | None = None) -> s
     """The recorded settings, and each mod beside the executable (and in the
     replay's own mods folder) on or off as the recording had it."""
     settings = dict(header.get("settings", {}))
+    # What the game applied of the mods' own settings (their order and options, as the recording had them): the
+    # player's replay reads them from its own file (the in-game player), a play of recording.txt from here.
+    settings.update(header.get("mod_settings", {}))
     manifests = sorted((executable.parent / "mods").glob("*/mod.json"))
     if mods:
         manifests += sorted(mods.glob("*/mod.json"))
     for manifest in manifests:
         settings[f"mod.{manifest.parent.name}"] = "1" if manifest.parent.name in header.get("mods", []) else "0"
     return "".join(f"{key}={value}\n" for key, value in settings.items())
+
+
+def mod_set_warnings(header: dict, executable: Path, mods: Path | None = None) -> list[str]:
+    """How the mods installed here differ from the ones the recording was made with (its `mod_set`, which a
+    file from before the game wrote it lacks): a mod that counts and is not here, or is another version. The
+    verdict stays the frames', as for the build; a look-only mod is not told. The mods' own data is not copied
+    (mod-data/ is the in-game player's, and starts empty there): a code mod that reads it plays from its
+    defaults."""
+    recorded = header.get("mod_set") or {}
+    installed = {}
+    for manifest in sorted((executable.parent / "mods").glob("*/mod.json")) + (sorted(mods.glob("*/mod.json")) if mods else []):
+        try:
+            installed[manifest.parent.name] = json.loads(manifest.read_text(encoding="utf-8")).get("version", "")
+        except (OSError, ValueError, AttributeError):
+            installed[manifest.parent.name] = None
+    warnings = []
+    for mod_id, detail in recorded.items():
+        _, _, rest = detail.partition("/")
+        kind, _, version = rest.partition("/")
+        version = urllib.parse.unquote(version)
+        if kind == "look":
+            continue
+        if mod_id not in installed:
+            warnings.append(f"recorded with mod {mod_id} {version}, which is not installed here")
+        elif installed[mod_id] is not None and str(installed[mod_id]) != version:
+            warnings.append(f"mod {mod_id}: recorded {version}, installed {installed[mod_id]}")
+    return warnings
 
 
 def play_recorded(replay: Replay, executable: Path, out: Path, timeout: float,
@@ -259,6 +299,8 @@ def play_recorded(replay: Replay, executable: Path, out: Path, timeout: float,
         except ModsError as failure:
             report(f"replay: {replay.name}: FAILED: {failure}")
             return None
+    for warning in mod_set_warnings(replay.meta["header"], executable, mods):
+        report(f"replay: {replay.name}: {warning}")
     settings.write_text(settings_text(replay.meta["header"], executable, mods), encoding="utf-8")
     actual = out / "actual.txt"
     extra = {"MEMORIES_PLAY": str(replay.file(replay.meta["recording"])), "MEMORIES_RECORD": str(actual)}

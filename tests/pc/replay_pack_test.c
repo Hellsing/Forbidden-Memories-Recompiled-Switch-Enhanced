@@ -296,6 +296,9 @@ static void replaces_an_old_file_and_boot_has_no_state(void)
     CHECK(has_entry(file, "replay.json") && !has_entry(file, "start.state") && has_entry(file, "recording.txt"));
     bytes = entry(file, "replay.json", &size);
     CHECK(bytes && strstr((char *)bytes, "\"kind\": \"boot\""));
+    /* A recording from before the mods' lines has none of their fields (they are optional). */
+    CHECK(bytes && !strstr((char *)bytes, "mod_set") && !strstr((char *)bytes, "mod_settings") &&
+          !strstr((char *)bytes, "mod_signature") && !strstr((char *)bytes, "data_signatures"));
     free(bytes);
 }
 
@@ -316,7 +319,15 @@ static void a_long_header_is_kept_whole(void)
     for (i = 0; i < SETTINGS; i++) at += sprintf(at, " setting_key_number_%03u=%u", (unsigned)i, (unsigned)(i % 7));
     at += sprintf(at, " language=3\nF mods:");
     for (i = 0; i < MODS; i++) at += sprintf(at, " mod-number-%03u", (unsigned)i);
-    at += sprintf(at, "\nF clock: virtual\nH 0 0 0123456789abcdef\nE 1 1\n");
+    /* The mods' own lines (notes/replays.md, "Mods"): each mod's hash, kind and version, the options, what a
+     * start state checks. */
+    at += sprintf(at, "\nF mod-set:");
+    for (i = 0; i < MODS; i++) at += sprintf(at, " mod-number-%03u=%08x/%s/1.%u%%20beta", (unsigned)i, (unsigned)(i * 2654435761u),
+                                             i % 3 ? "data" : "code", (unsigned)i);
+    at += sprintf(at, "\nF data-signatures: cards=0000abcd packs=00000000 disc=deadbeef\nF mod-settings:");
+    for (i = 0; i < MODS; i++) at += sprintf(at, " mod.mod-number-%03u.order=%u mod.mod-number-%03u.level=%u", (unsigned)i,
+                                             (unsigned)i, (unsigned)i, (unsigned)(i % 5));
+    at += sprintf(at, "\nF mod-signature: 12345678\nF clock: virtual\nH 0 0 0123456789abcdef\nE 1 1\n");
     CHECK(strstr(text, "setting_key_number_799=") - text > 16384); /* past every size a fixed buffer had */
     CHECK(!ReplayFile_Begin(file, recording, sizeof(recording), state, sizeof(state), why, sizeof(why)));
     write_file(recording, text, strlen(text));
@@ -340,6 +351,14 @@ static void a_long_header_is_kept_whole(void)
     CHECK(found == SETTINGS);
     CHECK(strstr(json, "\"language\": \"3\"") != NULL);
     CHECK(strstr(json, "\"mod-number-000\"") != NULL && strstr(json, "\"mod-number-299\"") != NULL);
+    /* The mods' lines come out as optional fields, whole: every mod with its hash, kind and version, the options,
+     * the signatures. */
+    CHECK(strstr(json, "\"mod_set\": {\"mod-number-000\": \"00000000/code/1.0%20beta\"") != NULL);
+    CHECK(strstr(json, "\"mod-number-299\": \"") != NULL && strstr(json, "/data/1.299%20beta\"") != NULL);
+    CHECK(strstr(json, "\"mod_settings\": {\"mod.mod-number-000.order\": \"0\"") != NULL);
+    CHECK(strstr(json, "\"mod.mod-number-299.level\": \"4\"") != NULL);
+    CHECK(strstr(json, "\"data_signatures\": {\"cards\": \"0000abcd\", \"packs\": \"00000000\", \"disc\": \"deadbeef\"}") != NULL);
+    CHECK(strstr(json, "\"mod_signature\": \"12345678\"") != NULL);
     CHECK(strstr(json, "\"start\": {\"kind\": \"boot\"}") != NULL && json[size - 2] == '}'); /* the document ends whole */
     free(bytes);
 }

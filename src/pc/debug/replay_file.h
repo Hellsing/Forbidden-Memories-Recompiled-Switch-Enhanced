@@ -85,6 +85,12 @@ void ReplayFile_Abandon(const char *file);
  * 0, or -1 with why. */
 int ReplayFile_Open(const char *file, char *recording, size_t recording_size, char *state, size_t state_size,
                     char *progress, size_t progress_size, char *why, size_t why_size);
+/* What a .yfmreplay says about the mods and the language it was made with, for the question before File > Play
+ * replay... restarts the game: `mod` is called for each mod of its replay.json header (its id, and "hash/kind/version"
+ * with the version %XX-escaped, or "" for a file that lists ids only), and *language is its language (-1 when
+ * not told). Only replay.json is read. 0, or -1 when it cannot be read (an older file, or not a replay). */
+int ReplayFile_Peek(const char *file, void (*mod)(const char *id, const char *detail, void *context), void *context,
+                    int *language);
 /* Whether `path` names a .yfmreplay. */
 int ReplayFile_Is(const char *path);
 /* A new file's name in the user directory's replays/, by the time. */
