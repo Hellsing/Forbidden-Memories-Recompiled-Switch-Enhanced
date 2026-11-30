@@ -1644,7 +1644,7 @@ def the_check_and_a_file_that_is_not_in_order(work: Path, file: Path) -> None:
         return "\n".join(lines).encode()
 
     out = play_the_check(work, altered(file, work / "ord-swapped.yfmreplay", "recording.txt", swap), "ord-swapped")
-    assert out.count("the recording's H lines are not in order") == 1 and "out of step at" not in out, out[-400:]
+    assert out.count("lines are not in order (VBlank") == 1 and "out of step at" not in out, out[-400:]
     assert "Replay out of step" not in out
     done = re.search(r"replay: (\d+) frames checked: stopped, the recording's H lines are not in order", out)
     assert done and 200 <= int(done.group(1)) <= 202, (done and done.group(0))   # the cursor reads one line ahead
@@ -1656,7 +1656,7 @@ def the_check_and_a_file_that_is_not_in_order(work: Path, file: Path) -> None:
         return "\n".join(lines).encode()
 
     out = play_the_check(work, altered(file, work / "ord-doubled.yfmreplay", "recording.txt", doubled), "ord-doubled")
-    assert out.count("are not in order") == 1 and "out of step at" not in out, out[-400:]
+    assert out.count("lines are not in order (VBlank") == 1 and "out of step at" not in out, out[-400:]
 
     def broken(data: bytes) -> bytes:
         lines = data.decode().split("\n")
@@ -1679,7 +1679,10 @@ def the_check_and_a_file_that_is_not_in_order(work: Path, file: Path) -> None:
     out = run_game(environment(work / "ord-recorded-user", MEMORIES_PLAY=str(file), MEMORIES_RECORD=str(played)), work / "ord-recorded.log")
     cost = re.search(r"the check cost [0-9.]+ ms a frame on average \((\d+) hashes made", out)
     done = CHECKED.search(out)
-    assert cost and done and int(cost.group(1)) == count == int(done.group(1)), (cost and cost.group(0), count)
+    # One hash a point, for the recording of the play and for the check: as many as the play wrote H lines (it may play one point
+    # more than the file has, the one the quit cut), not twice that.
+    written = sum(1 for line in played.read_text(encoding="utf-8").splitlines() if line.startswith("H "))
+    assert cost and done and int(cost.group(1)) == written and int(done.group(1)) == count and count <= written <= count + 2,         (cost and cost.group(0), count, written)
     print(f"player_replay_test: the check: H lines out of order or twice stop it with a line, a malformed one is skipped and told "
           f"once, a bad MEMORIES_REPLAY_CHECK_EVERY is told, and a play that is recorded too hashes {count} frames, not twice that")
 
