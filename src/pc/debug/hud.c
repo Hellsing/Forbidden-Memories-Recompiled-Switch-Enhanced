@@ -1,5 +1,7 @@
 #include "hud.h"
 #include "log.h"
+#include "recorder.h"
+#include "pc/cards/font_art.h"
 #include "pc/cards/fusion_helper.h"
 #include "pc/cards/free_duel_progress.h"
 #include "pc/cards/rank_meter.h"
@@ -158,6 +160,31 @@ void Hud_ListMods(MenuCanvas *canvas)
     Mods_DrawOverlay(canvas, Menu_Scale(), Menu_DrawTextScaled, Menu_TextWidthScaled, &x, &y, &w, &h);
 }
 
+/* A replay in play that has parted from its recording (recorder.c, the out-of-step check): a red "!" and the frame
+ * it parted at, in the game's own font (font_art.h) at the picture's top right, for the rest of the play. Host-drawn
+ * and never in VRAM, so it cannot reach the hash. Under the statistics' panel when that one is there (it sits at the
+ * window's top right too): below it. */
+enum { PARTED_MIDDLE = 9, PARTED_MARGIN = 3 };
+static struct { int x, y, w, h; } stats_box; /* the statistics' panel as draw_stats left it, before the other overlays grew `bounds` */
+
+static void draw_parted(MenuCanvas *canvas, int *x, int *y, int *w, int *h)
+{
+    unsigned frame;
+    char text[24];
+    FontArtView picture;
+    int middle = PARTED_MIDDLE;
+    *x = *y = *w = *h = 0;
+    if (Recorder_ReplayState(&frame) != 2) return;
+    FusionHelper_GetViewport(&picture.x, &picture.y, &picture.w, &picture.h);
+    if (picture.w <= 0 || picture.h <= 0) return;
+    picture.width_2d = Platform_Widescreen() ? 426 : 320;
+    /* Under the level-1 statistics' panel, which the stats drew first (stats_box). */
+    if (Settings_Get(SET_SHOW_HUD) == 1 && stats_box.w && stats_box.h && stats_box.y + stats_box.h > picture.y)
+        middle = (stats_box.y + stats_box.h - picture.y) * 240 / picture.h + PARTED_MIDDLE;
+    snprintf(text, sizeof(text), "!%u", frame);
+    FontArt_Draw(canvas, &picture, 160 + picture.width_2d / 2 - PARTED_MARGIN, middle, text, FONT_ART_RED, x, y, w, h);
+}
+
 /* The statistics, the fusion helper, duel rank and Free Duel progress, the
  * mods' overlays (unless Hud_DrawMods drew them first), then the save slot or
  * deck menu over them. */
@@ -168,6 +195,7 @@ void Hud_Draw(MenuCanvas *canvas)
     mods_first.drawn = 0;
     draw_stats(canvas);
     others = bounds; /* the statistics' */
+    stats_box.x = bounds.x; stats_box.y = bounds.y; stats_box.w = bounds.w; stats_box.h = bounds.h;
     if (mods_drawn) cover_mods(mods_first.x, mods_first.y, mods_first.w, mods_first.h);
     if (!(hidden & MEMORIES_HUD_FUSION_HELPER)) {
         FusionHelper_Draw(canvas, &x, &y, &w, &h);
@@ -183,6 +211,8 @@ void Hud_Draw(MenuCanvas *canvas)
     }
     TitleScreen_Draw(canvas, &x, &y, &w, &h);
     cover(x, y, w, h);
+    draw_parted(canvas, &x, &y, &w, &h);
+    cover(x, y, w, h);
     if (!mods_drawn) {
         Mods_DrawOverlay(canvas, Menu_Scale(), Menu_DrawTextScaled, Menu_TextWidthScaled, &x, &y, &w, &h);
         cover_mods(x, y, w, h);
@@ -190,6 +220,12 @@ void Hud_Draw(MenuCanvas *canvas)
     SaveMenu_Draw(canvas, &x, &y, &w, &h);
     if (!w || !h) DeckMenu_Draw(canvas, &x, &y, &w, &h);
     cover(x, y, w, h);
+}
+
+static unsigned parted_signature(void)
+{
+    unsigned frame;
+    return Recorder_ReplayState(&frame) == 2 ? frame * 2u + 1u : 0;
 }
 
 static unsigned stats_signature(void)
@@ -208,7 +244,7 @@ unsigned Hud_OtherSignature(void)
            (hidden & MEMORIES_HUD_FUSION_HELPER ? 0 : FusionHelper_Signature()) * 16777619u ^
            (hidden & MEMORIES_HUD_RANK ? 0 : RankMeter_Signature()) * 3266489917u ^ hidden * 2654435741u ^
            (hidden & MEMORIES_HUD_FREE_DUEL_PROGRESS ? 0 : FreeDuelProgress_Signature()) * 2654435789u ^
-           TitleScreen_Signature() * 2166136261u;
+           TitleScreen_Signature() * 2166136261u ^ parted_signature() * 2654435723u;
 }
 
 unsigned Hud_ModsSignature(void)

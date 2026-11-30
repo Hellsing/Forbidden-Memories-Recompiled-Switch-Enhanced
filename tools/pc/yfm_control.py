@@ -305,9 +305,16 @@ class Game:
 
     def _stopped(self, reply: str) -> dict[str, object]:
         fields = reply.split()
-        values = {}
-        for key, value in zip(fields[0::2], fields[1::2]):
+        values: dict[str, object] = {}
+        at = 0
+        while at + 1 < len(fields):
+            key, value = fields[at], fields[at + 1]
+            at += 2
             values[key] = int(value, 16) if key == "build" else int(value) if value.isdigit() else value
+            # `replay parted <frame>` is the one field with two words: where the play parted from its recording.
+            if key == "replay" and value == "parted" and at < len(fields) and fields[at].isdigit():
+                values["replay_frame"] = int(fields[at])
+                at += 1
         self.frame, self.vblank = values["frame"], values["vblank"]
         return values
 
@@ -319,7 +326,8 @@ class Game:
         return self._stopped(self.command(f"step {int(vblanks)}"))
 
     def info(self) -> dict[str, int]:
-        """{"frame", "vblank", "mode" (the raw byte), "build"}."""
+        """{"frame", "vblank", "mode" (the raw byte), "build", "jumps", "clock", and "replay": "none", "playing" or
+        "parted" (with "replay_frame", the frame it parted at: a replay playing against its recording)}."""
         return self._stopped(self.command("info"))
 
     def mode(self) -> int:

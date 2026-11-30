@@ -306,9 +306,13 @@ build with the old combination; the eight smoke cases unchanged.
     carry the random seed (chunk `rng`, which this check found missing), a
     pack bought from a state twice, loaded in place, deals the same cards.
     A state saved during the opening movie did not resume pixel-exact.
-  - `info`: `ok frame F vblank V mode M build B jumps J clock C` (M the raw
+  - `info`: `ok frame F vblank V mode M build B jumps J clock C replay R` (M the raw
     mode byte `D_8009B26C`, B the build id in hex, J the jumps taken so far,
-    step 6, and C `virtual` or `real`, the clock running).
+    step 6, C `virtual` or `real`, the clock running, and R, last, `none`, `playing`
+    or `parted <frame>`: a replay in play, and the frame of its own count at which it
+    first parted from its recording, notes/replays.md, "Out of step". `parted` is the
+    only value with a second word: a client that reads pairs of words, as `yfm_control.py`
+    did, reads that one by name (`replay` and `replay_frame` in `Game.info()`)).
   - `quit`: `ok`, then the game ends as when its window is closed (exit 0).
   - `jump TARGET [OPPONENT [DECK]]` (step 6): `ok` once accepted (or `err`
     with why: an unknown screen, a duel without a duelist, a deck without a
@@ -366,9 +370,17 @@ replay can begin at a state.
   reads the played bits too (`Mods_PadSource`): it used to read the
   keyboard directly, so the hand camera's L1 was lost in a play. It now
   also sees a control client's bits, which it did not.
-- **Not recorded:** host actions (F5/F7, the deck slots on F6, the menus,
-  Esc), and a `load` through the channel (the indices would jump back): a
-  replay that needs those is a scripted one.
+- **Not recorded:** host actions (F5/F7, the menus, Esc), and a `load`
+  through the channel (the indices would jump back): a replay that needs
+  those is a scripted one.
+- **The deck slots and a game setting are recorded** (`A <index> <frame>
+  deck-slots`, `P <index> <frame> <key>=<value>`, notes/replays.md, "Host
+  actions in the file"): asked for between two safe points, written and done at
+  the next one, after its frame hash, and done again by a play at the same
+  point (written again when the play is recorded too, `--update` keeps them;
+  `replay.py parse` lists them and the check does not compare them). A plain
+  recording with `MEMORIES_RECORD` has them too, and `MEMORIES_DECKS_AT`
+  is the test's F6 through the same request.
 - **The client's `jump` and `poke` are recorded** (`C <index> <frame>
   <line>`, the command as sent), once the game has taken them, at the safe
   point where the client stopped; a play does them again at the same point,

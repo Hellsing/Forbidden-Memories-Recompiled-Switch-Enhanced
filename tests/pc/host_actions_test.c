@@ -57,6 +57,8 @@ int Recorder_Stop(void)
     return 0;
 }
 void Recorder_HostAction(const char *what) { broke = what; }
+static int deck_asked;
+void Recorder_DeckSlots(void) { deck_asked++; } /* recorder.h: F6 goes through the recorder, which holds it or opens the slots */
 static int notices;
 static void (*notice_answer)(int, int *);
 void Menu_ShowNotice(const char *title, const char *text, const char *const *buttons, int count, int focus,
@@ -140,7 +142,9 @@ int main(void)
     run(CTRL_HOST_HUD);
     assert(settings[SET_SHOW_HUD] == 0);
     run(CTRL_HOST_DECK_SLOTS);
-    assert(deck == 1 && broke && !strcmp(broke, "The deck slots"));
+    /* F6 is no host action that ends a recording any more: the recorder is asked, and it opens the list (at its next
+     * safe point while recording, with an A line). */
+    assert(deck_asked == 1 && !deck && broke && !strcmp(broke, "Load state"));
     /* Record replay starts a recording, or stops the one running. */
     run(CTRL_HOST_RECORD_REPLAY);
     assert(starts == 1 && !stops);

@@ -212,6 +212,82 @@ static void named_overlay(const char *player)
     Settings_Load();
 }
 
+static int asked, asked_id, asked_value, answer;
+
+static int hold(SettingId id, int value)
+{
+    asked++;
+    asked_id = (int)id;
+    asked_value = value;
+    return answer;
+}
+
+/* A recording's hold on a change (settings.h, Settings_Hold): asked after the clamp, before the value or the
+ * observers change; the player's choice is in what a save writes at once; Settings_SetNow makes it later; an
+ * overridden setting is never asked. Run after overrides(), which registered the observer. */
+static void holding(const char *path)
+{
+    int mark, start;
+    Settings_Hold(hold);
+    told = 0;
+    answer = 1;
+    Settings_Set(SET_CARD_BROWSE, 7);   /* clamps to 1 */
+    mark = asked;
+    assert(asked_id == SET_CARD_BROWSE && asked_value == 1);
+    assert(Settings_Get(SET_CARD_BROWSE) == 0 && !told);   /* held: the value and the observers wait */
+    assert(Settings_GetPending(SET_CARD_BROWSE) == 1);     /* what a menu row shows and steps from */
+    assert(Settings_Save() && contains(path, "card_browse=1\n"));   /* the player's choice is saved at once */
+    /* A second toggle, which the menu makes from the pending value, undoes the first (read from Settings_Get it asked for the
+     * same value again and the row stayed unticked). */
+    Settings_Set(SET_CARD_BROWSE, !Settings_GetPending(SET_CARD_BROWSE));
+    assert(asked == mark + 1 && asked_value == 0 && Settings_GetPending(SET_CARD_BROWSE) == 0 && Settings_Get(SET_CARD_BROWSE) == 0);
+    Settings_Set(SET_CARD_BROWSE, !Settings_GetPending(SET_CARD_BROWSE));
+    assert(Settings_GetPending(SET_CARD_BROWSE) == 1);
+    /* Two slider steps while one is held are two steps, not one. */
+    start = Settings_Get(SET_CARD_DROPS);
+    Settings_Set(SET_CARD_DROPS, Settings_GetPending(SET_CARD_DROPS) + 5);
+    Settings_Set(SET_CARD_DROPS, Settings_GetPending(SET_CARD_DROPS) + 5);
+    assert(Settings_GetPending(SET_CARD_DROPS) == start + 10 && Settings_Get(SET_CARD_DROPS) == start && !told);
+    Settings_SetNow(SET_CARD_DROPS, start + 10);
+    assert(Settings_Get(SET_CARD_DROPS) == start + 10 && Settings_GetPending(SET_CARD_DROPS) == start + 10 && told == 1);
+    Settings_SetNow(SET_CARD_DROPS, start);   /* back, for what follows */
+    assert(Settings_Get(SET_CARD_DROPS) == start && told == 2);
+    Settings_SetNow(SET_CARD_BROWSE, 1);
+    assert(Settings_Get(SET_CARD_BROWSE) == 1 && Settings_GetPending(SET_CARD_BROWSE) == 1 && told == 3 &&
+           told_id == SET_CARD_BROWSE && told_value == 1);
+    mark = asked;   /* SetNow does not ask */
+    Settings_SetNow(SET_CARD_BROWSE, 1);
+    assert(asked == mark);
+    answer = 0;   /* asked and refused: applied as ever */
+    Settings_Set(SET_CARD_BROWSE, 0);
+    assert(asked == mark + 1 && Settings_Get(SET_CARD_BROWSE) == 0 && Settings_GetPending(SET_CARD_BROWSE) == 0 && told == 4);
+    /* A setting under a replay's override is not asked: the player's choice is stored, the replay's is not changed. */
+    answer = 1;
+    mark = asked;
+    Settings_Override(SET_CARD_BROWSE, 1);
+    told = 0;
+    Settings_Set(SET_CARD_BROWSE, 0);
+    assert(asked == mark && Settings_Get(SET_CARD_BROWSE) == 1 && !told);
+    assert(Settings_Save() && contains(path, "card_browse=0\n"));
+    Settings_SetNow(SET_CARD_BROWSE, 1);   /* the player's value is what is stored, the replay's what is read */
+    assert(Settings_Get(SET_CARD_BROWSE) == 1 && Settings_Save() && contains(path, "card_browse=1\n"));
+    Settings_SetNow(SET_CARD_BROWSE, 0);
+    assert(Settings_DropOverrides() == 1 && Settings_Get(SET_CARD_BROWSE) == 0);
+    /* A reload forgets what was held (the values it was to change are the file's again). The file holds the other value, so
+     * that a pending value that survived the load would show. */
+    assert(Settings_Save() && contains(path, "card_browse=0\n"));
+    Settings_Set(SET_CARD_BROWSE, 1);
+    assert(Settings_GetPending(SET_CARD_BROWSE) == 1 && Settings_Get(SET_CARD_BROWSE) == 0);
+    Settings_Load();
+    assert(Settings_Get(SET_CARD_BROWSE) == 0 && Settings_GetPending(SET_CARD_BROWSE) == 0);
+    mark = asked;
+    Settings_Hold(NULL);
+    Settings_Set(SET_CARD_BROWSE, 1);   /* nobody to ask */
+    assert(Settings_Get(SET_CARD_BROWSE) == 1 && asked == mark);
+    Settings_Set(SET_CARD_BROWSE, 0);
+    assert(Settings_Save());
+}
+
 int main(void)
 {
     char directory[SCRATCH_MAX], path[SCRATCH_MAX + 16];
@@ -327,6 +403,7 @@ int main(void)
     assert(Settings_Get(SET_MASTER_VOLUME) != 99 && !contains(path, "bad="));
     assert(!*Settings_LastError() && !Settings_TakeNewError());
     overrides(path);
+    holding(path);
     named_overlay(path);
     unlink(path);
     assert(!setenv("MEMORIES_SETTINGS", "/dev/null/settings", 1));

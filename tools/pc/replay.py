@@ -10,7 +10,10 @@ files in a zip (.yfmreplay, to pass around):
                     "recording": "recording.txt", "script": "scenario.py"}
     recording.txt  recorded: MEMORIES_RECORD's lines (src/pc/debug/recorder.h): the
                    pad bits per VBlank, a frame hash at every safe point (H), save
-                   states (S) and the end (E)
+                   states (S), the host actions a player's recording holds (A: the
+                   deck slots, P: a game setting changed; both done again by the
+                   play, which writes them again, and neither part of the check)
+                   and the end (E)
     scenario.py    scripted: run(game, out) on tools/pc/yfm_control.py; its
                    assertions are the verdict, so it survives timing changes
     progress/      a player's replay (Game > Record replay, notes/replays.md): the
@@ -123,7 +126,7 @@ def write_replay(out: Path, meta: dict, files: dict[str, Path | str]) -> None:
 # Recordings (recorder.h's lines).
 
 def parse(path: Path) -> dict:
-    result = {"I": [], "H": {}, "S": {}, "F": {}, "E": None, "start": "boot", "build": None}
+    result = {"I": [], "H": {}, "S": {}, "F": {}, "A": [], "P": [], "E": None, "start": "boot", "build": None}
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         kind, _, rest = line.partition(" ")
         if kind == "I":
@@ -134,6 +137,8 @@ def parse(path: Path) -> dict:
         elif kind == "S":
             index, frame, state = rest.split(" ", 2)
             result["S"][int(index)] = (int(frame), state)
+        elif kind in ("A", "P"):
+            result[kind].append(line)   # the host actions: kept, never compared (the frames they change are)
         elif kind == "F":
             key, _, value = rest.partition(": ")
             result["F"][key] = value

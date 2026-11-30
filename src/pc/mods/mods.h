@@ -536,6 +536,15 @@ int Mods_ReplayChanged(void);
 int Mods_ReplayDifferences(char *out, size_t size);
 unsigned Mods_ReplayHash(int mod);
 int Mods_LookOnly(int mod);
+/* Mods_HasPictures: the manifest names `textures` or `assets`. Mods_ReplayPictures: the recording said the mod it names
+ * has them (`F mod-pictures:`). Mods_ReplayPicturesDiffer: once the mods are loaded, whether this game's texture packs and
+ * named images are not the recording's (their ids in `out`): the frame hashes of such a play are not the recording's
+ * (the out-of-step check, recorder.c). Mods_ReplayPicturesLine: the ids of the active mods that have them, a space
+ * apart, as Mods_ReplaySetLine writes. */
+int Mods_HasPictures(int mod);
+void Mods_ReplayPictures(const char *id);
+int Mods_ReplayPicturesDiffer(char *out, size_t size);
+size_t Mods_ReplayPicturesLine(char *out, size_t size);
 unsigned Mods_DataHash(int mod);
 /* The `F mod-set:`, `F data-signatures:` and `F mod-settings:` words of a recording (replay_file.h), a '\n' apart
  * if they have to be told: written in `out` like snprintf, the length they need without the NUL. */

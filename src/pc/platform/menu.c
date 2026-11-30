@@ -1626,12 +1626,12 @@ static int item_state(const Item *item)
     if (item->id == ACT_PAUSE) return Platform_ClockRate() == 0;
     if (item->id == RADIO_STATE_SLOT) return Platform_StateSlot() == item->value;
     if (item->id == CHECK_TRACE) return Log_Enabled((LogChannel)item->value);
-    if (item->setting >= 0 && item->kind == ITEM_CHECK) return Settings_Get(item->setting) != 0;
+    if (item->setting >= 0 && item->kind == ITEM_CHECK) return Settings_GetPending(item->setting) != 0;
     if (item->setting == SET_INTERNAL_SCALE && item->kind == ITEM_RADIO) {
         int scale = Settings_Get(item->setting); /* the one that runs, when the saved one did not fit */
         return (scale > scale_ceiling ? scale_ceiling : scale) == item->value;
     }
-    if (item->setting >= 0 && item->kind == ITEM_RADIO) return Settings_Get(item->setting) == item->value;
+    if (item->setting >= 0 && item->kind == ITEM_RADIO) return Settings_GetPending(item->setting) == item->value;
     return 0;
 }
 
@@ -2000,31 +2000,17 @@ void Menu_Draw(MenuCanvas *into)
 
 /* --- behaviour ------------------------------------------------------- */
 
-/* What a recording must end for when a setting is about to become `value` (Recorder_HostAction's words), or
- * NULL. The cheats' and the game's and picture's settings change what the guest computes or reads (settings.h,
- * Settings_InReplay), and a change in the middle is not in the file: the recording ends just before it. A
- * click that changes nothing does not. */
-static const char *setting_breaker(SettingId id, int value)
-{
-    static char what[64];
-    if (id < 0 || !Settings_InReplay(id)) return NULL;
-    if (id == SET_LANGUAGE) return NULL; /* taken up at the next launch: nothing in this run changes (choose_language) */
-    if (id == SET_CHEAT_LIFE_POINTS || id == SET_CHEAT_SHOW_HAND || id == SET_CHEAT_FREE_SPENDING) return "A cheat";
-    if (Settings_Get(id) == value) return NULL;
-    snprintf(what, sizeof(what), "A game setting (%s)", Settings_Key(id));
-    return what;
-}
-
+/* A change of a setting that is in a replay (the cheats', the game's and the picture's: settings.h, Settings_InReplay)
+ * is not a host action that ends a recording: Settings_Set hands it to the recorder (Settings_Hold), which holds it
+ * for its next safe point and writes it there as a P line, so that a play changes it at the same place. Here
+ * is only what takes a setting to its value. */
 /* A slider that is off (Card drops while a mod locks it) keeps the
  * player's value as it is, whichever way it is reached. */
 static void set_slider(const Item *item, int value)
 {
-    const char *breaker;
     int minimum = Settings_Min(item->setting), maximum = Settings_Max(item->setting);
     if (item_off(item)) return;
-    /* As Settings_Set will clamp it: a slider nudged at its end changes nothing and ends no recording. */
     value = value < minimum ? minimum : value > maximum ? maximum : value;
-    if ((breaker = setting_breaker(item->setting, value)) != NULL) Recorder_HostAction(breaker);
     Settings_Set(item->setting, value);
 }
 
@@ -2205,13 +2191,9 @@ static const char *replay_breaker(const Item *item)
     case ACT_LOAD_STATE: return "Load state";
     case ACT_GIVE_CARDS: case ACT_UNLOCK_FREE_DUELISTS: case ACT_SET_STARCHIPS: return "A cheat";
     case ACT_JUMP: case MENU_ITEM_TITLE: case MENU_ITEM_RESTART: return "Jump to";
-    case MENU_ITEM_DECKS: return "The deck slots";
     default: break;
     }
-    /* A game or picture setting (settings.h, Settings_InReplay), or a cheat's: a change is not part of a replay. */
-    if (item->setting >= 0 && item->kind == ITEM_CHECK) return setting_breaker(item->setting, !Settings_Get(item->setting));
-    if (item->setting >= 0 && item->kind == ITEM_RADIO) return setting_breaker(item->setting, item->value);
-    if (item->setting >= 0) return setting_breaker(item->setting, Settings_Get(item->setting)); /* the cheats, any row */
+    /* The deck slots and the settings a replay carries are in the file (recorder.h); the rest of the rows are not host actions. */
     return NULL;
 }
 
@@ -2382,7 +2364,7 @@ static void activate(const Item *item, int *quit)
         break;
     }
     case MENU_ITEM_RESTART: TitleJump_Confirm(); break;
-    case MENU_ITEM_DECKS: DeckMenu_Request(); break;
+    case MENU_ITEM_DECKS: Recorder_DeckSlots(); break; /* a recording holds it for its next safe point; a play ignores it */
     case ACT_RELOAD_SETTINGS:
         /* The file may hold other game settings than the ones the recording started with. A play keeps the
          * replay's (Settings_Load lays them over again). */
@@ -2414,7 +2396,7 @@ static void activate(const Item *item, int *quit)
     case CHECK_TRACE: Log_Enable((LogChannel)item->value, !Log_Enabled((LogChannel)item->value)); break;
     default:
         if (item->setting >= 0 && item->kind == ITEM_CHECK) {
-            Settings_Set(item->setting, !Settings_Get(item->setting));
+            Settings_Set(item->setting, !Settings_GetPending(item->setting));
         } else if (item->setting >= 0 && item->kind == ITEM_RADIO) {
             Settings_Set(item->setting, item->value);
         }
@@ -2499,7 +2481,7 @@ static void update_card_drops_item(void)
 static int slider_value(const Item *item)
 {
     if (item->setting == SET_CARD_DROPS && card_drops_lock) return card_drops_lock;
-    return Settings_Get(item->setting);
+    return Settings_GetPending(item->setting);
 }
 
 static void update_shortcuts(void)
@@ -2592,7 +2574,7 @@ int Menu_Event(const MenuEvent *event, int *quit)
             if (full > h) slider_geometry(level, index, &sx, &middle);
             if (item->kind == ITEM_SLIDER && !item_off(item) &&
                 (full <= h || (item_at(level, event->x, event->y) == index && event->x >= sx))) {
-                set_slider(item, Settings_Get(item->setting) + slider_step(item) * event->wheel);
+                set_slider(item, Settings_GetPending(item->setting) + slider_step(item) * event->wheel);
                 Settings_Save();
                 return 1;
             }
@@ -2681,7 +2663,7 @@ int Menu_Event(const MenuEvent *event, int *quit)
                 /* The pointer can rest on a slider that is off: the key
                  * does nothing there. */
                 if (!item_off(item)) {
-                    set_slider(item, Settings_Get(item->setting) + (event->key == MENU_KEY_RIGHT ? 1 : -1) * slider_step(item));
+                    set_slider(item, Settings_GetPending(item->setting) + (event->key == MENU_KEY_RIGHT ? 1 : -1) * slider_step(item));
                     Settings_Save();
                 }
             } else if (event->key == MENU_KEY_RIGHT && item && item->kind == ITEM_SUBMENU) {

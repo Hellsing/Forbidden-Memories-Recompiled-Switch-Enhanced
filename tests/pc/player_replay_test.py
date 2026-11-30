@@ -62,8 +62,8 @@ Headless, on the virtual clock, with SDL's dummy sound:
      were, and the same pads on the viewer's settings are another game. A host
      action that ends the play gives the viewer's settings back, with no
      restart.
- 10. A game setting changed while recording ends the recording, with the
-     notice; the volume does not.
+ 10. A game or picture setting changed while recording does not end it: it is a `P` line (19); the volume
+     writes nothing.
  11. audio_interpolation (a host setting) recorded at 0 and played at 1 gives
      every frame and the RAM at every checkpoint the same.
  12. The markers are taken in Recorder_Prepare with their rules: 100 s old is
@@ -88,6 +88,19 @@ Headless, on the virtual clock, with SDL's dummy sound:
  18. A texture pack is not look-only: the repo's x64-gate-textures duel replay has other guest RAM, not only other
      frame hashes, with the pack and without it. What an earlier play left in the replay's mod-data is gone at the
      next start, and after a play stops the saves and mod data are the replay's own copy, which the notice says is lost.
+
+ 19. Host actions in the file (notes/replays.md): Card drops, Use deck slots, the Japanese buttons and the aspect
+     changed in the middle of a recording from boot are four `P` lines and no end; the play makes them at the same
+     points, frame for frame (the card shop's menu has no DECK SLOTS entry after the change), leaves the viewer's
+     settings.txt as it was and writes the lines again, and the same file without them parts. F6 at the Free Duel
+     screen (MEMORIES_DECKS_AT, through the recorder's request) is an `A` line, the list opens at its point in the
+     play, the viewer's own request is dropped, and without the line the play parts.
+ 20. Out of step: a play of an unchanged file says no word and "N frames checked: all as recorded"; one H line
+     changed gives exactly one `out of step` line at that frame, `info` says `replay playing` before and
+     `replay parted <frame>` after, and the play goes on to its end; MEMORIES_REPLAY_CHECK_EVERY=4 finds a line
+     changed at a sampled frame there, does not look at one changed at another (and says how many it skipped), and
+     finds a difference that stays at the next sampled frame. A play without the texture packs or images the
+     recording had compares no hash and says why.
 
 What this does not cover. MEMORIES_PLAY is the environment's way into the
 same unpack, progress folder and playback that File > Play replay... reaches
@@ -368,7 +381,7 @@ def settings_whole(lines: list[str], meta: dict) -> None:
 
 def record_from_boot_item(work: Path, tag: str = "boot-item", game_settings: dict | None = None,
                           presses: str = "700:0008,706:0000,800:4000,806:0000,950:4000,956:0000",
-                          frames: int = 1500, prepare=None) -> Path:
+                          frames: int = 1500, prepare=None, env: dict | None = None) -> Path:
     """The control channel's `record_boot`, from a game that is well into its run, with `game_settings` (by
     key) in the player's settings.txt: the restarted game reads them and records them, pressing `presses`
     until frame `frames`."""
@@ -384,7 +397,7 @@ def record_from_boot_item(work: Path, tag: str = "boot-item", game_settings: dic
                                                       "MEMORIES_USER_DIR": str(user),
                                                       "MEMORIES_DUMP_FRAME": str(frames),
                                                       "MEMORIES_DUMP_PATH": str(work / f"{tag}.ppm"),
-                                                      "SDL_AUDIODRIVER": "dummy"},
+                                                      "SDL_AUDIODRIVER": "dummy", **(env or {})},
                             settings={"mod.3d-monsters": 0, "mod.hand-camera": 0, **(game_settings or {})})
     try:
         game.wait_until(lambda g: g.info()["frame"] >= 1000, 3000, what="frame 1000")
@@ -467,6 +480,7 @@ def record_at_run_time(work: Path) -> Path:
         else:
             raise AssertionError("the recording never started")
         assert "clock virtual" in game.command("info")
+        assert game.command("info").endswith(" replay none"), game.command("info")   # the replay's state is last: a recording plays nothing
         try:
             game.command(f"record {work / 'second.yfmreplay'}")
             raise AssertionError("a second recording was started")
@@ -686,6 +700,9 @@ def refuse_damaged_state(work: Path, file: Path) -> None:
     # The play that did not start gives the settings it had laid over the viewer's back.
     assert "the replay is over: the player's own game settings are back (16)" in text, "a refused start kept them"
     assert not any(line.startswith("H ") for line in played.read_text().splitlines()), "it played anyway"
+    # A check that never ran says so, and does not claim "0 frames checked: all as recorded".
+    assert "all as recorded" not in text and "the frame hashes were not compared: no frame of the replay was played" in text, \
+        "a play that never began reported on its check"
     print("player_replay_test: a replay whose start state does not load is stopped")
 
 
@@ -783,13 +800,16 @@ def replay_stop_gives_the_settings_back(work: Path, file: Path) -> None:
     print("player_replay_test: a play ended by a host action gave the viewer's settings back")
 
 
-def setting_change_ends_the_recording(work: Path) -> None:
-    """A game setting changed while recording is not in the file, so the recording ends before it, with the
-    notice (Recorder_HostAction); a host's setting (the volume) is not the game's and changes nothing. The
-    menu has no window to click in a headless run, so MEMORIES_REPLAY_SET_AT=<VBlank>:<key>=<value> sets it at
-    the first safe point from that VBlank of the recording, as the menu would between two frames."""
-    for key, value, ends in (("card_drops", 7, True), ("jp_buttons", 1, True), ("aspect", 2, True),
-                             ("master_volume", 50, False)):
+def setting_change_is_recorded(work: Path) -> None:
+    """A game or picture setting changed while recording is in the file (a `P` line, written at the next safe
+    point, where the value is made: settings_are_in_the_replay) and does not end the recording, the cheats' included;
+    a host's setting (the volume) is not the game's and writes nothing. The menu has no window to click in a
+    headless run, so MEMORIES_REPLAY_SET_AT=<VBlank>:<key>=<value> sets it at the first safe point from that VBlank of
+    the recording, as the menu would between two frames. Language takes effect at the next launch and is no P line (the
+    settings_follow_the_replay test has it recorded); the one-shot cheats and Reload settings, which are menu rows,
+    still end a recording (a host action: the control channel's `load` is the headless one, in stop_at_once)."""
+    for key, value, ends in (("card_drops", 7, False), ("jp_buttons", 1, False), ("aspect", 2, False),
+                             ("cheat_free_spending", 1, False), ("master_volume", 50, False), ("language", 2, False)):
         file = work / f"set-{key}.yfmreplay"
         game = yfm_control.Game(EXE, out=work / f"set-{key}", env={"MEMORIES_USER_DIR": str(work / f"set-{key}-user"),
                                                                   "SDL_AUDIODRIVER": "dummy",
@@ -814,13 +834,24 @@ def setting_change_ends_the_recording(work: Path) -> None:
         log = (work / f"set-{key}" / "game.log").read_text(encoding="utf-8", errors="replace")
         lines = whole_replay(file)
         length = int(lines[-1].split()[1])
-        if ends:
-            assert f"A game setting ({key}) is not part of a replay" in log, f"{key}: no notice; see {work / f'set-{key}'}"
-            assert 60 <= length < 100, f"{key}: the recording ends at VBlank {length}, not where the setting changed"
+        assert "is not part of a replay" not in log, f"{key}: a setting ended the recording"
+        assert length >= 140, f"{key}: the recording is {length} VBlanks"
+        p_lines = [line for line in lines if line.startswith("P ")]
+        if key in ("master_volume", "language"):
+            # The volume is the host's; the language takes effect at the next launch: neither is a P line, neither ends it.
+            assert not p_lines, f"{key} wrote a P line: {p_lines}"
         else:
-            assert "is not part of a replay" not in log, f"{key}: a host setting ended the recording"
-            assert length >= 140, f"{key}: the recording is {length} VBlanks"
-    print("player_replay_test: a game setting changed mid-recording ends the recording; the volume does not")
+            assert len(p_lines) == 1 and p_lines[0].split()[3] == f"{key}={value}" and int(p_lines[0].split()[1]) >= 60, p_lines
+            # A P line in a replay from a start state (this one is) plays back as recorded, and the play that is recorded too
+            # writes it again at the same point.
+            played = work / f"set-{key}-played.txt"
+            out = run_game(environment(work / f"set-{key}-viewer", MEMORIES_PLAY=str(file), MEMORIES_RECORD=str(played)),
+                           work / f"set-{key}-play.log")
+            assert "out of step" not in out, f"{key}: the play of a file with its P line parted"
+            assert [line for line in played.read_text(encoding="utf-8").splitlines() if line.startswith("P ")] == p_lines, key
+            checked(file, played, f"{key} changed mid-recording, from a state, played back")
+    print("player_replay_test: a game or picture setting changed mid-recording is a P line and does not end the recording; "
+          "the volume and the language write nothing")
 
 
 def audio_interpolation_is_the_viewers(work: Path) -> None:
@@ -1156,6 +1187,17 @@ def look_only_mods_are_not_compared(work: Path, fixtures: Path) -> None:
     out = run_game(environment(work / "picture-bare", settings_for(), MEMORIES_PLAY=str(pictured), MEMORIES_RECORD=str(played)),
                    work / "picture-bare.log")
     assert sorted(re.findall(r"mod (\S+) 1\.0: recorded, not installed here", "\n".join(differs(out)))) == sorted(counted), differs(out)
+    # The recording names the mods that paint over the pictures, so that a play that lacks them knows why its frame hashes are
+    # not the recording's: it compares none (out of step, recorder.c) and says so, whatever the pack did to the frames.
+    assert sorted(facts(recording_lines(pictured), "mod-pictures")["mod-pictures"].split()) == sorted(counted), facts(recording_lines(pictured), "mod-pictures")
+    assert "mod-pictures" not in facts(recording_lines(with_look), "mod-pictures"), "a look-only mod was listed as one that paints over the pictures"
+    assert "out of step" not in out and "Replay out of step" not in out, "a play without the texture pack was told to be out of step"
+    assert re.search(r"the frame hashes are not compared: this game's texture packs or images are not the recording's \(([^)]*)\)", out), \
+        "the log does not say why no hash was compared"
+    assert "frames checked" not in out, out[-400:]
+    if "x64-gate-textures" in counted:
+        # Without the skip the hashes really differ (the pack recolours the screens), so the check would have cried at once.
+        assert not replay.check(replay.Replay(pictured), played), "the frames of a play without the pack are the recording's: no control"
     print(f"player_replay_test: a look-only mod (audio-replace) on in one run and off in the other: no difference, same frames; "
           f"{' and '.join(counted)} count")
 
@@ -1347,6 +1389,369 @@ def a_file_from_before_the_mod_lines_plays(work: Path, file: Path) -> None:
     print("player_replay_test: a file from before the mod lines plays with its F mods ids and nothing compared")
 
 
+def hashes_of(file: Path) -> list[tuple[int, int, str]]:
+    """The recording's H lines of a .yfmreplay: (VBlank, frame, hash)."""
+    return [(int(line.split()[1]), int(line.split()[2]), line.split()[3])
+            for line in recording_lines(file) if line.startswith("H ")]
+
+
+def with_hashes_changed(file: Path, out: Path, which) -> Path:
+    """The same .yfmreplay with the hash of every H line whose frame `which` accepts turned into another one."""
+    def change(data: bytes) -> bytes:
+        lines = data.decode().split("\n")
+        for at, line in enumerate(lines):
+            if line.startswith("H "):
+                _, index, frame, value = line.split()
+                if which(int(frame)):
+                    lines[at] = f"H {index} {frame} {int(value, 16) ^ 1:016x}"
+        return "\n".join(lines).encode()
+    return altered(file, out, "recording.txt", change)
+
+
+OUT_OF_STEP = re.compile(r"replay: out of step at VBlank (\d+) frame (\d+): recorded ([0-9a-f]{16}), got ([0-9a-f]{16})")
+CHECKED = re.compile(r"replay: (\d+) frames checked: (all as recorded|first difference at frame (\d+))")
+
+
+def play_the_check(work: Path, file: Path, tag: str, **extra: str) -> str:
+    return run_game(environment(work / f"{tag}-user", MEMORIES_PLAY=str(file), **extra), work / f"{tag}.log")
+
+
+def out_of_step_is_told_once(work: Path, file: Path) -> None:
+    """The game tells the player, once, when a play of a player's replay no longer matches its recording (Recorder_Point,
+    recorder.c). `file` is recorded from boot. Played as it is: no out-of-step line, and the end says every frame that has an
+    H line was checked and was as recorded. With one H line changed (altered(), the file's own hashes are the ones
+    that are wrong) exactly one `out of step` line, at that frame, with both hashes, and the play goes on to its end:
+    the control channel's `info` says `replay playing` before it and `replay parted <frame>` after it, at the end of the line.
+    MEMORIES_REPLAY_CHECK_EVERY=4 compares the recorded frames that are a multiple of 4 only: a line changed at one of
+    them is found there, one changed at another is not looked at (and the end says how many were skipped), and a
+    difference that stays is found at the next sampled frame. The check's cost is on the end line."""
+    hashes = hashes_of(file)
+    count = len(hashes)
+    assert count > 500, count
+    frames_seen = {}
+    for _, frame, _ in hashes:
+        frames_seen[frame] = frames_seen.get(frame, 0) + 1
+    # One H line of its own frame to change, past the opening (frame 700 is the first press), a multiple of 4 and not.
+    unique = [frame for _, frame, _ in hashes if frame_seen_once(frames_seen, frame) and frame > 760]
+    target = next(frame for frame in unique if frame % 4 == 0)
+    other = next(frame for frame in unique if frame % 4 == 1)
+
+    out = play_the_check(work, file, "oos-same")
+    assert "out of step" not in out and "Replay out of step" not in out, "an unchanged replay was told to be out of step"
+    done = CHECKED.search(out)
+    assert done and done.group(2) == "all as recorded" and int(done.group(1)) == count, (done and done.group(0), count)
+    cost = re.search(r"the check cost ([0-9.]+) ms a frame on average \((\d+) hashes made", out)
+    assert cost and int(cost.group(2)) == count, out[-500:]
+    print(f"player_replay_test: out of step: {count} frames checked, all as recorded; the check cost {cost.group(1)} ms a frame")
+
+    # A thinned file (every 7th H line kept, the shape replay.py's --update leaves): the points between have no line and are not
+    # looked at; the end counts the kept lines, and none is out of step.
+    def thin(data: bytes) -> bytes:
+        kept, lines = 0, []
+        for line in data.decode().split("\n"):
+            if line.startswith("H "):
+                kept += 1
+                if kept % 7:
+                    continue
+            lines.append(line)
+        return "\n".join(lines).encode()
+    thinned = altered(file, work / "oos-thin.yfmreplay", "recording.txt", thin)
+    out = play_the_check(work, thinned, "oos-thin")
+    done = CHECKED.search(out)
+    kept_count = len(hashes_of(thinned))
+    assert kept_count == count // 7 and "out of step" not in out, (kept_count, count, out[-300:])
+    assert done and done.group(2) == "all as recorded" and int(done.group(1)) == kept_count, (done and done.group(0), kept_count)
+    print(f"player_replay_test: out of step: a thinned file (every 7th line) plays with {kept_count} frames checked, none out of step")
+
+    changed = with_hashes_changed(file, work / "oos-one.yfmreplay", lambda frame: frame == target)
+    # The control channel's own run of the same file: `info` before, at and after the frame it parts at.
+    game = yfm_control.Game(EXE, out=work / "oos-one", env={"MEMORIES_PLAY": str(changed), "MEMORIES_USER_DIR": str(work / "oos-one-user"),
+                                                            "SDL_AUDIODRIVER": "dummy"},
+                            settings={"mod.3d-monsters": 0, "mod.hand-camera": 0})
+    try:
+        game.wait_until(lambda g: g.info()["frame"] >= target - 20, 3000, every=20, what="the frame before the difference")
+        before = game.info()
+        assert before["replay"] == "playing" and "replay_frame" not in before, before
+        assert game.command("info").endswith(" replay playing"), game.command("info")
+        game.wait_until(lambda g: g.info()["frame"] >= target + 5, 100, what="the frame after the difference")
+        after = game.info()
+        assert after["replay"] == "parted" and after["replay_frame"] == target, after
+        assert game.command("info").endswith(f" replay parted {target}"), game.command("info")
+        for _ in range(400):   # on, to the end of the recording: the game ends there and the channel closes
+            try:
+                game.step(100)
+            except (yfm_control.ControlError, OSError):   # the game ended with the recording: Windows resets the channel
+                break
+        else:
+            raise AssertionError("the play did not reach its end")
+    finally:
+        game.close()
+    log = (work / "oos-one" / "game.log").read_text(encoding="utf-8", errors="replace")
+    lines = OUT_OF_STEP.findall(log)
+    assert len(lines) == 1 and int(lines[0][1]) == target, lines
+    recorded_hash = next(value for _, frame, value in hashes_of(changed) if frame == target)
+    original_hash = next(value for _, frame, value in hashes if frame == target)
+    assert lines[0][2] == recorded_hash and lines[0][3] == original_hash != recorded_hash, (lines, recorded_hash, original_hash)
+    assert log.count("Replay out of step") == 1 and "From frame %d the game no longer matches the recording" % target in log
+    assert "the recording ends at VBlank" in log, "the play did not go on to its end"
+    done = CHECKED.search(log)
+    assert done and int(done.group(3)) == target, done and done.group(0)
+    print(f"player_replay_test: out of step: one changed H line gave one line, at frame {target}; info said parted; the play went on")
+
+    for tag, wanted, which in (("sampled", target, lambda frame: frame == target),
+                               ("unsampled", None, lambda frame: frame == other),
+                               ("persistent", None, lambda frame: frame >= other)):
+        sampled = with_hashes_changed(file, work / f"oos-{tag}.yfmreplay", which)
+        out = play_the_check(work, sampled, f"oos-{tag}", MEMORIES_REPLAY_CHECK_EVERY="4")
+        found = OUT_OF_STEP.findall(out)
+        done = CHECKED.search(out)
+        skipped = re.search(r"replay: (\d+) frames with a hash were skipped \(MEMORIES_REPLAY_CHECK_EVERY=4\)", out)
+        # Nothing is compared after a difference, so the frames skipped are those before it (a clean play: three in four).
+        assert skipped and int(skipped.group(1)) >= (count * 3 // 4 - 2 if tag == "unsampled" else 100), (tag, out[-600:])
+        if tag == "sampled":
+            assert [int(line[1]) for line in found] == [target] and int(done.group(3)) == target, (tag, found)
+        elif tag == "unsampled":
+            assert not found and done.group(2) == "all as recorded", (tag, found, done and done.group(0))
+            assert int(done.group(1)) < count // 3, "a check of every 4th frame looked at most of them"
+        else:   # it stays from `other` on: found at the next frame that is a multiple of 4
+            first = next(frame for _, frame, _ in hashes if frame >= other and frame % 4 == 0)
+            assert [int(line[1]) for line in found] == [first] and first > other, (tag, found, first, other)
+    print(f"player_replay_test: out of step, every 4th frame: found at a sampled frame ({target}), not at another ({other}, "
+          f"and the end says so), a difference that stays at the next sampled one")
+
+
+def frame_seen_once(frames_seen: dict[int, int], frame: int) -> bool:
+    return frames_seen[frame] == 1
+
+
+def deck_slots_are_in_the_replay(work: Path) -> None:
+    """F6 and Game > Deck slots, while recording, wait for the next safe point of the recording, where the line
+    `A <VBlank> <frame> deck-slots` is written and the list is opened (Recorder_DeckSlots); a play does the same at the
+    same point, from the file, and ignores the viewer's own F6 (MEMORIES_DECKS_AT is the test's F6, routed through the
+    same request). Here: a player's recording at the Free Duel screen, a forty-card deck poked in, MEMORIES_DECKS_AT
+    asking at frame 1500; the list is answered with the pad (Down, Down, Cross, Circle, Circle: the game gets none of them
+    while it is open). The recording does not end at it, its play (the viewer's own request at frame 1300, which must change
+    nothing) gives every frame as recorded and no out-of-step line, and the same file without its A line parts."""
+    file = work / "decks.yfmreplay"
+    asked = 1500
+    game = yfm_control.Game(EXE, out=work / "decks", env={"MEMORIES_USER_DIR": str(work / "decks-player"), "SDL_AUDIODRIVER": "dummy",
+                                                          "MEMORIES_DECKS_AT": str(asked)},
+                            settings={"mod.3d-monsters": 0, "mod.hand-camera": 0})
+    try:
+        game.step(900)   # the logos, the movie and the title
+        game.poke("gDuel_awPlayerDeck", struct.pack("<40H", *range(1, 41)))
+        game.poke("gLibrary_abCardChest", bytes([3]) * 722)
+        game.goto("free_duel")
+        game.step(60)
+        assert game.info()["frame"] < asked - 100, game.info()
+        start_recording(game, file)
+        started = game.info()["frame"]   # the frames of the file count from here
+        game.wait_until(lambda g: g.info()["frame"] >= asked + 30, 3000, every=10, what="the list open")
+        for _ in range(2):
+            game.press("down", hold=6, after=30)
+        game.press("cross", hold=6, after=30)   # the list uses the slot (its message says so); Free Duel would pick an opponent
+        game.press("circle", hold=6, after=30)
+        game.press("circle", hold=6, after=60)
+        game.step(300)
+        game.command("record stop")
+        game.quit()
+    finally:
+        game.close()
+    lines = whole_replay(file)
+    actions = [line for line in lines if line.startswith("A ")]
+    assert len(actions) == 1 and re.fullmatch(r"A \d+ \d+ deck-slots", actions[0]), actions
+    log = (work / "decks" / "game.log").read_text(encoding="utf-8", errors="replace")
+    assert "is not part of a replay" not in log and "Recording stopped" not in log, "F6 ended the recording"
+    asked_at = int(actions[0].split()[2])
+    assert 0 <= asked_at - (asked - started) <= 6, (actions, asked, started)   # the point after the request: its own frame or a next
+    # The play: the viewer's request of its own (a play counts its frames from its start state), long before the recorded one, is not
+    # the replay's: it is dropped, once, with a line, and the frames are as recorded.
+    played = work / "decks-played.txt"
+    out = run_game(environment(work / "decks-viewer", MEMORIES_PLAY=str(file), MEMORIES_RECORD=str(played),
+                               MEMORIES_DECKS_AT="20,60"), work / "decks-play.log")
+    assert out.count("the deck slots asked for by the viewer are ignored while a replay plays") == 1, "the viewer's request was not dropped, once"
+    assert "out of step" not in out, "the play parted from a recording that has its F6"
+    assert checked(file, played, "F6 recorded and played back") > 100
+    assert [line for line in played.read_text(encoding="utf-8").splitlines() if line.startswith("A ")] == actions, \
+        "the play did not write the A line again at the same point"
+    # Falsifiable: without the line the list never opens and the pads go to the game itself (the Cross picks an opponent).
+    stripped = altered(file, work / "decks-stripped.yfmreplay", "recording.txt",
+                       lambda data: "\n".join(line for line in data.decode().split("\n") if not line.startswith("A ")).encode())
+    out = play_the_check(work, stripped, "decks-stripped")
+    assert OUT_OF_STEP.search(out), "a replay without its A line did not part: its F6 changes no frame, so this test says nothing"
+    print(f"player_replay_test: F6 is recorded ({actions[0]}) and played back frame for frame; without the line the play parts")
+
+
+def settings_are_in_the_replay(work: Path) -> None:
+    """A game setting changed while recording (Card drops, Use deck slots, Japanese buttons and the picture's aspect here, set by
+    MEMORIES_REPLAY_SET_AT as the menu does between two frames) no longer ends the recording: it waits for the next safe
+    point (Settings_Hold), where `P <VBlank> <frame> key=value` is written and the value made, and a play does the same
+    at that point over the file's own start (Settings_Override). The play matches frame for frame (the shop's menu has no
+    DECK SLOTS entry after the change), leaves the viewer's settings.txt as it was, and writes the P lines again;
+    without them the play parts."""
+    # The campaign's opening and the first shop (settings_follow_the_replay's pads): the shop's menu has a fifth entry,
+    # DECK SLOTS, only while deck_slots is on, so that one is in the frames and a play without it parts.
+    presses = ",".join(part for part in save_timeline().split(",") if int(part.split(":")[0]) <= 7800)
+    changes = {"deck_slots": 0, "card_drops": 7, "jp_buttons": 1, "aspect": 2}
+    spec = ",".join(f"{100 + 10 * at}:{key}={value}" for at, (key, value) in enumerate(changes.items()))
+    file = record_from_boot_item(work, "p-boot", {}, presses, 8000, env={"MEMORIES_REPLAY_SET_AT": spec})
+    lines = recording_lines(file)
+    p_lines = [line for line in lines if line.startswith("P ")]
+    assert [line.split()[3] for line in p_lines] == [f"{key}={value}" for key, value in changes.items()], p_lines
+    start = settings_words(lines)
+    assert all(start[key] != str(value) for key, value in changes.items()), start   # the file starts from the settings as they were
+    log = (work / "p-boot" / "game.log").read_text(encoding="utf-8", errors="replace")
+    assert "is not part of a replay" not in log, "a game setting ended the recording"
+    # Each P line is at a safe point at or after the VBlank it was asked at, and before the next.
+    for line, at in zip(p_lines, (100 + 10 * n for n in range(len(changes)))):
+        assert int(line.split()[1]) >= at, (line, at)
+    user = work / "p-viewer"
+    played = work / "p-played.txt"
+    # The viewer's settings.txt as the game writes it, and a save that really runs during the play after the last P line
+    # (MEMORIES_REPLAY_SAVE_AT): the stored values are the viewer's, not the P lines'.
+    before = primed_settings(user, SETTINGS, work, "p-viewer")
+    env = environment(user, MEMORIES_PLAY=str(file), MEMORIES_RECORD=str(played), MEMORIES_REPLAY_SAVE_AT="500,3000")
+    settings_file = Path(env["MEMORIES_SETTINGS"])
+    settings_file.write_bytes(before)
+    out = run_game(env, work / "p-play.log")
+    assert "out of step" not in out, "a replay with its P lines parted"
+    assert out.count("the settings were saved at VBlank") == 2, "the saves the check relies on never ran (MEMORIES_REPLAY_SAVE_AT)"
+    assert settings_file.read_bytes() == before, "the play changed the viewer's settings.txt"
+    assert [line for line in played.read_text(encoding="utf-8").splitlines() if line.startswith("P ")] == p_lines, \
+        "the play did not write the P lines again"
+    assert checked(file, played, "settings changed mid-recording, played back") > 500
+    stripped = altered(file, work / "p-stripped.yfmreplay", "recording.txt",
+                       lambda data: "\n".join(line for line in data.decode().split("\n") if not line.startswith("P ")).encode())
+    out = play_the_check(work, stripped, "p-stripped")
+    assert OUT_OF_STEP.search(out), "a replay without its P lines did not part: its settings change no frame, so this test says nothing"
+    print(f"player_replay_test: {len(p_lines)} settings changed mid-recording are P lines, played back frame for frame, the viewer's "
+          f"settings.txt untouched; without them the play parts")
+
+
+def the_check_and_a_file_that_is_not_in_order(work: Path, file: Path) -> None:
+    """What the check says about the recording's own lines. H lines out of order (or a point twice) stop it with one log line,
+    no notice and an end line that says so: the cursor goes one way, and a file like that cannot be said to have been parted
+    from (replay.py, which keeps a table, does not care). A line that starts with H and is no hash is skipped, told once, and
+    the rest is compared. MEMORIES_REPLAY_CHECK_EVERY=abc is told and means every frame. The hash is made once for a play that
+    is recorded too: the cost line counts the hashes made."""
+    hashes = hashes_of(file)
+    count = len(hashes)
+
+    def swap(data: bytes) -> bytes:
+        lines = data.decode().split("\n")
+        at = [i for i, line in enumerate(lines) if line.startswith("H ")]
+        lines[at[200]], lines[at[201]] = lines[at[201]], lines[at[200]]
+        return "\n".join(lines).encode()
+
+    out = play_the_check(work, altered(file, work / "ord-swapped.yfmreplay", "recording.txt", swap), "ord-swapped")
+    assert out.count("lines are not in order (VBlank") == 1 and "out of step at" not in out, out[-400:]
+    assert "Replay out of step" not in out
+    done = re.search(r"replay: (\d+) frames checked: stopped, the recording's H lines are not in order", out)
+    assert done and 200 <= int(done.group(1)) <= 202, (done and done.group(0))   # the cursor reads one line ahead
+
+    def doubled(data: bytes) -> bytes:
+        lines = data.decode().split("\n")
+        at = [i for i, line in enumerate(lines) if line.startswith("H ")][300]
+        lines.insert(at, lines[at])   # the same point twice
+        return "\n".join(lines).encode()
+
+    out = play_the_check(work, altered(file, work / "ord-doubled.yfmreplay", "recording.txt", doubled), "ord-doubled")
+    assert out.count("lines are not in order (VBlank") == 1 and "out of step at" not in out, out[-400:]
+
+    def broken(data: bytes) -> bytes:
+        lines = data.decode().split("\n")
+        at = [i for i, line in enumerate(lines) if line.startswith("H ")]
+        lines[at[100]] = "H 12 not-a-frame"
+        lines[at[400]] = "H nonsense"
+        return "\n".join(lines).encode()
+
+    out = play_the_check(work, altered(file, work / "ord-broken.yfmreplay", "recording.txt", broken), "ord-broken")
+    assert out.count("is no frame hash: skipped (told once)") == 1 and "out of step at" not in out, out[-400:]
+    done = CHECKED.search(out)
+    assert done and done.group(2) == "all as recorded" and int(done.group(1)) == count - 2, (done and done.group(0), count)
+
+    out = play_the_check(work, file, "ord-every-abc", MEMORIES_REPLAY_CHECK_EVERY="abc")
+    assert "MEMORIES_REPLAY_CHECK_EVERY=abc is not a number" in out, out[-400:]
+    done = CHECKED.search(out)
+    assert done and int(done.group(1)) == count, (done and done.group(0))   # not off, and not every 4th: every frame
+
+    # Nothing to compare is not "all as recorded": no H line at all, every one malformed, every one sampled away.
+    def without(keep) -> "callable":
+        def change(data: bytes) -> bytes:
+            lines = data.decode().split("\n")
+            return "\n".join(keep(line) for line in lines if keep(line) is not None).encode()
+        return change
+
+    cases = (("none", without(lambda line: None if line.startswith("H ") else line), {}),
+             ("malformed", without(lambda line: "H x" if line.startswith("H ") else line), {}),
+             ("sampled", without(lambda line: None if line.startswith("H ") and line.split()[2] == "0" else line),
+              {"MEMORIES_REPLAY_CHECK_EVERY": "1000000"}))
+    for tag, change, extra in cases:
+        out = play_the_check(work, altered(file, work / f"ord-nothing-{tag}.yfmreplay", "recording.txt", change), f"ord-nothing-{tag}", **extra)
+        assert "0 frames checked: no frame had a hash to compare" in out and "all as recorded" not in out, (tag, out[-500:])
+        assert "out of step at" not in out, tag
+
+    played = work / "ord-recorded.txt"
+    out = run_game(environment(work / "ord-recorded-user", MEMORIES_PLAY=str(file), MEMORIES_RECORD=str(played)), work / "ord-recorded.log")
+    cost = re.search(r"the check cost [0-9.]+ ms a frame on average \((\d+) hashes made", out)
+    done = CHECKED.search(out)
+    # One hash a point, for the recording of the play and for the check: as many as the play wrote H lines (it may play one point
+    # more than the file has, the one the quit cut), not twice that.
+    written = sum(1 for line in played.read_text(encoding="utf-8").splitlines() if line.startswith("H "))
+    assert cost and done and int(cost.group(1)) == written and int(done.group(1)) == count and count <= written <= count + 2,         (cost and cost.group(0), count, written)
+    print(f"player_replay_test: the check: H lines out of order or twice stop it with a line, a malformed one is skipped and told "
+          f"once, a bad MEMORIES_REPLAY_CHECK_EVERY is told, and a play that is recorded too hashes {count} frames, not twice that")
+
+
+def held_settings_wait_for_the_point(work: Path) -> None:
+    """A setting changed between two safe points (MEMORIES_REPLAY_HOLD_AT, which asks from the frame hook ahead of the wait for
+    the VBlank, where the menu is served, and not from Recorder_Point) waits for the next point. A player's recording is not
+    ended by it (a value made at the click would end it: the observer), its P line is at a later VBlank than the ask, two
+    changes of one setting before a point are one line with the last value, a change and its revert are none, and a value held
+    when the recording stops is made at once, with no line (and told). The recording plays back as recorded."""
+    def record(tag: str, spec: str) -> tuple[Path, str]:
+        file = work / f"hold-{tag}.yfmreplay"
+        game = yfm_control.Game(EXE, out=work / f"hold-{tag}", env={"MEMORIES_USER_DIR": str(work / f"hold-{tag}-user"),
+                                                                    "SDL_AUDIODRIVER": "dummy", "MEMORIES_REPLAY_HOLD_AT": spec},
+                                settings={"mod.3d-monsters": 0, "mod.hand-camera": 0})
+        try:
+            game.wait_until(lambda g: g.info()["frame"] >= 600, 3000, what="frame 600")
+            start_recording(game, file)   # at the next state point: up to 400 steps after frame 600
+            started = game.info()["frame"]
+            assert started < 1050, f"the recording began at frame {started}: the asks (frames 1100 and 1160) would come first"
+            game.wait_until(lambda g: g.info()["frame"] >= 1300, 3000, every=10, what="frame 1300")
+            if "record-stop" not in spec:
+                game.command("record stop")
+            game.step(2)
+            game.quit()
+        finally:
+            game.close()
+        return file, (work / f"hold-{tag}" / "game.log").read_text(encoding="utf-8", errors="replace")
+
+    file, log = record("changes", "1100:card_drops=7,1100:card_drops=9,1160:jp_buttons=1,1160:jp_buttons=0")
+    lines = whole_replay(file)
+    p_lines = [line for line in lines if line.startswith("P ")]
+    assert "is not part of a replay" not in log and "Recording stopped" not in log, "a held setting ended the recording"
+    assert [line.split()[3] for line in p_lines] == ["card_drops=9"], p_lines
+    asked = [int(index) for index in re.findall(r"card_drops=\d asked at frame 1100, recording index (\d+)", log)]
+    assert len(asked) == 2 and int(p_lines[0].split()[1]) > max(asked), (asked, p_lines)   # made at a later VBlank than the ask
+    assert "jp_buttons=0 asked at frame 1160" in log and not any("jp_buttons" in line for line in lines if line.startswith("P ")), \
+        "a change and its revert wrote a line"
+    played = work / "hold-changes-played.txt"
+    out = run_game(environment(work / "hold-changes-viewer", MEMORIES_PLAY=str(file), MEMORIES_RECORD=str(played)), work / "hold-changes-play.log")
+    assert "out of step" not in out
+    assert [line for line in played.read_text(encoding="utf-8").splitlines() if line.startswith("P ")] == p_lines
+    checked(file, played, "settings held between two points, played back")
+
+    file, log = record("stop", "1100:deck_slots=0,1100:record-stop")
+    lines = whole_replay(file)
+    assert not any(line.startswith("P ") for line in lines), "a value held when the recording stopped was written after the end"
+    assert "deck_slots=0, asked for before the recording ended, is made at once" in log, "the held value was dropped at the stop"
+    assert "is not part of a replay" not in log
+    print("player_replay_test: a setting held between two points waits for the next one (a later VBlank than the ask), two changes "
+          "are one line, a change and its revert none, and one held when the recording stops is made at once")
+
+
 def main() -> int:
     if not EXE.is_file() or not DISC or not Path(DISC).is_file():
         print("player_replay_test: skipped (needs the game and MEMORIES_DISC)")
@@ -1356,6 +1761,11 @@ def main() -> int:
         from_boot(work)
         boot_file = record_from_boot_item(work)
         play_from_boot_item(work, boot_file)
+        out_of_step_is_told_once(work, boot_file)
+        the_check_and_a_file_that_is_not_in_order(work, boot_file)
+        held_settings_wait_for_the_point(work)
+        settings_are_in_the_replay(work)
+        deck_slots_are_in_the_replay(work)
         deck_slots_from_the_game(work)
         file = record_at_run_time(work)
         stop_at_once(work)
@@ -1366,7 +1776,7 @@ def main() -> int:
         stale_markers(work)
         settings_file = settings_follow_the_replay(work)
         replay_stop_gives_the_settings_back(work, settings_file)
-        setting_change_ends_the_recording(work)
+        setting_change_is_recorded(work)
         audio_interpolation_is_the_viewers(work)
         markers_are_taken_early(work, settings_file)
         language_not_installed(work, settings_file)

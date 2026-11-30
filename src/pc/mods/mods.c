@@ -5470,6 +5470,7 @@ typedef struct {
     unsigned hash;
     int has_hash;       /* an older file names the mods, with no hash */
     int look;           /* recorded as look-only: listed, not compared on a play from boot */
+    int pictures;       /* recorded as a texture pack or named images (`F mod-pictures:`): they move the frames' hashes */
     char version[64];
     char target[24];    /* the target its code fingerprint is of, "" for a mod with no code or an older file */
     unsigned code;
@@ -5564,6 +5565,14 @@ int Mods_ReplaySetting(const char *key, int value)
         return 1;
     }
     return 0;
+}
+
+/* The recording said (`F mod-pictures:`) that this mod it names is a texture pack or has named images. */
+void Mods_ReplayPictures(const char *id)
+{
+    int i;
+    for (i = 0; replay_held && id && i < replay_count; i++)
+        if (!strcmp(replay_mods[i].id, id)) replay_mods[i].pictures = 1;
 }
 
 /* The file's options of an installed mod, once its manifest is read: one its declaration does not allow (the range,
@@ -5711,6 +5720,56 @@ int Mods_ReplayDifferences(char *out, size_t size)
         previous = mod;
     }
     return count;
+}
+
+/* Whether the mod paints over the game's pictures: its manifest names `textures` or `assets` (a texture pack, named
+ * images). What they change is in the frames' hashes for the whole play, whatever the game computes. */
+int Mods_HasPictures(int index)
+{
+    const JsonValue *root;
+    const Mod *mod = at(index);
+    if (!mod || !mod->manifest) return 0;
+    root = Json_Root(mod->manifest);
+    return root && Json_TypeOf(root) == JSON_OBJECT && (Json_Member(root, "textures") || Json_Member(root, "assets"));
+}
+
+/* Once the mods are loaded: whether this game's texture packs and named images are not the recording's, which
+ * moves the hash of every frame it paints over (the out-of-step check compares none then: recorder.c). 1 with the
+ * ids of the mods, a space apart, in `out` (cut whole when it does not fit); else 0. A mod the recording names as
+ * one (`F mod-pictures:`) that is not here, or not on, or another hash; a mod of this kind that is on here and not in the
+ * recording. A mod that is not here and a file that does not say (from before the line): not known, so not this. */
+int Mods_ReplayPicturesDiffer(char *out, size_t size)
+{
+    int i, count = 0;
+    size_t used = 0;
+    if (out && size) out[0] = '\0';
+    for (i = 0; replay_held && i < replay_count + mod_count; i++) {
+        int mod, differs = 0;
+        if (i < replay_count) {
+            const ReplayMod *entry = &replay_mods[i];
+            mod = by_id(entry->id);
+            if (mod < 0 || mods[mod].broken) differs = entry->pictures;
+            else if (!entry->pictures && !Mods_HasPictures(mod)) continue;
+            else if (!mods[mod].active) differs = 1;
+            else if (entry->has_hash && Mods_ReplayHash(mod) != entry->hash) differs = 1;
+        } else {
+            int j;
+            mod = i - replay_count;
+            if (!mods[mod].active || !Mods_HasPictures(mod)) continue;
+            for (j = 0; j < replay_count && strcmp(replay_mods[j].id, mods[mod].id); j++) {}
+            differs = j == replay_count;
+        }
+        if (differs) {
+            const char *id = i < replay_count ? replay_mods[i].id : mods[mod].id;
+            size_t length = strlen(id);
+            count++;
+            if (out && size && used + length + 2 <= size) {
+                snprintf(out + used, size - used, "%s%s", used ? " " : "", id);
+                used += length + (used ? 1 : 0);
+            }
+        }
+    }
+    return count != 0;
 }
 
 /* Whether this mod changes nothing a replay's frames show, so that a replay made without it plays the same: no

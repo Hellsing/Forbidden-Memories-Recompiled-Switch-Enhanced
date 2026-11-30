@@ -561,6 +561,19 @@ size_t Mods_ReplaySetLine(char *out, size_t size)
     return line.needed;
 }
 
+/* The active mods that paint over the game's pictures (a texture pack, named images), by id: `F mod-pictures:`. */
+size_t Mods_ReplayPicturesLine(char *out, size_t size)
+{
+    Line line = {out, size, 0};
+    unsigned previous = 0;
+    int i;
+    if (out && size) out[0] = '\0';
+    while ((i = next_active(&previous)) >= 0) {
+        if (Mods_HasPictures(i)) line_add(&line, "%s%s", line.needed ? " " : "", Mods_Id(i));
+    }
+    return line.needed;
+}
+
 typedef struct {
     Line *line;
     int mod;
