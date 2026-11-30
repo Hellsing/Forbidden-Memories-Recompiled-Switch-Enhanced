@@ -401,7 +401,7 @@ static int list_data(const char *folder, DataFile *files, unsigned room, unsigne
             *over = 1;
             continue;
         }
-        snprintf(files[*count].name, sizeof(files[*count].name), "%s", entry->d_name);
+        snprintf(files[*count].name, sizeof(files[*count].name), "%.*s", REPLAY_DATA_NAME_MAX, entry->d_name);   /* plain_name: at most that */
         files[*count].size = (unsigned long long)info.st_size;
         files[*count].modified = (long long)info.st_mtime;
         (*count)++;
@@ -559,7 +559,7 @@ static void copy_one_mod(const char *work, const ReplayDataMod *mod, ReplayDataR
                          unsigned *files_left)
 {
     static DataFile files[REPLAY_DATA_FILES + 1];
-    char from[1300], to[1300], source[1400], target[1500];
+    char from[1300], to[1300], source[1500], target[1500];
     unsigned count, left_out, i, hash = HASH_START;
     unsigned long long total = 0;
     int over, changed = 0;
@@ -894,7 +894,7 @@ static int add_one(const char *path, const char *name, void *context)
 /* The mods' folders in the working folder, as the entries "mod-data/<id>/<name>". */
 static int add_mod_data_entries(ModsZipOut *zip, const char *work, char *why, size_t why_size)
 {
-    char folder[1200], inner[1400], prefix[300];
+    char folder[1200], inner[1500], prefix[300];
     DIR *listing;
     struct dirent *entry;
     int ok = 1;

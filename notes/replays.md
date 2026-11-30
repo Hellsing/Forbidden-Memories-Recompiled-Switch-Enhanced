@@ -62,6 +62,10 @@ When a recording starts:
   (`saves/`), what they keep beside them (`cards/`, `packs/`, `duelists/`,
   `decks/`, `tower/`) and the memory card images (`memcard1.mcd`,
   `memcard2.mcd`), as they are at the start.
+- Each active **code mod's own folder** (`mod-data/<id>/`: the ini a mod reads at start) is copied too, unless the mod's
+  manifest says `"replay_data": false`, within the caps below ("A mod's data", under Playing): so a play reads the
+  recorder's configuration and looks as recorded. Which mods' data went in, and which did not and why, is on
+  one `F mod-data:` line of the recording.
 
 **Game > Record replay from boot...** is the other kind. Where Record replay
 starts from the game as it is (a start state), this one restarts the game and
@@ -401,7 +405,12 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
     the reason** ("... and the data of its mods is not all in the replay (<id> (the mod keeps it out of replays))").
     The play of a mod whose data was left out has an empty folder, its defaults, as before.
   - **Cost.** The copy is on the game's thread at the start of a recording from here (F8), like the progress copy, and
-    its time is on the `record: recording to` line (`their data copied in X ms`). COST_NUMBERS
+    its time is on the `record: recording to` line (`their data copied in X ms`). Measured with the 32-bit Windows game, nothing else running: Yamyi Mods' real ini (18 KB) 3 ms; a folder at the
+    cap, one 16 MiB file 17-19 ms and sixteen files of 1 MiB 29-38 ms (a file costs a few ms of its own: the system
+    creates and closes it). That is under the 50 ms where it would be felt, so **the copy stays on the game's thread
+    and the cap is unchanged**; it was 36-39 and 50-62 ms while the hash went byte by byte (`fnv` now takes a word at
+    a time). A recording from boot reads each folder as its mod starts, while the game restarts: it adds the same
+    to the start, which nobody waits at.
   - `replay.py`: `play` puts a replay's `mod-data/` in the play's user folder (`out/user/mod-data`) and warns about a
     mod whose data was left out, as the game's play tells it; `--update` keeps the entries and the `F mod-data:` line
     (a plain play copies nothing, so the line is not in what it writes).
