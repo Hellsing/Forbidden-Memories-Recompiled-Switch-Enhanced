@@ -18,6 +18,10 @@ files in a zip (.yfmreplay, to pass around):
                    assertions are the verdict, so it survives timing changes
     progress/      a player's replay (Game > Record replay, notes/replays.md): the
                    saves as they were when it began, put in the play's user folder
+    mod-data/<id>/ a player's replay: what a code mod kept in its own folder (the ini a mod
+                   reads), as it was when the recording began, put in the play's user folder
+                   too; `F mod-data:` of the recording says which mods have one, and which were
+                   left out (too big, the mod's choice, changed since it read it)
     mods.py        optional: make(folder, root) writes the data mods the run had
                    into folder and returns their ids (made from the repository and
                    the player's disc at play time, as a texture pack's images
@@ -161,7 +165,8 @@ def header_from(recording: dict, extra_settings: dict | None = None) -> dict:
               "mods": [] if mods == "none" else mods.split(), "language": settings.get("language", "0")}
     # The game's own mod lines (recorder.c, write_mod_facts), as replay.json carries them: optional, none in a
     # recording from before them. mod_set: id -> "hash/kind/version" (the version %XX-escaped).
-    for key, field in (("mod-set", "mod_set"), ("mod-settings", "mod_settings"), ("data-signatures", "data_signatures")):
+    for key, field in (("mod-set", "mod_set"), ("mod-settings", "mod_settings"), ("data-signatures", "data_signatures"),
+                       ("mod-data", "mod_data")):
         if key in recording["F"]:
             value = recording["F"][key]
             header[field] = {} if value == "none" else dict(item.split("=", 1) for item in value.split() if "=" in item)
@@ -261,13 +266,17 @@ def settings_text(header: dict, executable: Path, mods: Path | None = None) -> s
     return "".join(f"{key}={value}\n" for key, value in settings.items())
 
 
+DATA_LEFT_OUT = {"big": "too big", "optout": "the mod keeps it out of replays", "changed": "changed after the mod read it",
+                 "failed": "it could not be copied"}
+
+
 def mod_set_warnings(header: dict, executable: Path, mods: Path | None = None) -> list[str]:
     """How the mods installed here differ from the ones the recording was made with (its `mod_set`, which a
     file from before the game wrote it lacks): a mod that counts and is not here, or is another version. The
     verdict stays the frames', as for the build; a look-only mod (kind `look`: metadata and sounds only, the game's
-    `Mods_LookOnly`; a texture pack or named images are kind `data`) is not told. The mods' own data is not copied
-    (mod-data/ is the in-game player's, and starts empty there): a code mod that reads it plays from its
-    defaults."""
+    `Mods_LookOnly`; a texture pack or named images are kind `data`) is not told. A mod's own data (mod-data/<id>/)
+    is in the replay when the recording says so (`mod_data`: copied, or left out and why): a play puts it where
+    the game reads it, and one that was left out is told here, as the game's play tells it."""
     recorded = header.get("mod_set") or {}
     installed = {}
     for manifest in sorted((executable.parent / "mods").glob("*/mod.json")) + (sorted(mods.glob("*/mod.json")) if mods else []):
@@ -286,6 +295,10 @@ def mod_set_warnings(header: dict, executable: Path, mods: Path | None = None) -
             warnings.append(f"recorded with mod {mod_id} {version}, which is not installed here")
         elif installed[mod_id] is not None and str(installed[mod_id]) != version:
             warnings.append(f"mod {mod_id}: recorded {version}, installed {installed[mod_id]}")
+    for mod_id, detail in (header.get("mod_data") or {}).items():
+        status = detail.partition("/")[0]
+        if status != "copied" and mod_id in installed:
+            warnings.append(f"mod {mod_id}: its data was left out of the recording ({DATA_LEFT_OUT.get(status, status)})")
     return warnings
 
 
@@ -296,6 +309,9 @@ def play_recorded(replay: Replay, executable: Path, out: Path, timeout: float,
     if replay.meta.get("progress") and replay.file(replay.meta["progress"]).is_dir():
         # A player's replay (Game > Record replay): the saves as they were when it began.
         shutil.copytree(replay.file(replay.meta["progress"]), out / "user", dirs_exist_ok=True)
+    if replay.file("mod-data").is_dir():
+        # What the code mods had in their own folders (the game's play puts them under replays/.playing).
+        shutil.copytree(replay.file("mod-data"), out / "user/mod-data", dirs_exist_ok=True)
     settings = out / "settings.txt"
     mods = None
     if replay.meta.get("mods"):
@@ -474,6 +490,11 @@ def play_in(path: Path, executable: Path, do_check: bool, update: bool, timeout:
         keep = {tuple(line.split()[1:3]) for line in recording.read_text().splitlines() if line.startswith("H ")}
         lines = [line for line in actual.read_text().splitlines()
                  if not line.startswith("H ") or tuple(line.split()[1:3]) in keep]
+        # `F mod-data:` is what the recording copied, not what a play does (a plain play never copies): it stays.
+        data = [line for line in recording.read_text().splitlines() if line.startswith("F mod-data: ")]
+        if data and not any(line.startswith("F mod-data: ") for line in lines):
+            at = max((i for i, line in enumerate(lines[:200]) if line.startswith("F ")), default=-1) + 1
+            lines[at:at] = data
         if not path.is_dir():
             raise SystemExit("--update rewrites a replay folder, not a zip")
         (path / replay.meta["recording"]).write_text("\n".join(lines) + "\n", encoding="utf-8")

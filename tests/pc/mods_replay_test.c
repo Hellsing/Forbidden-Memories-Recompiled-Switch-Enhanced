@@ -78,7 +78,8 @@ int main(int argc, char **argv)
     make_dir("mods/texture-pack/images");
     mod("image-assets", "\"assets\":{}");
     mod("look-audio", "\"audio\":{}");
-    mod("look-meta", "\"settings\":[{\"key\":\"tone\",\"default\":1,\"min\":0,\"max\":3}]");
+    /* "replay_data" is metadata too: it keeps the mod's mod-data/ out of replays and never makes the mod count. */
+    mod("look-meta", "\"replay_data\":false,\"settings\":[{\"key\":\"tone\",\"default\":1,\"min\":0,\"max\":3}]");
     mod("roster", "\"description\":\"decks in a folder\"");
     make_dir("mods/roster/decks");
     mod("unknown-key", "\"limits\":{}");
@@ -130,6 +131,8 @@ int main(int argc, char **argv)
     /* Look-only, by the rule: nothing in the manifest but metadata and the presentation keys. */
     assert(Mods_LookOnly(find("look-audio")) && Mods_LookOnly(find("look-meta")) && Mods_LookOnly(find("not-in-replay")));
     assert(!Mods_LookOnly(find("texture-pack")) && !Mods_LookOnly(find("image-assets")));
+    assert(Mods_ReplayDataOptOut(find("look-meta")) && !Mods_ReplayDataOptOut(find("look-audio")) && !Mods_ReplayDataOptOut(find("data-mod")));
+    assert(!Mods_ReplayDataOptOut(-1) && !Mods_ReplayDataRead(-1) && !Mods_ReplayDataRead(find("data-mod")));
     assert(!Mods_LookOnly(find("data-mod")) && !Mods_LookOnly(find("roster")) && !Mods_LookOnly(find("unknown-key")));
     /* On: the mod the replay names. Off: the player's own other data mod, the roster and the unknown key. */
     assert(Mods_Active(find("data-mod")) && !Mods_Active(find("other-data")));

@@ -120,6 +120,8 @@ typedef struct {
     char mips_said[STATUS_MAX];  /* the MIPS warning last said on stderr */
     const char *origin;         /* "shipped", "folder" or "installed", for the window */
     int restart;                 /* the manifest asks for a fresh process */
+    int replay_data;             /* "replay_data": false keeps its mod-data/ out of the replays made with it (1: default) */
+    long long data_opened;       /* when it last opened a file of its mod-data/ (seconds since the epoch), 0 never */
     int default_enabled;
     int enabled;                 /* the player's choice, from the settings */
     int active;                  /* and whether it is in place right now */
@@ -372,6 +374,9 @@ static FILE *host_open_data(const MemoriesModHost *host, const char *relative, c
         return NULL;
     }
     if (Paths_User(path, sizeof(path), relative_path)) return NULL;
+    /* When the mod last asked: a file of its folder modified after is one it has not read (Mods_ReplayDataRead). The
+     * last, not the first: a mod that writes its default file and reads it back has read what is there. */
+    mod->data_opened = (long long)time(NULL);
     return fopen(path, mode);
 }
 
@@ -3815,6 +3820,8 @@ static int old_android_object(const Mod *mod)
 #endif
 #endif
 
+static void (*replay_data_hook)(const char *id, int opt_out);
+
 static int load_library(Mod *mod)
 {
     char path[PATH_MAX_];
@@ -3828,6 +3835,8 @@ static int load_library(Mod *mod)
     entry = symbol.function;
     fill_host(mod);
     memset(&mod->hooks, 0, sizeof(mod->hooks));
+    /* The recorder's turn: a recording from boot keeps the mod's folder as it is, a play puts the replay's there. */
+    if (replay_data_hook) replay_data_hook(mod->id, !mod->replay_data);
     if (!entry(&mod->host, &mod->hooks)) {
         memset(&mod->hooks, 0, sizeof(mod->hooks));
         Mods_ClearHooks((int)(mod - mods));
@@ -3860,7 +3869,7 @@ static int load_library(Mod *mod)
  * that would leave the mod doing nothing, so it is a warning, not an error. */
 static const char *const manifest_keys[] = {
     "id", "name", "version", "author", "description", "library", "libraries", "enabled", "restart", "legacy_setting",
-    "data", "textures", "assets", "cards", "audio", "min_api", "game", "requires", "after", "conflicts", "priority",
+    "replay_data", "data", "textures", "assets", "cards", "audio", "min_api", "game", "requires", "after", "conflicts", "priority",
     "settings", "fusions", "equips", "rituals", "drops", "decks", "duelists", "text", "font",
     "chest_overflow", "terrain_bonus", "trap_thresholds", "equip_bonus_default", "passwords", "starter",
     "starter_pools", "title", "menu", "limits", "guardian_stars", "attributes", "packs", "pack_shop",
@@ -3890,7 +3899,7 @@ static int distance(const char *a, const char *b)
 
 static void check_keys(Mod *mod, const JsonValue *root)
 {
-    static const char *const booleans[] = {"enabled", "restart"};
+    static const char *const booleans[] = {"enabled", "restart", "replay_data"};
     const JsonValue *member;
     unsigned i;
     for (member = Json_At(root, 0); member; member = Json_Next(member)) {
@@ -4007,6 +4016,7 @@ static int read_manifest(Mod *mod, const char *directory, const char *origin)
         }
     }
     mod->restart = Json_Bool(Json_Member(root, "restart"), 0);
+    mod->replay_data = Json_Bool(Json_Member(root, "replay_data"), 1);
     mod->default_enabled = Json_Bool(Json_Member(root, "enabled"), 0);
     text = Json_String(Json_Member(root, "textures"), NULL);
     if (text && *text) {
@@ -5785,7 +5795,7 @@ int Mods_ReplayPicturesDiffer(char *out, size_t size)
 int Mods_LookOnly(int index)
 {
     static const char *const allowed[] = {"id", "name", "version", "author", "description", "api", "min_api", "restart",
-                                          "enabled", "legacy_setting", "settings", "audio"};
+                                          "enabled", "legacy_setting", "replay_data", "settings", "audio"};
     static const char *const folders[] = {"duelists", "decks", "drops", "portraits"};
     const JsonValue *root, *member;
     const Mod *mod = at(index);
@@ -6259,6 +6269,13 @@ const char *Mods_Directory(int index) { return at(index) ? mods[index].directory
 const char *Mods_Origin(int index) { return at(index) ? mods[index].origin : ""; }
 int Mods_Active(int index) { return at(index) && mods[index].active; }
 int Mods_Failed(int index) { return at(index) && (mods[index].broken || mods[index].failed); }
+/* What a replay needs of a code mod's own data (mods.h): metadata and a clock, never a thing the mod does. */
+int Mods_ReplayDataOptOut(int index) { return at(index) && !mods[index].replay_data; }
+
+long long Mods_ReplayDataRead(int index) { return at(index) ? mods[index].data_opened : 0; }
+
+void Mods_ReplayDataHook(void (*hook)(const char *id, int opt_out)) { replay_data_hook = hook; }
+
 int Mods_HasCode(int index) { return at(index) && Manifest_HasCode(Mods_Manifest(index)); }
 
 unsigned Mods_CodeHash(int index) { return at(index) ? mods[index].code_hash : 0; }

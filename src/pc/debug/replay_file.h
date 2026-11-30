@@ -14,6 +14,9 @@
  *     progress/...     the player's progress as it was when the recording
  *                      began: the save slots and what they keep beside them,
  *                      and the memory card images (paths.h, Paths_IsProgress)
+ *     mod-data/<id>/...  what each code mod kept in its own folder, as the mod read it (below), when
+ *                      the recording began: the ini a mod reads at start. A reader that does not know
+ *                      the entries skips them; `F mod-data:` of recording.txt says what they are
  *
  * Recording, the parts are written into a folder beside the file,
  * "<file>.parts", and packed when the recording stops: on a thread of its own
@@ -23,7 +26,8 @@
  * no name that leaves its folder, no link, sizes and CRCs checked) and
  * unpacked into the user directory's replays/.playing, whose progress/ the
  * game then uses as the player's (Paths_SetProgressDir): nothing a replay
- * saves reaches the player's own saves. A stranger's start state is loaded
+ * saves reaches the player's own saves, and the mod-data entries under its
+ * mod-data/, which the mods' open_data uses then (Paths_SetModDataDir). A stranger's start state is loaded
  * as a save state is, with the same checks (state.c). */
 #include <stddef.h>
 
@@ -85,6 +89,63 @@ void ReplayFile_Abandon(const char *file);
  * 0, or -1 with why. */
 int ReplayFile_Open(const char *file, char *recording, size_t recording_size, char *state, size_t state_size,
                     char *progress, size_t progress_size, char *why, size_t why_size);
+/* A code mod's own folder, mod-data/<id>/, carried in the file (notes/replays.md, "A mod's data"): what a mod reads
+ * when it starts (an ini of its own) is part of what the recording was made with. Each active code mod's plain files
+ * are copied into the working folder when a recording begins (ReplayFile_AddModData, after ReplayFile_Begin), packed as
+ * the entries "mod-data/<id>/<name>", and unpacked for a play one mod at a time, as the mod's code is about to start
+ * (ReplayFile_UnpackModData). At most REPLAY_DATA_FILE_MAX bytes a file and REPLAY_DATA_BYTES in all, REPLAY_DATA_FILES a
+ * mod and REPLAY_DATA_FILES_ALL in all; a mod's folder is copied whole or not at all, and one level deep (a folder inside
+ * it, a link, a hidden file or a name some file system would not take are left out, and counted). The recording says
+ * what happened to each mod in its header, `F mod-data: <id>=<status>[/...] ...`:
+ *
+ *     copied/<files>/<bytes>/<hash>/<left out>   in the file; the hash is of the names and bytes, which a play
+ *                                                checks against what it unpacked
+ *     big/<files>/<bytes>                        over a cap: not in the file
+ *     optout                                     the manifest says "replay_data": false: not in the file
+ *     changed                                    modified after the mod last opened one: not in the file
+ *     failed                                     could not be copied: not in the file
+ *
+ * Nothing here knows of the mods (mods.c, which the recorder asks): `read_at` is the time, in seconds, of the mod's last
+ * open of a file of its folder (0: never), and a file modified after it is one the mod has not read. */
+#define REPLAY_DATA_FILE_MAX (16ul << 20)
+#define REPLAY_DATA_BYTES (16ul << 20)
+#define REPLAY_DATA_FILES 64
+#define REPLAY_DATA_FILES_ALL 256
+#define REPLAY_DATA_NAME_MAX 100
+enum { REPLAY_DATA_NONE, REPLAY_DATA_COPIED, REPLAY_DATA_BIG, REPLAY_DATA_OPTOUT, REPLAY_DATA_CHANGED, REPLAY_DATA_FAILED };
+typedef struct {
+    const char *id;
+    int opt_out;
+    long long read_at;
+} ReplayDataMod;
+typedef struct {
+    int status;
+    unsigned files, left_out;
+    unsigned long long bytes;
+    unsigned hash;
+} ReplayDataResult;
+/* A recording from boot reads the folder of each mod just before the mod's code starts (the recorder is called then by
+ * mods.c): what the mod finds there, as the file keeps it, whatever the mod writes later. `opt_out` is the manifest's
+ * "replay_data": false (nothing is read). Held in memory until ReplayFile_AddModData takes it, or dropped. */
+void ReplayFile_SnapshotModData(const char *id, int opt_out);
+void ReplayFile_DropModDataSnapshots(void);
+/* Into the working folder of `file` (after ReplayFile_Begin): the data of `count` mods, in `results` what became of each.
+ * `from_boot`: only what the snapshots hold (a mod without one has no data); else the user directory's mod-data/<id>/
+ * as it is now, unless a file in it is newer than the mod's `read_at` (changed). Returns how many were copied. */
+int ReplayFile_AddModData(const char *file, const ReplayDataMod *mods, ReplayDataResult *results, int count, int from_boot);
+/* The words of `F mod-data:` for the mods that have a result (written like snprintf: the length they need without the
+ * NUL), and one word read back into an id and what it says (0, or -1 when it is not one). */
+size_t ReplayFile_ModDataLine(char *out, size_t size, const ReplayDataMod *mods, const ReplayDataResult *results, int count);
+int ReplayFile_ModDataWord(const char *word, char *id, size_t id_size, ReplayDataResult *result);
+const char *ReplayFile_ModDataStatus(int status);
+/* The files of `id` in `file` unpacked into `folder`/<id>/ for a play: only entries named exactly
+ * "mod-data/<id>/<plain name>" (never a path, a hidden file, a device name; another spelling of a taken name is left
+ * out). More files than REPLAY_DATA_FILES, a file over REPLAY_DATA_FILE_MAX, or more than what is left of `*bytes_left`
+ * and `*files_left` (the whole replay's, which the caller keeps from one mod to the next) refuse all of that mod's: none
+ * stay, -1 with why. `folder`/<id> must not exist. 0 with `found` made from what is on disk (status COPIED, its hash and
+ * count; NONE when the file has nothing for the mod). */
+int ReplayFile_UnpackModData(const char *file, const char *folder, const char *id, unsigned long long *bytes_left,
+                             unsigned *files_left, ReplayDataResult *found, char *why, size_t why_size);
 /* What a .yfmreplay says about the mods and the language it was made with, for the question before File > Play
  * replay... restarts the game: `mod` is called for each mod of its replay.json header (its id, and "hash/kind/version"
  * with the version %XX-escaped, or "" for a file that lists ids only), and *language is its language (-1 when

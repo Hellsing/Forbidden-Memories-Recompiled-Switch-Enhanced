@@ -10,6 +10,7 @@ from pathlib import Path
 import sys
 import tempfile
 from unittest import mock
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/pc"))
 import replay  # noqa: E402
@@ -70,7 +71,7 @@ def mod_lines(work: Path) -> None:
     """The game's mod lines (recorder.c, write_mod_facts) in the header replay.py makes and reads: the new
     fields when the recording has them, none when it does not; the options reach the settings the game is
     started with, and a mod that counts and is not installed is told, as the build is, with the frames
-    still the verdict. Nothing of the mods' own data is copied."""
+    still the verdict. A replay with no mod-data has none put in the play (mod_data, below)."""
     recorded = MODDED + "H 1 1 aa\nE 100 100\n"
     plain = work / "modded.txt"
     plain.write_text(recorded)
@@ -114,7 +115,79 @@ def mod_lines(work: Path) -> None:
         assert replay.play(folder, executable, True, False, 20)
     assert "mod.alpha.level=3" in seen.read_text(encoding="utf-8") and "mod.alpha=1" in seen.read_text(encoding="utf-8")
     assert "recorded with mod gone 2.0, which is not installed here" in output.getvalue(), output.getvalue()
-    assert not list((work / "output").glob("*/user/mod-data")), "no mod-data is copied"
+    assert not list((work / "output").glob("*/user/mod-data")), "a replay with no mod-data has none put in the play's folder"
+
+
+DATA = "F mod-data: alpha=copied/2/9/0badcafe/0 bigmod=big/3/20971520 private=optout changed=changed\n"
+
+
+def mod_data(work: Path) -> None:
+    """A code mod's mod-data/<id>/ in a replay (the .yfmreplay's entries `mod-data/<id>/<name>`, or the folder in a
+    replay folder, notes/replays.md): replay.py's own play puts it in the game's user folder, where the mod reads
+    it; `F mod-data:` is a header field (`mod_data`) and a warning for a mod that is installed and had its data left
+    out; `--update` rewrites the recording from the play (which never writes the line: a plain play does not copy)
+    and keeps the line, and leaves the entries as they were; a replay with none, as every older one, is unchanged."""
+    recorded = MODDED + DATA + "H 1 1 aa\nE 100 100\n"
+    plain = work / "data.txt"
+    plain.write_text(recorded)
+    header = replay.header_from(replay.parse(plain))
+    assert header["mod_data"] == {"alpha": "copied/2/9/0badcafe/0", "bigmod": "big/3/20971520", "private": "optout",
+                                  "changed": "changed"}, header
+    assert "mod_data" not in replay.header_from(replay.parse(work / "same.txt"))
+    program = work / "data-program"
+    for name in ("alpha", "bigmod", "private", "changed", "look-pack"):
+        (program / "mods" / name).mkdir(parents=True)
+        (program / "mods" / name / "mod.json").write_text(json.dumps({"id": name, "version": "1.2 beta" if name == "alpha" else "1"}))
+    warnings = replay.mod_set_warnings(header, program / "memories-pc")
+    assert "mod bigmod: its data was left out of the recording (too big)" in warnings, warnings
+    assert "mod private: its data was left out of the recording (the mod keeps it out of replays)" in warnings, warnings
+    assert "mod changed: its data was left out of the recording (changed after the mod read it)" in warnings, warnings
+    assert not [w for w in warnings if "alpha" in w and "data" in w], warnings   # copied: nothing to tell
+    # A replay folder with the entries, and the same as a .yfmreplay.
+    folder = work / "with-data"
+    folder.mkdir()
+    (folder / "recording.txt").write_text(recorded)
+    (folder / "replay.json").write_text(json.dumps({"format": 1, "kind": "recorded", "start": {"kind": "boot"},
+                                                    "recording": "recording.txt", "header": header}))
+    (folder / "mod-data/alpha").mkdir(parents=True)
+    (folder / "mod-data/alpha/a.ini").write_bytes(b"one=1\r\n")
+    (folder / "mod-data/alpha/b.bin").write_bytes(bytes(range(256)))
+    seen = work / "data-seen"
+    script = work / "data_game.py"
+    script.write_text("import os, shutil\nfrom pathlib import Path\n"
+                      f"user = Path(os.environ['MEMORIES_USER_DIR'])\nseen = Path({str(seen)!r})\n"
+                      "shutil.rmtree(seen, ignore_errors=True)\n"
+                      "if (user / 'mod-data').is_dir(): shutil.copytree(user / 'mod-data', seen)\n"
+                      f"Path(os.environ['MEMORIES_RECORD']).write_text({recorded.replace(DATA, '')!r})\n", encoding="utf-8")
+    zipped = work / "with-data.yfmreplay"
+    with zipfile.ZipFile(zipped, "w") as archive:
+        for item in sorted(folder.rglob("*")):
+            if item.is_file():
+                archive.write(item, item.relative_to(folder).as_posix())
+    before = {p.relative_to(folder).as_posix(): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file()}
+    output = io.StringIO()
+    with mock.patch.object(replay, "OUTPUT", work / "output"), \
+         mock.patch.object(replay, "launcher", return_value=([sys.executable, str(script)], {})), \
+         mock.patch.object(sys, "stdout", output):
+        for source in (folder, zipped):
+            assert replay.play(source, program / "memories-pc", True, False, 20), source
+            assert (seen / "alpha/a.ini").read_bytes() == b"one=1\r\n" and (seen / "alpha/b.bin").read_bytes() == bytes(range(256)), source
+            assert sorted(p.name for p in (seen / "alpha").iterdir()) == ["a.ini", "b.bin"], source
+        assert "mod private: its data was left out of the recording" in output.getvalue(), output.getvalue()
+        # --update: the recording is the play's, which has no F mod-data line, and the line stays; the entries are as they were.
+        assert replay.play(folder, program / "memories-pc", False, True, 20)
+    after = {p.relative_to(folder).as_posix(): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file()}
+    assert {k: v for k, v in after.items() if k.startswith("mod-data/")} == {k: v for k, v in before.items() if k.startswith("mod-data/")}
+    text = (folder / "recording.txt").read_text().splitlines()
+    assert text.count(DATA.strip()) == 1, text
+    assert text.index(DATA.strip()) < min(i for i, line in enumerate(text) if line.startswith(("I ", "H "))), "the line is in the header"
+    assert replay.header_from(replay.parse(folder / "recording.txt"))["mod_data"] == header["mod_data"]
+    # ...and once more over a file that already has the line (a play that writes it): not twice.
+    with mock.patch.object(replay, "OUTPUT", work / "output"), \
+         mock.patch.object(replay, "launcher", return_value=([sys.executable, str(script)], {})), \
+         mock.patch.object(sys, "stdout", io.StringIO()):
+        assert replay.play(folder, program / "memories-pc", False, True, 20)
+    assert (folder / "recording.txt").read_text().splitlines().count(DATA.strip()) == 1
 
 
 def reports(call) -> list[str]:
@@ -197,6 +270,7 @@ def main() -> int:
     real = replay_of(work / "real", RECORDED.replace("clock: virtual", "clock: real"), clock="real")
     assert not replay.play(real.path, Path(sys.executable), True, False, 1), "a real-time recording is refused"
     mod_lines(work)
+    mod_data(work)
     # Windows CI runs under Unicode temp paths with a legacy stdout code page.
     # Failure reporting must not throw before returning the failed verdict.
     output = io.BytesIO()

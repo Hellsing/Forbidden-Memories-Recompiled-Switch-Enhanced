@@ -517,6 +517,13 @@ unsigned Mods_Signature(void);
  * manifest, data and options (not its code, whose fingerprint is of one target: the line writes it beside). Mods_LookOnly: whether the mod changes nothing a replay shows: metadata and `audio` only (a texture pack and named
  * images change the frames and the guest's RAM: they count). */
 int Mods_ReplayHeld(void);
+/* A code mod's own folder (mod-data/<id>/) in a replay (replay_file.h, notes/replays.md): Mods_ReplayDataHook's function
+ * is called with the mod's id just before its code starts (MemoriesModInit), and with whether its manifest says
+ * "replay_data": false (Mods_ReplayDataOptOut, a metadata key: it never makes a mod count or not). Mods_ReplayDataRead is
+ * when the mod last opened a file of its folder (seconds since the epoch, 0 never). */
+int Mods_ReplayDataOptOut(int mod);
+long long Mods_ReplayDataRead(int mod);
+void Mods_ReplayDataHook(void (*hook)(const char *id, int opt_out));
 void Mods_ReplayBegin(int from_here);
 int Mods_ReplayAdd(const char *id, unsigned hash, int has_hash, int look, const char *version, const char *code_target,
                    unsigned code_hash);

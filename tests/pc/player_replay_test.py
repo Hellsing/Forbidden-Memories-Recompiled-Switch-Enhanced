@@ -102,6 +102,16 @@ Headless, on the virtual clock, with SDL's dummy sound:
      finds a difference that stays at the next sampled frame. A play without the texture packs or images the
      recording had compares no hash and says why.
 
+ 21. A code mod's own folder is in the replay (notes/replays.md, "A mod's data"): recorded from boot with Yamyi
+     Mods' name colors on and its ini changed (every card name red), the file carries mod-data/yamyi-mods/ and
+     `F mod-data:`, and a viewer with another ini and the mod off plays it frame for frame, its own mod-data/ as
+     it was, what a stranger's extra entries name left unpacked and what an earlier play left in replays/.playing
+     gone; the same file without the entries parts where the first name is drawn. A mod whose manifest says
+     "replay_data": false (a test-made copy of Yamyi Mods under another id, in the player's own mods folder) is
+     marked `optout`, with no entry, one `differs: mod-data:` line at the start of a play and the reason in the
+     out-of-step notice (and a refusal when strict). A folder over the caps (a file over 16 MB) is marked `big`
+     the same way. After a play stops with the game going on the replay's copy is still the mod's folder.
+
 What this does not cover. MEMORIES_PLAY is the environment's way into the
 same unpack, progress folder and playback that File > Play replay... reaches
 through replays/next.txt (and the restart it makes); the test reaches it only
@@ -1097,7 +1107,7 @@ def mods_follow_the_replay(work: Path, fixtures: Path) -> Path:
     # What hashing the mods cost is said on the line that begins the recording (about 0.2 ms here; no limit is tested:
     # a loaded machine would make it flaky, and notes/replays.md has the measure).
     log = (work / "mods-boot" / "game.log").read_text(encoding="utf-8", errors="replace")
-    began = re.search(r"record: recording to \S+ from boot \(the mods hashed in ([0-9.]+) ms\)", log)
+    began = re.search(r"record: recording to \S+ from boot \(the mods hashed in ([0-9.]+) ms(?:, their data copied in [0-9.]+ ms)?\)", log)
     assert began and float(began.group(1)) >= 0.0, "the line that begins the recording does not say how long the mods took"
     print(f"player_replay_test: the recording began with its mods hashed in {began.group(1)} ms")
 
@@ -1284,7 +1294,7 @@ def mods_from_a_state(work: Path, fixtures: Path) -> None:
     assert re.search(r"audio-replace=[0-9a-f]{8}/look/1\.0", recorded["mod-set"]), recorded
     assert "mod.yamyi-mods.drop_rows=7" in recorded["mod-settings"].split(), recorded
     log = (work / "mods-state" / "game.log").read_text(encoding="utf-8", errors="replace")
-    began = re.search(r"record: recording to \S+ from a state taken at VBlank \d+ \(the mods hashed in ([0-9.]+) ms\)", log)
+    began = re.search(r"record: recording to \S+ from a state taken at VBlank \d+ \(the mods hashed in ([0-9.]+) ms(?:, their data copied in [0-9.]+ ms)?\)", log)
     assert began and float(began.group(1)) >= 0.0, "the line that begins the recording does not say how long the mods took"
     viewer = work / "mods-state-viewer"
     install(viewer, fixtures, "example-cards", "audio-replace")
@@ -1387,6 +1397,224 @@ def a_file_from_before_the_mod_lines_plays(work: Path, file: Path) -> None:
     assert sorted(word.split("=")[0] for word in facts(played, "mod-set")["mod-set"].split()) == ["example-cards", "yamyi-mods"],         "the ids of F mods: were not turned on"
     assert checked(old, played, "a file from before the mods' lines") > 500
     print("player_replay_test: a file from before the mod lines plays with its F mods ids and nothing compared")
+
+
+NAMES_FRAMES = 4400   # the first duel's first card name is drawn at frame 4105 (tests/pc/replays/first-duel's pads)
+
+
+def names_presses() -> str:
+    """The pads of the repository's first-duel replay as MEMORIES_INPUT presses (the virtual clock counts VBlanks and
+    frames together): a game that reaches the first duel and draws card names, which Yamyi Mods' name colors change."""
+    presses = []
+    for line in (ROOT / "tests/pc/replays/first-duel/recording.txt").read_text(encoding="utf-8").splitlines():
+        if line.startswith("I "):
+            _, index, bits, *_ = line.split()
+            presses.append(f"{int(index)}:{bits}")
+    return ",".join(presses)
+
+
+def tiers_ini(color: str) -> str:
+    """A card_name_color.ini that gives every card name one color (Yamyi Mods reads it when the first name is drawn)."""
+    tiers = "".join(f"{name} = {color}\n" for name in
+                    ("undroppable_color", "legendary_color", "ultra_rare_color", "super_rare_color", "rare_color",
+                     "uncommon_color", "default_color"))
+    return ("[tiers]\nlegendary_threshold = 2\nultra_rare_threshold = 5\nsuper_rare_threshold = 7\nrare_threshold = 11\n"
+            "uncommon_threshold = 16\n" + tiers + "\n[Colors]\nwhite = 0\nyellow = 1\nblue = 2\ngreen = 3\ngrey = 4\norange = 5\n"
+            "red = 6\nmagenta = 7 (255,0,255)\n")
+
+
+def write_ini(user: Path, text: str, mod: str = "yamyi-mods", extra: dict[str, bytes] | None = None) -> None:
+    folder = user / "mod-data" / mod
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "card_name_color.ini").write_text(text, encoding="utf-8", newline="")
+    for name, data in (extra or {}).items():
+        (folder / name).write_bytes(data)
+
+
+def without_data(file: Path, out: Path) -> Path:
+    """The same file as one from before the mod-data entries: no entry, no `F mod-data:` line, no `mod_data` field."""
+    with zipfile.ZipFile(file) as source, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as copy:
+        for item in source.infolist():
+            if item.filename.startswith("mod-data/"):
+                continue
+            data = source.read(item)
+            if item.filename == "recording.txt":
+                data = b"".join(line for line in data.splitlines(True) if not line.startswith(b"F mod-data: "))
+            elif item.filename == "replay.json":
+                meta = json.loads(data)
+                meta["header"].pop("mod_data", None)
+                data = json.dumps(meta, indent=1).encode()
+            copy.writestr(item, data)
+    return out
+
+
+def out_of_step_notice(text: str) -> str:
+    found = re.findall(r"memories-pc: replay: Replay out of step: (.*)", text)
+    return found[0] if found else ""
+
+
+def mod_data_is_in_the_replay(work: Path) -> Path:
+    """A code mod's own folder is in the replay (#523, notes/replays.md, "A mod's data"). Yamyi Mods draws every card
+    name in the color its ini says when the first name is drawn. Recorded from boot with the ini changed (every name
+    red), the replay carries it as `mod-data/yamyi-mods/card_name_color.ini`, `F mod-data:` and replay.json's `mod_data`.
+    A viewer whose own ini is another one (every name blue), with the mod off in its settings.txt, plays it frame for
+    frame: the replay's ini is what the mod reads (under replays/.playing, which holds nothing of an earlier play and
+    nothing a stranger's file names for a mod that is not in it), and the viewer's folder is byte for byte as it was.
+    The same file without its mod-data (as every file from before) parts from its recording where the first name is drawn,
+    and that is what the copy is for."""
+    on = {"mod.yamyi-mods": 1, "mod.yamyi-mods.rarity_name_colors": 1}
+    red, blue = tiers_ini("red"), tiers_ini("blue")
+    file = record_from_boot_item(work, "data-boot", {**SHIPPED_OFF, **on}, presses=names_presses(), frames=NAMES_FRAMES,
+                                 prepare=lambda user: write_ini(user, red))
+    lines = recording_lines(file)
+    data = facts(lines, "mod-data")["mod-data"]
+    assert re.fullmatch(rf"yamyi-mods=copied/1/{len(red.encode())}/[0-9a-f]{{8}}/0", data), data
+    with zipfile.ZipFile(file) as archive:
+        names = set(archive.namelist())
+        assert archive.read("mod-data/yamyi-mods/card_name_color.ini") == red.encode(), "the ini in the file is not the recorded one"
+        header = json.loads(archive.read("replay.json"))["header"]
+    assert {n for n in names if n.startswith("mod-data/")} == {"mod-data/yamyi-mods/card_name_color.ini"}, sorted(names)
+    assert header["mod_data"] == {"yamyi-mods": data.split("=", 1)[1]}, header
+    log = (work / "data-boot" / "game.log").read_text(encoding="utf-8", errors="replace")
+    began = re.search(r"record: recording to \S+ from boot \(the mods hashed in [0-9.]+ ms, their data copied in ([0-9.]+) ms\)", log)
+    assert began, "the line that begins the recording does not say how long the data took"
+    assert "the data of yamyi-mods is in the replay: 1 files" in log, log[-800:]
+    print(f"player_replay_test: from boot the replay carries the mod's ini ({len(red)} bytes copied in {began.group(1)} ms)")
+
+    # The viewer: its own ini is another one, and the mod is off in its settings.txt.
+    stranger = work / "data-stranger.yfmreplay"
+    with zipfile.ZipFile(file) as source, zipfile.ZipFile(stranger, "w", zipfile.ZIP_DEFLATED) as copy:
+        for item in source.infolist():
+            copy.writestr(item, source.read(item))
+        # What a stranger's file may add: a mod that is not in the file's mod set, and a folder inside the mod's own.
+        copy.writestr("mod-data/ghost/x.ini", b"nobody's\n")
+        copy.writestr("mod-data/yamyi-mods/sub/deep.ini", b"inside\n")
+    viewer = work / "data-viewer"
+    write_ini(viewer, blue)
+    text = settings_for(**{"mod.yamyi-mods": 0, "mod.yamyi-mods.rarity_name_colors": 0})
+    before = tree_digest(viewer / "mod-data")
+    playing = viewer / "replays/.playing/mod-data"
+    for stale in (playing / "yamyi-mods/left-over.txt", playing / "ghost/old.ini"):
+        stale.parent.mkdir(parents=True, exist_ok=True)
+        stale.write_text("stale\n", encoding="utf-8")   # what an earlier play left, and what the sweep of leftovers never touches
+    played = work / "data-played.txt"
+    out = run_game(environment(viewer, text, MEMORIES_PLAY=str(stranger), MEMORIES_RECORD=str(played), MEMORIES_REPLAY_STRICT="1"),
+                   work / "data-play.log")
+    assert not differs(out) and "out of step" not in out, (differs(out), out_of_step_notice(out))
+    assert "the data of yamyi-mods is the replay's: 1 files" in out, out[-800:]
+    assert tree_digest(viewer / "mod-data") == before, "the play changed the viewer's own mod-data"
+    unpacked = playing / "yamyi-mods/card_name_color.ini"
+    assert unpacked.read_bytes() == red.encode() and not (playing / "yamyi-mods/left-over.txt").exists(), "the replay's folder is not fresh"
+    assert not (playing / "ghost").exists() and not (playing / "yamyi-mods/sub").exists(), "an entry the file had no right to was unpacked"
+    assert sorted(p.name for p in (playing / "yamyi-mods").iterdir()) == ["card_name_color.ini"]
+    count = checked(file, played, "the replay's own ini, the viewer's another")
+    assert count > 4000, count
+    assert "frames checked: all as recorded" in out
+    print("player_replay_test: a viewer with another ini plays it frame for frame; its own mod-data is as it was, "
+          "and a stranger's extra entries are not unpacked")
+
+    # The control: the file without its mod-data parts where the first name is drawn (the viewer's ini is not read either).
+    bare = without_data(file, work / "data-bare.yfmreplay")
+    out = run_game(environment(viewer, text, MEMORIES_PLAY=str(bare), MEMORIES_REPLAY_STRICT="1"), work / "data-bare.log")
+    found = OUT_OF_STEP.findall(out)
+    assert found, "the replay without its mod-data did not part: the copy proves nothing"
+    assert 4000 < int(found[0][1]) < 4400, found[0]
+    assert tree_digest(viewer / "mod-data") == before
+    print(f"player_replay_test: without the entries the same play parts at frame {found[0][1]}")
+    return file
+
+
+def mod_data_the_mod_keeps_out(work: Path, fixtures: Path) -> None:
+    """`"replay_data": false` in a mod's manifest keeps its mod-data/ out of the replays made with it (a mod whose files are
+    the player's own). A test-made copy of Yamyi Mods under another id (in a temp mods folder, never the build's) says so:
+    the recording lists it as `optout` and carries no file; the start of a play says so in one `differs:` line, and the
+    play, which reads no ini, parts: its out-of-step notice gives the reason."""
+    source = EXE.parent / "mods/yamyi-mods"
+    manifest = json.loads((source / "mod.json").read_text(encoding="utf-8"))
+    manifest.update(id="yamyi-private", name="Yamyi private", replay_data=False)
+
+    def install_private(user: Path) -> None:
+        shutil.copytree(source, user / "mods/yamyi-private")
+        (user / "mods/yamyi-private/mod.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    on = {"mod.yamyi-private": 1, "mod.yamyi-private.rarity_name_colors": 1}
+    red = tiers_ini("red")
+    file = record_from_boot_item(work, "data-private", {**SHIPPED_OFF, **on}, presses=names_presses(), frames=NAMES_FRAMES,
+                                 prepare=lambda user: (install_private(user), write_ini(user, red, "yamyi-private")))
+    assert facts(recording_lines(file), "mod-data")["mod-data"] == "yamyi-private=optout"
+    with zipfile.ZipFile(file) as archive:
+        assert not [n for n in archive.namelist() if n.startswith("mod-data/")], archive.namelist()
+        assert json.loads(archive.read("replay.json"))["header"]["mod_data"] == {"yamyi-private": "optout"}
+    log = (work / "data-private" / "game.log").read_text(encoding="utf-8", errors="replace")
+    assert "the data of yamyi-private is not in the replay: its manifest says" in log, log[-600:]
+    viewer = work / "data-private-viewer"
+    install_private(viewer)
+    write_ini(viewer, tiers_ini("blue"), "yamyi-private")
+    before = tree_digest(viewer / "mod-data")
+    out = run_game(environment(viewer, settings_for(**{"mod.yamyi-private": 0}), MEMORIES_PLAY=str(file)), work / "data-private-play.log")
+    assert differs(out) == ["mod-data: yamyi-private (the mod keeps it out of replays)"], differs(out)
+    found = OUT_OF_STEP.findall(out)
+    assert found and 4000 < int(found[0][1]) < 4400, "the play with no ini did not part where the first name is drawn"
+    notice = out_of_step_notice(out)
+    assert "the data of its mods is not all in the replay (yamyi-private (the mod keeps it out of replays))" in notice, notice
+    assert tree_digest(viewer / "mod-data") == before
+    # A viewer who STRICTly wants a replay that is whole is refused: a difference is a difference.
+    code, text = run_status(environment(viewer, settings_for(**{"mod.yamyi-private": 0}), MEMORIES_PLAY=str(file),
+                                        MEMORIES_REPLAY_STRICT="1"), work / "data-private-strict.log")
+    assert code == 3 and "refused" in text, (code, text[-300:])
+    print("player_replay_test: replay_data=false keeps a mod's data out, says so once at the start, and the notice names it")
+
+
+def mod_data_over_the_cap(work: Path) -> None:
+    """A folder over the replay's caps (a file over 16 MB here) is not copied: `big`, the play says so in one line and its
+    out-of-step notice gives the reason; the viewer's own folder is not read."""
+    red = tiers_ini("red")
+    big = bytes(16 * 1024 * 1024 + 1)
+    file = record_from_boot_item(work, "data-big", {**SHIPPED_OFF, "mod.yamyi-mods": 1, "mod.yamyi-mods.rarity_name_colors": 1},
+                                 presses=names_presses(), frames=NAMES_FRAMES,
+                                 prepare=lambda user: write_ini(user, red, extra={"big.bin": big}))
+    data = facts(recording_lines(file), "mod-data")["mod-data"]
+    assert re.fullmatch(rf"yamyi-mods=big/2/{len(red.encode()) + len(big)}", data), data
+    with zipfile.ZipFile(file) as archive:
+        assert not [n for n in archive.namelist() if n.startswith("mod-data/")], archive.namelist()
+    log = (work / "data-big" / "game.log").read_text(encoding="utf-8", errors="replace")
+    assert "the data of yamyi-mods is not in the replay: it is over the replay's caps" in log, log[-600:]
+    viewer = work / "data-big-viewer"
+    write_ini(viewer, tiers_ini("blue"))
+    out = run_game(environment(viewer, settings_for(**{"mod.yamyi-mods": 0}), MEMORIES_PLAY=str(file)), work / "data-big-play.log")
+    assert differs(out) == ["mod-data: yamyi-mods (too big to be in the replay)"], differs(out)
+    assert "yamyi-mods (too big to be in the replay)" in out_of_step_notice(out), out_of_step_notice(out)
+    print("player_replay_test: a folder over the caps is marked big, not copied, and the play says so")
+
+
+def mod_data_stays_the_replays_after_a_stop(work: Path, file: Path) -> None:
+    """A play that stops with the game going on (the control channel's `load`, a host action) keeps the replay's mod-data
+    redirect, and the copied files stay where they were unpacked: what the mod writes or reads is the replay's, the
+    viewer's own mod-data/ is byte for byte as it was."""
+    viewer = work / "data-stop-viewer"
+    blue = tiers_ini("blue")
+    write_ini(viewer, blue)
+    before = tree_digest(viewer / "mod-data")
+    game = yfm_control.Game(EXE, out=work / "data-stop", settings={**SHIPPED_OFF, "mod.yamyi-mods": 0},
+                            env={"MEMORIES_PLAY": str(file), "MEMORIES_USER_DIR": str(viewer), "SDL_AUDIODRIVER": "dummy"})
+    log_path = work / "data-stop" / "game.log"
+    try:
+        game.step(300)
+        try:
+            game.command(f"load {work / 'no-such.state'}")
+            raise AssertionError("a state that is not there was loaded")
+        except yfm_control.ControlError:
+            pass
+        game.step(60)
+        stopped = log_path.read_text(encoding="utf-8", errors="replace")
+        assert re.search(r"mod data to \S*\.playing", stopped), "after the stop the mod data is not the replay's own copy"
+        inside = viewer / "replays/.playing/mod-data/yamyi-mods/card_name_color.ini"
+        assert inside.is_file() and inside.read_text(encoding="utf-8") == tiers_ini("red")
+        game.quit()
+    finally:
+        game.close()
+    assert tree_digest(viewer / "mod-data") == before, "a play that stopped wrote the viewer's mod-data"
+    print("player_replay_test: after a stop the mod's data is still the replay's copy, and the viewer's folder is as it was")
 
 
 def hashes_of(file: Path) -> list[tuple[int, int, str]]:
@@ -1789,6 +2017,10 @@ def main() -> int:
         mods_from_a_state(work, fixtures)
         a_play_that_stops_keeps_the_replays_mods(work, modded)
         a_file_from_before_the_mod_lines_plays(work, modded)
+        data_file = mod_data_is_in_the_replay(work)
+        mod_data_the_mod_keeps_out(work, fixtures)
+        mod_data_over_the_cap(work)
+        mod_data_stays_the_replays_after_a_stop(work, data_file)
     except BaseException:
         print(f"player_replay_test: kept {work}")
         raise
