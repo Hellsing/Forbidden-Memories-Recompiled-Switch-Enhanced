@@ -128,6 +128,9 @@ int Settings_DropOverrides(void);
  * Settings_SetNow is Settings_Set without the question. The game's thread only. */
 void Settings_Hold(int (*hold)(SettingId id, int value));
 void Settings_SetNow(SettingId id, int value);
+/* What a menu shows and steps from: the change a hold keeps back while one waits (the row ticks at once, a second click
+ * asks to undo it, two slider presses are two steps), else Settings_Get. */
+int Settings_GetPending(SettingId id);
 #endif
 /* Every fixed setting that has a key as "key=value" words, one space apart, in
  * id order: what a crash report's `settings` fact and a replay's `F settings:`

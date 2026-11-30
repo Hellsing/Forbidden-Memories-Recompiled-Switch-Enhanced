@@ -102,6 +102,9 @@ int Recorder_DeckScreenPad(uint16_t *bits, uint16_t *fixed);
  * line in the log, and plays on; MEMORIES_REPLAY_CHECK_EVERY=N compares every N-th recorded frame only, 0 none), and
  * then the A and P lines of what was asked for since the last point and does it; a play does the file's. */
 void Recorder_Point(unsigned frame);
+/* Every presented frame, ahead of the wait for the VBlank (libetc.c): only the tests' MEMORIES_REPLAY_HOLD_AT, which
+ * sets a game setting or stops the recording there, between two safe points, as the menu would. */
+void Recorder_Frame(unsigned frame);
 /* F6, Game > Deck slots, MEMORIES_DECKS_AT: the deck slots are opened (DeckMenu_Request), at the next Recorder_Point
  * while recording (the line is written there), at once when nothing runs, and not at all while a replay plays: the
  * viewer's keys are not the recording's. The one entry for all of them. */

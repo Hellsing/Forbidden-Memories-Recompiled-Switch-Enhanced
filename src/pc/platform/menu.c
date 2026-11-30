@@ -1626,12 +1626,12 @@ static int item_state(const Item *item)
     if (item->id == ACT_PAUSE) return Platform_ClockRate() == 0;
     if (item->id == RADIO_STATE_SLOT) return Platform_StateSlot() == item->value;
     if (item->id == CHECK_TRACE) return Log_Enabled((LogChannel)item->value);
-    if (item->setting >= 0 && item->kind == ITEM_CHECK) return Settings_Get(item->setting) != 0;
+    if (item->setting >= 0 && item->kind == ITEM_CHECK) return Settings_GetPending(item->setting) != 0;
     if (item->setting == SET_INTERNAL_SCALE && item->kind == ITEM_RADIO) {
         int scale = Settings_Get(item->setting); /* the one that runs, when the saved one did not fit */
         return (scale > scale_ceiling ? scale_ceiling : scale) == item->value;
     }
-    if (item->setting >= 0 && item->kind == ITEM_RADIO) return Settings_Get(item->setting) == item->value;
+    if (item->setting >= 0 && item->kind == ITEM_RADIO) return Settings_GetPending(item->setting) == item->value;
     return 0;
 }
 
@@ -2396,7 +2396,7 @@ static void activate(const Item *item, int *quit)
     case CHECK_TRACE: Log_Enable((LogChannel)item->value, !Log_Enabled((LogChannel)item->value)); break;
     default:
         if (item->setting >= 0 && item->kind == ITEM_CHECK) {
-            Settings_Set(item->setting, !Settings_Get(item->setting));
+            Settings_Set(item->setting, !Settings_GetPending(item->setting));
         } else if (item->setting >= 0 && item->kind == ITEM_RADIO) {
             Settings_Set(item->setting, item->value);
         }
@@ -2481,7 +2481,7 @@ static void update_card_drops_item(void)
 static int slider_value(const Item *item)
 {
     if (item->setting == SET_CARD_DROPS && card_drops_lock) return card_drops_lock;
-    return Settings_Get(item->setting);
+    return Settings_GetPending(item->setting);
 }
 
 static void update_shortcuts(void)
@@ -2574,7 +2574,7 @@ int Menu_Event(const MenuEvent *event, int *quit)
             if (full > h) slider_geometry(level, index, &sx, &middle);
             if (item->kind == ITEM_SLIDER && !item_off(item) &&
                 (full <= h || (item_at(level, event->x, event->y) == index && event->x >= sx))) {
-                set_slider(item, Settings_Get(item->setting) + slider_step(item) * event->wheel);
+                set_slider(item, Settings_GetPending(item->setting) + slider_step(item) * event->wheel);
                 Settings_Save();
                 return 1;
             }
@@ -2663,7 +2663,7 @@ int Menu_Event(const MenuEvent *event, int *quit)
                 /* The pointer can rest on a slider that is off: the key
                  * does nothing there. */
                 if (!item_off(item)) {
-                    set_slider(item, Settings_Get(item->setting) + (event->key == MENU_KEY_RIGHT ? 1 : -1) * slider_step(item));
+                    set_slider(item, Settings_GetPending(item->setting) + (event->key == MENU_KEY_RIGHT ? 1 : -1) * slider_step(item));
                     Settings_Save();
                 }
             } else if (event->key == MENU_KEY_RIGHT && item && item->kind == ITEM_SUBMENU) {

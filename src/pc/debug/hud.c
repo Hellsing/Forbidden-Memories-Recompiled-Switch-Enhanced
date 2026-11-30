@@ -222,25 +222,6 @@ void Hud_Draw(MenuCanvas *canvas)
     cover(x, y, w, h);
 }
 
-void Hud_DrawPicture(uint32_t *pixels, int w, int h)
-{
-    MenuCanvas canvas;
-    int kept_x, kept_y, kept_w, kept_h, x, y, cw, ch;
-    canvas.pixels = pixels;
-    canvas.stride = w;
-    canvas.width = w;
-    canvas.height = h;
-    canvas.alpha = 0; /* the picture is there already: drawn straight over it */
-    FusionHelper_GetViewport(&kept_x, &kept_y, &kept_w, &kept_h);
-    FusionHelper_Viewport(0, 0, w, h);
-    stats_box.x = stats_box.y = stats_box.w = stats_box.h = 0;
-    FusionHelper_Draw(&canvas, &x, &y, &cw, &ch);
-    RankMeter_Draw(&canvas, &x, &y, &cw, &ch);
-    FreeDuelProgress_Draw(&canvas, &x, &y, &cw, &ch);
-    draw_parted(&canvas, &x, &y, &cw, &ch);
-    FusionHelper_Viewport(kept_x, kept_y, kept_w, kept_h);
-}
-
 static unsigned parted_signature(void)
 {
     unsigned frame;

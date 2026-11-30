@@ -117,34 +117,58 @@ def mod_lines(work: Path) -> None:
     assert not list((work / "output").glob("*/user/mod-data")), "no mod-data is copied"
 
 
+def reports(call) -> list[str]:
+    """What replay.py says (replay.report) while `call` runs."""
+    said: list[str] = []
+    with mock.patch.object(replay, "report", side_effect=lambda message, **_: said.append(message)):
+        call()
+    return said
+
+
 def host_actions(work: Path) -> None:
-    """A and P lines (the deck slots, a game setting changed: recorder.h) are neither frames nor checkpoints: a recording
-    that has them, played by a game that writes them again, passes the check; one whose play lacks them (a build that
-    skips them) still passes, as the frames are the verdict; and they are kept, not parsed away, whichever way the check
-    goes. A frame that differs fails as it did."""
+    """A and P lines (the deck slots, a game setting changed: recorder.h) are neither frames nor checkpoints. A check over a file
+    that has them, played by a game that writes them again, reports every frame as recorded and no difference; one whose play
+    lacks them (a build that skips them) says the same, as the frames are the verdict; a frame after an A line that differs is
+    the first difference. `parse` keeps them, and `--update` keeps what the play wrote (they are the play's lines) while it
+    still keeps only the hashes the file had (a thinned file stays thinned: the filter drops H lines, never an A or a P)."""
     actions = ("H 1 1 aa\nP 2 2 jp_buttons=1\nH 2 2 bb\nA 5 5 deck-slots\nH 5 5 cc\nP 6 6 card_drops=7\nH 6 6 dd\n"
                "E 6 6\n")
     recorded = replay_of(work / "actions", HEAD + actions)
     again = work / "actions-again.txt"
     again.write_text(HEAD + actions)
-    assert replay.check(recorded, again), "a play that writes the A and P lines again passes"
+    said = reports(lambda: assert_true(replay.check(recorded, again)))
+    assert said == ["replay: actions: 4 frames as recorded"], said
     skipped = work / "actions-skipped.txt"
     skipped.write_text(HEAD + actions.replace("P 2 2 jp_buttons=1\n", "").replace("A 5 5 deck-slots\n", ""))
-    assert replay.check(recorded, skipped), "the lines are no frames: a play without them passes when the frames agree"
+    said = reports(lambda: assert_true(replay.check(recorded, skipped)))
+    assert said == ["replay: actions: 4 frames as recorded"], said   # the lines are no frames
     wrong = work / "actions-wrong.txt"
     wrong.write_text(HEAD + actions.replace("H 5 5 cc", "H 5 5 c0"))
-    assert not replay.check(recorded, wrong), "a frame after an A line that differs fails"
+    said = reports(lambda: assert_true(not replay.check(recorded, wrong)))
+    assert len(said) == 1 and "FIRST DIFFERENCE at VBlank 5 (frame 5 when recorded): expected cc, got c0" in said[0], said
     parsed = replay.parse(again)
     assert parsed["A"] == ["A 5 5 deck-slots"] and parsed["P"] == ["P 2 2 jp_buttons=1", "P 6 6 card_drops=7"], parsed
-    assert parsed["H"][(6, 6)] == "dd" and parsed["E"] == (6, 6)
-    # --update keeps what the play wrote: the thinned hashes of the file, the A and P lines of the play.
+    assert parsed["H"][(6, 6)] == "dd" and parsed["E"] == (6, 6) and len(parsed["H"]) == 4 and len(parsed["I"]) == 1
+    # A thinned file (two of the four hashes): a play that has all of them, and the lines, is as recorded for those two.
+    thin = replay_of(work / "actions-thin", HEAD + "H 2 2 bb\nH 6 6 dd\nE 6 6\n")
+    said = reports(lambda: assert_true(replay.check(thin, again)))
+    assert said == ["replay: actions-thin: 2 frames as recorded"], said
+    # --update: the play's own lines are the file's afterwards, with the hashes the file had and no others.
     with mock.patch.object(replay, "OUTPUT", work / "output"), \
          mock.patch.object(replay, "launcher", return_value=([sys.executable, str(work / "actions_game.py")], {})):
         (work / "actions_game.py").write_text("import os\nfrom pathlib import Path\n"
-                                              f"Path(os.environ['MEMORIES_RECORD']).write_text({HEAD + actions.replace('cc', 'c1')!r})\n")
-        assert replay.play(recorded.path, Path(sys.executable), False, True, 5)
-    text = (recorded.path / "recording.txt").read_text()
-    assert "A 5 5 deck-slots" in text and "P 2 2 jp_buttons=1" in text and "H 5 5 c1" in text, text
+                                              f"Path(os.environ['MEMORIES_RECORD']).write_text({HEAD + actions.replace('dd', 'd1')!r})\n")
+        assert replay.play(thin.path, Path(sys.executable), False, True, 5)
+    text = (thin.path / "recording.txt").read_text().splitlines()
+    assert [line for line in text if line.startswith(("A ", "P "))] == ["P 2 2 jp_buttons=1", "A 5 5 deck-slots", "P 6 6 card_drops=7"], text
+    assert [line for line in text if line.startswith("H ")] == ["H 2 2 bb", "H 6 6 d1"], text   # thinned still: 2 of 4, updated
+    # ...and the updated file checks clean against the play that wrote it, with its lines in place.
+    said = reports(lambda: assert_true(replay.check(thin, work / "actions-again.txt") is False))
+    assert len(said) == 1 and "expected d1, got dd" in said[0], said   # a play of the old hashes is now the one that differs
+
+
+def assert_true(value) -> None:
+    assert value
 
 
 def main() -> int:

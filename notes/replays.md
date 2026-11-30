@@ -418,11 +418,20 @@ frame, a pause needs a dismissal, a stop throws the rest away):
 - **A red `!` and the frame**, in the game's own font (`FONT_ART_RED`, `Hud_Draw`), at the picture's top right, for the rest
   of the play. Host-drawn, never in VRAM, so it cannot reach the hash. It is part of `Hud_OtherSignature`, so it
   repaints with the HUD off, and sits under the statistics' panel (level 1: the panel is also at the window's top
-  right) and above the row of Free Duel progress ("12/157", a different row). `MEMORIES_DUMP_OVERLAY` puts it, and the
-  other picture overlays, on a headless dump (`Hud_DrawPicture`).
-- **The log**, once: `memories-pc: replay: out of step at VBlank V frame F: recorded <h>, got <h>`, and at the end
-  `replay: N frames checked: all as recorded` or `...: first difference at frame F`. The control channel's `info` ends with
+  right) and above the row of Free Duel progress ("12/157", a different row).
+- **The log**, once: `memories-pc: replay: out of step at VBlank V frame F: recorded <h>, got <h>` (a recorded point the
+  play never reached has no hash to give: `got nothing: the play has no such frame`), and at the end
+  `replay: N frames checked: all as recorded` or `...: first difference at frame F`. A play that never began (its start
+  state did not load) says `the frame hashes were not compared: no frame of the replay was played` instead. The control channel's `info` ends with
   `replay none|playing|parted <frame>` (notes/agent-control.md).
+
+**The file's own lines.** The cursor goes one way, so the `H` lines must come in order, each point after the one before.
+A line that is not (out of order, or the same point twice: a file edited by hand or made by another tool) stops the check
+with one log line (`the recording's H lines are not in order`), no notice and an end line that says it stopped: such a
+file cannot be said to have been parted from. `replay.py` keeps a table and does not care. A line that starts with `H` and is
+no hash is skipped and told once. `MEMORIES_REPLAY_CHECK_EVERY` that is not a number (`abc`, `-1`) is told and means every
+frame. The cursor is closed when the play ends and at a restart (`Recorder_BeforeRestart`): Windows refuses to remove
+`replays/.playing` while it is open.
 
 **What is compared when the mods differ.** The hash covers all of VRAM, so a texture pack or named images (`textures`,
 `assets` in a manifest: they count as mods, above) that the play has and the recording had not, or the other way round,
@@ -536,6 +545,9 @@ it used to end the recording, and before that to be lost, so that the play parte
 `MEMORIES_REPLAY_SET_AT=<VBlank>:<key>=<value>[,...]` is the tests' knob: it
 sets up to four at the first safe point from each VBlank of the recording
 (a headless run has no menu to click), through `Settings_Set` as the menu does.
+`MEMORIES_REPLAY_HOLD_AT=<frame>:<key>=<value>|record-stop[,...]` asks from `Recorder_Frame`, the frame hook ahead of the
+wait for the VBlank where the menu is served (`libetc.c`), so a value really waits for the VBlanks and for the point:
+the tests use it for two changes before a point, a change and its revert, and a value held when the recording stops.
 
 ## Host actions in the file: A and P lines
 

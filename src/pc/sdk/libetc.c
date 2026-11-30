@@ -348,6 +348,7 @@ __attribute__((noinline)) static int vsync(int mode, void *caller)
         Memories_PresentDisplay();
         TitleJump_Frame(Memories_PresentedFrames());
         DeckMenu_Frame(Memories_PresentedFrames());
+        Recorder_Frame(Memories_PresentedFrames()); /* MEMORIES_REPLAY_HOLD_AT (tests) */
         clock_gettime(CLOCK_MONOTONIC, &t1);
         {
             unsigned p = (unsigned)((t1.tv_sec - t0.tv_sec) * 1000000 + (t1.tv_nsec - t0.tv_nsec) / 1000), g = 0;

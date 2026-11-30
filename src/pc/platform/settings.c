@@ -166,6 +166,7 @@ static int stored[SET_COUNT];
 static int base[SET_COUNT];
 static int override_value[SET_COUNT];
 static unsigned char overridden[SET_COUNT];
+static int pending_set[SET_COUNT], pending_value[SET_COUNT];   /* a change a recording's hold keeps back (Settings_Hold), and what it is */
 static unsigned char said[SET_COUNT];
 static char unknown[MAX_UNKNOWN][MAX_LINE];
 static int unknown_count;
@@ -329,6 +330,7 @@ void Settings_Load(void)
     int id;
     unknown_count = named_count = named_error = 0;
     for (id = 0; id < SET_COUNT; id++) values[id] = stored[id] = info[id].def;
+    memset(pending_set, 0, sizeof(pending_set));   /* what a hold kept back is gone with the values it was to change */
     file = fopen(settings_path(), "r");
     if (file) {
         while (fgets(line, sizeof(line), file)) {
@@ -449,9 +451,16 @@ static int (*holder)(SettingId id, int value);
 
 void Settings_Hold(int (*hold)(SettingId id, int value)) { holder = hold; }
 
+int Settings_GetPending(SettingId id)
+{
+    if (id < 0 || id >= SET_COUNT) return 0;
+    return pending_set[id] ? pending_value[id] : values[id];
+}
+
 static void set_now(SettingId id, int value)
 {
     int i;
+    pending_set[id] = 0;
     if (values[id] == value) return;
     values[id] = value;
     for (i = 0; i < observer_count; i++) observers[i](id, value);
@@ -469,7 +478,11 @@ void Settings_Set(SettingId id, int value)
         return;
     }
     /* A recording holds the change until its next safe point: the save already has the player's choice. */
-    if (holder && holder(id, value)) return;
+    if (holder && holder(id, value)) {
+        pending_set[id] = 1;
+        pending_value[id] = value;
+        return;
+    }
     set_now(id, value);
 }
 
@@ -480,6 +493,7 @@ void Settings_SetNow(SettingId id, int value)
     stored[id] = value;
     if (overridden[id]) {
         base[id] = value;
+        pending_set[id] = 0;
         return;
     }
     set_now(id, value);
@@ -511,6 +525,7 @@ void Settings_Override(SettingId id, int value)
     int i;
     if (id < 0 || id >= SET_COUNT || !info[id].key) return;
     value = clamp(id, value);
+    pending_set[id] = 0;
     override_value[id] = value;
     if (overridden[id]) {
         if (values[id] == value) return;

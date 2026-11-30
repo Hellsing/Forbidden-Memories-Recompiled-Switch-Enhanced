@@ -838,9 +838,12 @@ static void flush_held(unsigned index, unsigned frame, int write)
         values[i] = held[i].value;
     }
     for (i = 0; i < count; i++) {
-        if (Settings_Get(ids[i]) == values[i]) continue;
-        if (write) write_action(index, frame, ACTION_SET, ids[i], values[i]);
-        apply_action(ACTION_SET, ids[i], values[i], 0);
+        int changed = Settings_Get(ids[i]) != values[i];
+        if (changed && write) write_action(index, frame, ACTION_SET, ids[i], values[i]);
+        else if (changed) fprintf(stderr, "memories-pc: replay: %s=%d, asked for before the recording ended, is made at once\n",
+                                  Settings_Key(ids[i]), values[i]);
+        if (changed) apply_action(ACTION_SET, ids[i], values[i], 0);
+        else Settings_SetNow(ids[i], values[i]); /* nothing to write or tell: the value was asked back, the hold is over */
     }
     if (deck) {
         if (write) write_action(index, frame, ACTION_DECK_SLOTS, 0, 0);
@@ -877,6 +880,32 @@ static int set_at_count;
 static unsigned save_at[4];
 static int save_at_count, save_at_next;
 
+/* MEMORIES_REPLAY_HOLD_AT=<frame>:<key>=<value>|record-stop[,...] (tests, up to four): from the first presented frame
+ * that is that one, Recorder_Frame (libetc.c, ahead of the wait for the VBlank, where the menu is served and the frame
+ * hook of MEMORIES_DECKS_AT runs) sets the setting through Settings_Set, or stops the recording, as a click or a key
+ * between two safe points would: what a recording holds waits for the VBlanks and for Recorder_Point. */
+#define HOLD_AT_MAX 4
+static struct { unsigned frame; int id, value, stop, done; } hold_at[HOLD_AT_MAX];
+static int hold_at_count;
+
+void Recorder_Frame(unsigned frame)
+{
+    int i;
+    for (i = 0; i < hold_at_count; i++) {
+        if (hold_at[i].done || frame < hold_at[i].frame) continue;
+        hold_at[i].done = 1;
+        if (hold_at[i].stop) {
+            fprintf(stderr, "memories-pc: replay: the recording is stopped at frame %u (MEMORIES_REPLAY_HOLD_AT)\n", frame);
+            Recorder_Stop();
+        } else if (hold_at[i].id >= 0) {
+            fprintf(stderr, "memories-pc: replay: %s=%d asked at frame %u, recording index %u (MEMORIES_REPLAY_HOLD_AT)\n",
+                    Settings_Key((SettingId)hold_at[i].id), hold_at[i].value, frame,
+                    started ? Platform_VBlankCount() - start_vblank : 0u);
+            Settings_Set((SettingId)hold_at[i].id, hold_at[i].value);
+        }
+    }
+}
+
 static void set_at_parse(void)
 {
     const char *text = getenv("MEMORIES_REPLAY_SET_AT");
@@ -895,6 +924,23 @@ static void set_at_parse(void)
         else break;
     }
 
+    text = getenv("MEMORIES_REPLAY_HOLD_AT");
+    while (text && *text && hold_at_count < HOLD_AT_MAX) {
+        int length = 0, value;
+        unsigned frame;
+        if (sscanf(text, "%u:record-stop%n", &frame, &length) == 1 && length) {
+            hold_at[hold_at_count].stop = 1;
+        } else if (sscanf(text, "%u:%63[^=]=%d%n", &frame, key, &value, &length) == 3) {
+            hold_at[hold_at_count].id = Settings_IdForKey(key);
+            hold_at[hold_at_count].value = value;
+        } else {
+            break;
+        }
+        hold_at[hold_at_count++].frame = frame;
+        text += length;
+        if (*text == ',') text++;
+        else break;
+    }
     text = getenv("MEMORIES_REPLAY_SAVE_AT");
     while (text && *text && save_at_count < 4) {
         char *end;
@@ -1069,6 +1115,7 @@ static FILE *check_file;
 static char *check_line;
 static size_t check_capacity;
 static int check_on;               /* comparing the hashes of this play (and until its first difference) */
+static int check_begun;            /* a point of the play was reached: the check has something to say */
 static int check_ran;              /* ...it began, so the end says how it went */
 static unsigned check_every = 1;   /* MEMORIES_REPLAY_CHECK_EVERY */
 static unsigned check_count, check_skipped;
@@ -1092,19 +1139,49 @@ static unsigned long long timed_hash(void)
 }
 
 /* The recording's next `H` line into `expected`: 0 at the end of the file. */
+static unsigned check_lines;       /* lines of recording.txt the cursor has read */
+static int check_unordered;        /* the file's H lines are not in order: the check stopped */
+static unsigned last_index, last_frame;
+static int check_have_last;
+static int malformed_told;
+
+/* The cursor goes one way, so the file's H lines must come in order, each point after the one before (the game writes
+ * them so: every point has its own VBlank). replay.py puts them in a table and does not care; here a line that is not
+ * after the one before it (out of order, or the same point twice: a file edited by hand or made by another tool) stops
+ * the check with a line in the log and no notice: it cannot say the play parted from such a file. A line that starts
+ * `H ` and is no hash is skipped, and told once. */
 static int read_expected(void)
 {
     unsigned index, frame;
     unsigned long long hash;
     expected.valid = 0;
     while (check_file && header_line(check_file, &check_line, &check_capacity) > 0) {
-        if (check_line[0] == 'H' && check_line[1] == ' ' && sscanf(check_line + 2, "%u %u %llx", &index, &frame, &hash) == 3) {
-            expected.valid = 1;
-            expected.index = index;
-            expected.frame = frame;
-            expected.hash = hash;
-            return 1;
+        check_lines++;
+        if (check_line[0] != 'H' || check_line[1] != ' ') continue;
+        if (sscanf(check_line + 2, "%u %u %llx", &index, &frame, &hash) != 3) {
+            if (!malformed_told) {
+                malformed_told = 1;
+                fprintf(stderr, "memories-pc: replay: line %u of the recording starts with H and is no frame hash: skipped "
+                                "(told once)\n", check_lines);
+            }
+            continue;
         }
+        if (check_have_last && !(index > last_index || (index == last_index && frame > last_frame))) {
+            fprintf(stderr, "memories-pc: replay: the recording's H lines are not in order (VBlank %u frame %u, line %u, comes "
+                            "after VBlank %u frame %u): the frame hashes are not compared from here\n", index, frame, check_lines,
+                    last_index, last_frame);
+            check_unordered = 1;
+            check_on = 0;
+            return 0;
+        }
+        check_have_last = 1;
+        last_index = index;
+        last_frame = frame;
+        expected.valid = 1;
+        expected.index = index;
+        expected.frame = frame;
+        expected.hash = hash;
+        return 1;
     }
     return 0;
 }
@@ -1118,7 +1195,14 @@ static void check_begin(void)
 {
     char pictures[300];
     const char *every = getenv("MEMORIES_REPLAY_CHECK_EVERY");
-    if (every && *every) check_every = (unsigned)strtoul(every, NULL, 10);
+    if (every && *every) {
+        char *end;
+        unsigned long wanted = strtoul(every, &end, 10);
+        if (*end || *every == '-' || *every == '+' || wanted > 1000000ul)
+            fprintf(stderr, "memories-pc: replay: MEMORIES_REPLAY_CHECK_EVERY=%.20s is not a number (0 to 1000000): every frame is "
+                            "compared\n", every);
+        else check_every = (unsigned)wanted;
+    }
     if (!check_every) {
         fprintf(stderr, "memories-pc: replay: the frame hashes are not compared (MEMORIES_REPLAY_CHECK_EVERY=0)\n");
         return;
@@ -1165,6 +1249,7 @@ static void check_point(unsigned index, unsigned frame, unsigned long long *hash
 {
     int here, last;
     unsigned long long got;
+    check_begun = 1;
     if (!check_on || !expected.valid) return;
     here = expected.index == index && expected.frame == frame;
     last = play_has_end && expected.index == play_end && expected.frame == frame;
@@ -1172,8 +1257,9 @@ static void check_point(unsigned index, unsigned frame, unsigned long long *hash
         /* A point the file has no line for (thinned) comes before it. One it has and the play went past never came:
          * replay.py's "the run ended or took another path". */
         if (expected.index < index || (expected.index == index && expected.frame < frame)) {
-            fprintf(stderr, "memories-pc: replay: out of step at VBlank %u frame %u: recorded %016llx, got no such frame "
-                            "(the play took another path)\n", expected.index, expected.frame, expected.hash);
+            /* No hash to give for "got": the play has no point with that frame (it took another path, or ended). */
+            fprintf(stderr, "memories-pc: replay: out of step at VBlank %u frame %u: recorded %016llx, got nothing: the play "
+                            "has no such frame (it took another path)\n", expected.index, expected.frame, expected.hash);
             parted = 1;
             parted_frame = expected.frame;
             check_on = 0;
@@ -1214,7 +1300,13 @@ static void check_end(void)
     check_file = NULL;
     free(check_line);
     check_line = NULL;
+    if (!check_begun) {
+        fprintf(stderr, "memories-pc: replay: the frame hashes were not compared: no frame of the replay was played\n");
+        return;
+    }
     if (parted) fprintf(stderr, "memories-pc: replay: %u frames checked: first difference at frame %u\n", check_count, parted_frame);
+    else if (check_unordered)
+        fprintf(stderr, "memories-pc: replay: %u frames checked: stopped, the recording's H lines are not in order\n", check_count);
     else fprintf(stderr, "memories-pc: replay: %u frames checked: all as recorded\n", check_count);
     fprintf(stderr, "memories-pc: replay: the check cost %.3f ms a frame on average (%u hashes made%s)\n",
             hash_count ? hash_ms / hash_count : 0.0, hash_count, check_skipped ? "; the others skipped" : "");
@@ -1714,6 +1806,7 @@ void Recorder_HostAction(const char *what)
 
 void Recorder_BeforeRestart(void)
 {
+    check_end(); /* the cursor on replays/.playing/recording.txt: the next play removes that folder, which Windows refuses while open */
     if (recording) Recorder_Stop();
     Recorder_FinishPacking(); /* the restart ends this process, threads and all */
 }
