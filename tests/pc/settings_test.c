@@ -273,11 +273,13 @@ static void holding(const char *path)
     assert(Settings_Get(SET_CARD_BROWSE) == 1 && Settings_Save() && contains(path, "card_browse=1\n"));
     Settings_SetNow(SET_CARD_BROWSE, 0);
     assert(Settings_DropOverrides() == 1 && Settings_Get(SET_CARD_BROWSE) == 0);
-    /* A reload forgets what was held (the values it was to change are the file's again). */
+    /* A reload forgets what was held (the values it was to change are the file's again). The file holds the other value, so
+     * that a pending value that survived the load would show. */
+    assert(Settings_Save() && contains(path, "card_browse=0\n"));
     Settings_Set(SET_CARD_BROWSE, 1);
     assert(Settings_GetPending(SET_CARD_BROWSE) == 1 && Settings_Get(SET_CARD_BROWSE) == 0);
     Settings_Load();
-    assert(Settings_GetPending(SET_CARD_BROWSE) == Settings_Get(SET_CARD_BROWSE));
+    assert(Settings_Get(SET_CARD_BROWSE) == 0 && Settings_GetPending(SET_CARD_BROWSE) == 0);
     mark = asked;
     Settings_Hold(NULL);
     Settings_Set(SET_CARD_BROWSE, 1);   /* nobody to ask */

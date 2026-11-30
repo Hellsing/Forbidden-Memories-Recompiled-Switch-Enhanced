@@ -1307,6 +1307,9 @@ static void check_end(void)
     if (parted) fprintf(stderr, "memories-pc: replay: %u frames checked: first difference at frame %u\n", check_count, parted_frame);
     else if (check_unordered)
         fprintf(stderr, "memories-pc: replay: %u frames checked: stopped, the recording's H lines are not in order\n", check_count);
+    else if (!check_count)
+        fprintf(stderr, "memories-pc: replay: 0 frames checked: no frame had a hash to compare (the recording has no H line "
+                        "for a point played, or MEMORIES_REPLAY_CHECK_EVERY left them all out)\n");
     else fprintf(stderr, "memories-pc: replay: %u frames checked: all as recorded\n", check_count);
     fprintf(stderr, "memories-pc: replay: the check cost %.3f ms a frame on average (%u hashes made%s)\n",
             hash_count ? hash_ms / hash_count : 0.0, hash_count, check_skipped ? "; the others skipped" : "");

@@ -1675,6 +1675,22 @@ def the_check_and_a_file_that_is_not_in_order(work: Path, file: Path) -> None:
     done = CHECKED.search(out)
     assert done and int(done.group(1)) == count, (done and done.group(0))   # not off, and not every 4th: every frame
 
+    # Nothing to compare is not "all as recorded": no H line at all, every one malformed, every one sampled away.
+    def without(keep) -> "callable":
+        def change(data: bytes) -> bytes:
+            lines = data.decode().split("\n")
+            return "\n".join(keep(line) for line in lines if keep(line) is not None).encode()
+        return change
+
+    cases = (("none", without(lambda line: None if line.startswith("H ") else line), {}),
+             ("malformed", without(lambda line: "H x" if line.startswith("H ") else line), {}),
+             ("sampled", without(lambda line: None if line.startswith("H ") and line.split()[2] == "0" else line),
+              {"MEMORIES_REPLAY_CHECK_EVERY": "1000000"}))
+    for tag, change, extra in cases:
+        out = play_the_check(work, altered(file, work / f"ord-nothing-{tag}.yfmreplay", "recording.txt", change), f"ord-nothing-{tag}", **extra)
+        assert "0 frames checked: no frame had a hash to compare" in out and "all as recorded" not in out, (tag, out[-500:])
+        assert "out of step at" not in out, tag
+
     played = work / "ord-recorded.txt"
     out = run_game(environment(work / "ord-recorded-user", MEMORIES_PLAY=str(file), MEMORIES_RECORD=str(played)), work / "ord-recorded.log")
     cost = re.search(r"the check cost [0-9.]+ ms a frame on average \((\d+) hashes made", out)
@@ -1700,8 +1716,10 @@ def held_settings_wait_for_the_point(work: Path) -> None:
                                 settings={"mod.3d-monsters": 0, "mod.hand-camera": 0})
         try:
             game.wait_until(lambda g: g.info()["frame"] >= 600, 3000, what="frame 600")
-            start_recording(game, file)
-            game.step(300)
+            start_recording(game, file)   # at the next state point: up to 400 steps after frame 600
+            started = game.info()["frame"]
+            assert started < 1050, f"the recording began at frame {started}: the asks (frames 1100 and 1160) would come first"
+            game.wait_until(lambda g: g.info()["frame"] >= 1300, 3000, every=10, what="frame 1300")
             if "record-stop" not in spec:
                 game.command("record stop")
             game.step(2)
@@ -1710,14 +1728,14 @@ def held_settings_wait_for_the_point(work: Path) -> None:
             game.close()
         return file, (work / f"hold-{tag}" / "game.log").read_text(encoding="utf-8", errors="replace")
 
-    file, log = record("changes", "700:card_drops=7,700:card_drops=9,760:jp_buttons=1,760:jp_buttons=0")
+    file, log = record("changes", "1100:card_drops=7,1100:card_drops=9,1160:jp_buttons=1,1160:jp_buttons=0")
     lines = whole_replay(file)
     p_lines = [line for line in lines if line.startswith("P ")]
     assert "is not part of a replay" not in log and "Recording stopped" not in log, "a held setting ended the recording"
     assert [line.split()[3] for line in p_lines] == ["card_drops=9"], p_lines
-    asked = [int(index) for index in re.findall(r"card_drops=\d asked at frame 700, recording index (\d+)", log)]
+    asked = [int(index) for index in re.findall(r"card_drops=\d asked at frame 1100, recording index (\d+)", log)]
     assert len(asked) == 2 and int(p_lines[0].split()[1]) > max(asked), (asked, p_lines)   # made at a later VBlank than the ask
-    assert "jp_buttons=0 asked at frame 760" in log and not any("jp_buttons" in line for line in lines if line.startswith("P ")), \
+    assert "jp_buttons=0 asked at frame 1160" in log and not any("jp_buttons" in line for line in lines if line.startswith("P ")), \
         "a change and its revert wrote a line"
     played = work / "hold-changes-played.txt"
     out = run_game(environment(work / "hold-changes-viewer", MEMORIES_PLAY=str(file), MEMORIES_RECORD=str(played)), work / "hold-changes-play.log")
@@ -1725,7 +1743,7 @@ def held_settings_wait_for_the_point(work: Path) -> None:
     assert [line for line in played.read_text(encoding="utf-8").splitlines() if line.startswith("P ")] == p_lines
     checked(file, played, "settings held between two points, played back")
 
-    file, log = record("stop", "700:deck_slots=0,700:record-stop")
+    file, log = record("stop", "1100:deck_slots=0,1100:record-stop")
     lines = whole_replay(file)
     assert not any(line.startswith("P ") for line in lines), "a value held when the recording stopped was written after the end"
     assert "deck_slots=0, asked for before the recording ended, is made at once" in log, "the held value was dropped at the stop"
