@@ -1361,6 +1361,46 @@ static void a_zip_of_raw_bytes_cannot_make_the_file_write_elsewhere(void)
     CHECK(!exists(name));   /* nothing of the refused mod is left */
 }
 
+/* A mod that looked for a file, did not find it and kept its defaults has read "nothing": an ini the player adds after is a change
+ * (size -1 in its reads); and a name in other letters is the same file where the file system says so. */
+static void a_file_the_mod_did_not_find_is_a_change_when_it_exists(void)
+{
+    static const char *const ids[] = {"look-a", "look-b", "look-c", "look-d"};
+    ReplayDataMod mods[4];
+    ReplayDataRead absent[1] = {{"config.ini", 0, -1}}, cased[1];
+    ReplayDataResult results[4];
+    char file[1100], recording[1100], state[1100], why[400], path[1400];
+    time_t now = time(NULL);
+    int i;
+    data_file("look-a", "config.ini", "c\n", 2);   /* the player added it after the mod looked */
+    data_file("look-a", "other.ini", "o\n", 2);
+    data_file("look-b", "other.ini", "o\n", 2);      /* still no config.ini */
+    data_file("look-d", "Config.ini", "c\n", 2);
+    snprintf(path, sizeof(path), "%s/user/mod-data/look-d/Config.ini", root);
+    CHECK(!set_times(path, now));
+    cased[0].name = "config.ini";   /* what the mod asked for; the disk has "Config.ini" */
+    cased[0].modified = (long long)now;
+    cased[0].size = 2;
+    for (i = 0; i < 4; i++) {
+        memset(&mods[i], 0, sizeof(mods[i]));
+        mods[i].id = ids[i];
+        mods[i].reads = i == 3 ? cased : absent;
+        mods[i].read_count = 1;
+    }
+    path_in(file, sizeof(file), "looked.yfmreplay");
+    CHECK(!ReplayFile_Begin(file, recording, sizeof(recording), state, sizeof(state), why, sizeof(why)));
+    ReplayFile_AddModData(file, mods, results, 4, 0);
+    ReplayFile_Abandon(file);
+    CHECK(results[0].status == REPLAY_DATA_CHANGED);   /* it looked, found none, and there is one now */
+    CHECK(results[1].status == REPLAY_DATA_COPIED && results[1].files == 1);   /* it looked, found none, and there still is none */
+    CHECK(results[2].status == REPLAY_DATA_NONE);      /* and no folder at all */
+#if defined(_WIN32) || defined(__APPLE__)
+    CHECK(results[3].status == REPLAY_DATA_COPIED);    /* "config.ini" and "Config.ini" are one file here, unchanged */
+#else
+    CHECK(results[3].status == REPLAY_DATA_CHANGED);   /* two files here: the one it read is not there */
+#endif
+}
+
 /* --- the notices ---------------------------------------------------------- */
 
 static void notices_queue_and_failures_stay(void)
@@ -1454,6 +1494,7 @@ int main(int argc, char **argv)
     a_recording_from_boot_keeps_what_the_mod_found();
     a_stranger_cannot_make_the_file_write_elsewhere();
     a_zip_of_raw_bytes_cannot_make_the_file_write_elsewhere();
+    a_file_the_mod_did_not_find_is_a_change_when_it_exists();
     the_question_names_what_is_missing();
     a_folder_that_cannot_be_emptied_stops_the_play();
     failures_leave_no_file();

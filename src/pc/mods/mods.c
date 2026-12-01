@@ -368,23 +368,37 @@ static FILE *host_open_asset(const MemoriesModHost *host, const char *relative)
 }
 
 /* What a replay needs to know of a mod's own folder (Mods_ReplayDataReadAt): for each file the mod opened for reading, what it
- * was then (modification time and size), the last time it was opened. A file the mod opens for writing is its own from then on
- * (its record goes: a mod that saves its config is not a mod whose file changed under it), and one it opened and never wrote,
- * is the one it read. Only the files right in the folder are kept (the others are not copied); too many is an overflow. */
+ * was then (modification time and size), the last time it was opened; for a file it looked for and did not find, that it was
+ * not there (size -1: a mod that kept its defaults because it had no ini has read that, and an ini the player adds after is
+ * a change). A file the mod opens for writing, "w", "a" or with a "+", is its own from then on (its record goes: a mod that
+ * saves its config is not a mod whose file changed under it; a failed open of that kind changes nothing), and one it opened
+ * and never wrote, is the one it read. Names are compared as the file system does (no case on Windows and macOS). Only the files
+ * right in the folder are kept (the others are not copied); too many is an overflow. */
 #define DATA_READ_MAX 64
-static void note_data_open(Mod *mod, const char *relative, const char *path, const char *mode)
+
+static int same_data_name(const char *a, const char *b)
+{
+#if defined(_WIN32) || defined(__APPLE__)
+    for (; *a && *b && tolower((unsigned char)*a) == tolower((unsigned char)*b); a++, b++) {}
+    return !*a && !*b;
+#else
+    return !strcmp(a, b);
+#endif
+}
+
+static void note_data_open(Mod *mod, const char *relative, const char *path, const char *mode, int opened)
 {
     struct stat info;
     unsigned i;
-    int writing = strpbrk(mode, "wa+") != NULL;
+    int writing = strpbrk(mode, "wa+") != NULL, absent = !opened;
     if (strchr(relative, '/') || strchr(relative, '\\') || strlen(relative) >= sizeof(mod->data_reads[0].name)) return;
     for (i = 0; i < mod->data_read_count; i++)
-        if (!strcmp(mod->data_reads[i].name, relative)) break;
+        if (same_data_name(mod->data_reads[i].name, relative)) break;
     if (writing) {
-        if (i < mod->data_read_count) mod->data_reads[i] = mod->data_reads[--mod->data_read_count];
+        if (opened && i < mod->data_read_count) mod->data_reads[i] = mod->data_reads[--mod->data_read_count];
         return;
     }
-    if (stat(path, &info) || !S_ISREG(info.st_mode)) return;
+    if (opened && (stat(path, &info) || !S_ISREG(info.st_mode))) absent = 1;   /* a folder or a file that went: not a file read */
     if (i == mod->data_read_count) {
         if (i == DATA_READ_MAX || (!mod->data_reads && !(mod->data_reads = calloc(DATA_READ_MAX, sizeof(*mod->data_reads))))) {
             mod->data_read_overflow = 1;
@@ -393,9 +407,10 @@ static void note_data_open(Mod *mod, const char *relative, const char *path, con
         mod->data_read_count++;
         snprintf(mod->data_reads[i].name, sizeof(mod->data_reads[i].name), "%s", relative);
     }
-    mod->data_reads[i].modified = (long long)info.st_mtime;
-    mod->data_reads[i].size = (long long)info.st_size;
+    mod->data_reads[i].modified = absent ? 0 : (long long)info.st_mtime;
+    mod->data_reads[i].size = absent ? -1 : (long long)info.st_size;
 }
+
 
 static FILE *host_open_data(const MemoriesModHost *host, const char *relative, const char *mode)
 {
@@ -408,7 +423,7 @@ static FILE *host_open_data(const MemoriesModHost *host, const char *relative, c
     }
     if (Paths_User(path, sizeof(path), relative_path)) return NULL;
     file = fopen(path, mode);
-    if (file) note_data_open(mod, relative, path, mode);
+    note_data_open(mod, relative, path, mode, file != NULL);
     return file;
 }
 
@@ -6312,6 +6327,12 @@ const ModsDataRead *Mods_ReplayDataReadAt(int index, unsigned which)
 }
 
 int Mods_ReplayDataReadOverflow(int index) { return at(index) && mods[index].data_read_overflow; }
+
+/* The same for a test, which has no code mod to open a file: what host_open_data tells note_data_open. */
+void Mods_ReplayDataNoteOpen(int index, const char *relative, const char *path, const char *mode, int opened)
+{
+    if (at(index) && relative && path && mode) note_data_open(&mods[index], relative, path, mode, opened);
+}
 
 void Mods_ReplayDataHook(void (*hook)(const char *id, int opt_out)) { replay_data_hook = hook; }
 

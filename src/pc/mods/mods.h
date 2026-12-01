@@ -521,8 +521,9 @@ int Mods_ReplayHeld(void);
  * is called with the mod's id just before its code starts (MemoriesModInit), and with whether its manifest says
  * "replay_data": false (Mods_ReplayDataOptOut, a metadata key: it never makes a mod count or not). The files of its folder the
  * mod has read are kept as they were when it last opened each (Mods_ReplayDataReadAt, `which` from 0: the name right in the
- * folder, the modification time in seconds and the size; NULL past the last): a file it opens for writing leaves the list, and
- * Mods_ReplayDataReadOverflow says it read more than the list holds. */
+ * folder, the modification time in seconds and the size, or size -1 for a file it looked for and did not find; NULL past the last):
+ * a file it opens for writing leaves the list, and Mods_ReplayDataReadOverflow says it read more than the list holds.
+ * Mods_ReplayDataNoteOpen tells the list what host_open_data does, for a test (`opened`: the open worked). */
 typedef struct {
     char name[104];
     long long modified, size;
@@ -531,6 +532,7 @@ int Mods_ReplayDataOptOut(int mod);
 unsigned Mods_ReplayDataReadCount(int mod);
 const ModsDataRead *Mods_ReplayDataReadAt(int mod, unsigned which);
 int Mods_ReplayDataReadOverflow(int mod);
+void Mods_ReplayDataNoteOpen(int mod, const char *relative, const char *path, const char *mode, int opened);
 void Mods_ReplayDataHook(void (*hook)(const char *id, int opt_out));
 void Mods_ReplayBegin(int from_here);
 int Mods_ReplayAdd(const char *id, unsigned hash, int has_hash, int look, const char *version, const char *code_target,

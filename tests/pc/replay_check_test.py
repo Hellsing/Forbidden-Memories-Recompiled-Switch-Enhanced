@@ -201,6 +201,61 @@ def mod_data(work: Path) -> None:
     assert (folder / "recording.txt").read_text().splitlines().count(DATA.strip()) == 1
 
 
+def data_replay(folder: Path, header: dict, files: dict[str, bytes]) -> replay.Replay:
+    """A replay folder with a header (as the game's replay.json has it) and mod-data files named "<id>/<name>"."""
+    folder.mkdir(parents=True)
+    (folder / "recording.txt").write_text(HEAD + "H 1 1 aa\nE 100 100\n")
+    (folder / "replay.json").write_text(json.dumps({"format": 1, "kind": "recorded", "start": {"kind": "boot"},
+                                                    "recording": "recording.txt", "header": header}))
+    for name, data in files.items():
+        (folder / "mod-data" / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / "mod-data" / name).write_bytes(data)
+    return replay.Replay(folder)
+
+
+def taken_of(source: replay.Replay, work: Path, tag: str) -> list[str]:
+    user = work / f"{tag}-user"
+    user.mkdir()
+    replay.copy_mod_data(source, user)
+    return sorted(p.relative_to(user / "mod-data").as_posix() for p in (user / "mod-data").rglob("*") if p.is_file()) if (user / "mod-data").is_dir() else []
+
+
+def mod_data_read_like_the_game(work: Path) -> None:
+    """A stranger's file read as the game reads it: a repeated id is the first's (dict() and json.loads keep the last), the mods
+    that count are the file's mod set when it has one (empty included) and its `F mods` ids only when it has none, never both, and
+    a name another spells in other letters is taken once."""
+    plain = work / "dup.txt"
+    plain.write_text(MODDED + "F mod-data: alpha=copied/1/2/00000001/0 alpha=big/1/1 beta=optout beta=copied/1/2/00000002/0\n"
+                     "H 1 1 aa\nE 100 100\n")
+    assert replay.header_from(replay.parse(plain))["mod_data"] == {"alpha": "copied/1/2/00000001/0", "beta": "optout"}
+    assert json.loads('{"a": {"x": 1, "x": 2}}', object_pairs_hook=replay.first_wins) == {"a": {"x": 1}}
+    twice = work / "twice"
+    twice.mkdir()
+    (twice / "recording.txt").write_text(HEAD + "H 1 1 aa\nE 100 100\n")
+    (twice / "replay.json").write_text('{"format": 1, "kind": "recorded", "start": {"kind": "boot"}, "recording": "recording.txt", '
+                                       '"header": {"mod_data": {"alpha": "copied/1/2/00000001/0", "alpha": "optout"}}}')
+    assert replay.Replay(twice).meta["header"]["mod_data"] == {"alpha": "copied/1/2/00000001/0"}
+    copied = "copied/1/2/00000001/0"
+    files = {"alpha/a.ini": b"a", "beta/b.ini": b"b"}
+    # only `F mods`: those ids
+    source = data_replay(work / "set-a", {"mods": ["alpha"], "mod_data": {"alpha": copied, "beta": copied}}, files)
+    assert taken_of(source, work, "set-a") == ["alpha/a.ini"]
+    # a mod set that is empty: it is the set, and nothing is in it (not the `F mods` ids)
+    source = data_replay(work / "set-b", {"mods": ["alpha"], "mod_set": {}, "mod_data": {"alpha": copied}}, files)
+    assert taken_of(source, work, "set-b") == []
+    # a mod set and `F mods` that differ: the mod set's
+    source = data_replay(work / "set-c", {"mods": ["beta"], "mod_set": {"alpha": "00000000/code/1"}, "mod_data": {"alpha": copied, "beta": copied}}, files)
+    assert taken_of(source, work, "set-c") == ["alpha/a.ini"]
+    # a name in other letters is taken once (where the file system holds both)
+    probe = work / "case-probe"
+    probe.mkdir()
+    (probe / "x").write_bytes(b"1")
+    (probe / "X").write_bytes(b"2")
+    if len(list(probe.iterdir())) == 2:
+        source = data_replay(work / "set-d", {"mods": ["alpha"], "mod_data": {"alpha": copied}}, {"alpha/Good.ini": b"1", "alpha/good.INI": b"2"})
+        assert taken_of(source, work, "set-d") == ["alpha/Good.ini"]
+
+
 def reports(call) -> list[str]:
     """What replay.py says (replay.report) while `call` runs."""
     said: list[str] = []
@@ -282,6 +337,7 @@ def main() -> int:
     assert not replay.play(real.path, Path(sys.executable), True, False, 1), "a real-time recording is refused"
     mod_lines(work)
     mod_data(work)
+    mod_data_read_like_the_game(work)
     # Windows CI runs under Unicode temp paths with a legacy stdout code page.
     # Failure reporting must not throw before returning the failed verdict.
     output = io.BytesIO()

@@ -564,15 +564,40 @@ static void write_snapshot(const char *work, const Snapshot *snap, ReplayDataRes
     *files_left -= snap->count;
 }
 
+/* The same file name, as the file system tells: Windows and macOS do not tell "Config.ini" from "config.ini". */
+static int same_file_name(const char *a, const char *b)
+{
+#if defined(_WIN32) || defined(__APPLE__)
+    return same_letters(a, b);
+#else
+    return !strcmp(a, b);
+#endif
+}
+
+/* Whether the mod read a file (one that was there), or read too many to say. */
+static int read_something(const ReplayDataMod *mod)
+{
+    unsigned r;
+    if (mod->read_overflow) return 1;
+    for (r = 0; r < mod->read_count; r++)
+        if (mod->reads[r].size >= 0) return 1;
+    return 0;
+}
+
 /* Whether a file the mod read is not the one it read: gone, or another modification time or size than it had when the mod
- * opened it. Too many reads for the mod's record is changed too. */
+ * opened it; or a file it looked for and did not find (size -1) that is there now. Too many reads for the mod's record is changed
+ * too. */
 static int reads_changed(const ReplayDataMod *mod, const DataFile *files, unsigned count)
 {
     unsigned r, i;
     if (mod->read_overflow) return 1;
     for (r = 0; r < mod->read_count; r++) {
         const ReplayDataRead *read = &mod->reads[r];
-        for (i = 0; i < count && strcmp(files[i].name, read->name); i++) {}
+        for (i = 0; i < count && !same_file_name(files[i].name, read->name); i++) {}
+        if (read->size < 0) {
+            if (i < count) return 1;   /* it had none, and has one now */
+            continue;
+        }
         if (i == count || files[i].modified != read->modified || (long long)files[i].size != read->size) return 1;
     }
     return 0;
@@ -596,11 +621,11 @@ static void copy_one_mod(const char *work, const ReplayDataMod *mod, ReplayDataR
     if (snprintf(from, sizeof(from), "%s/mod-data/%s", Paths_UserDir(), mod->id) >= (int)sizeof(from) || !is_directory(from) ||
         Mods_ImportIsLink(from) || list_data(from, files, REPLAY_DATA_FILES, &count, &left_out, &over)) {
         /* no folder: the mod has no data of its own (yet), unless it read a file that has since gone */
-        if (mod->read_count || mod->read_overflow) result->status = REPLAY_DATA_CHANGED;
+        if (read_something(mod)) result->status = REPLAY_DATA_CHANGED;
         return;
     }
     if (!count && !left_out && !over) {
-        if (mod->read_count || mod->read_overflow) result->status = REPLAY_DATA_CHANGED;
+        if (read_something(mod)) result->status = REPLAY_DATA_CHANGED;
         return;
     }
     for (i = 0; i < count; i++) {
@@ -1351,7 +1376,7 @@ int ReplayFile_Open(const char *file, char *recording, size_t recording_size, ch
 /* The files of mod-data/<id>/ in `file`, unpacked into `folder`/<id>/ for the mod `id` whose code is about to start (the
  * recorder asks as each mod loads, so only a mod that is installed and on gets any). An entry is taken only when it is
  * exactly "mod-data/<id>/<name>" with a plain name (plain_name): nothing below a folder, no path, no device name, no
- * hidden file, and no name another entry spells in other letters (a file system that does not tell "A" from "a" would
+ * name some system refuses (a hidden file is taken: a leading dot is a name like another), and no name another entry spells in other letters (a file system that does not tell "A" from "a" would
  * make one file of two). What the hardened reader refuses never gets here (Mods_ImportOpen: a name that leaves its folder,
  * a link, a size that lies; Mods_ImportExtract: a bad CRC). Over a cap (replay_file.h) refuses all of the mod's files and
  * leaves none: -1 with why. `folder`/<id> must not be there (the play's mod-data starts empty: recorder.c). 0 with *found

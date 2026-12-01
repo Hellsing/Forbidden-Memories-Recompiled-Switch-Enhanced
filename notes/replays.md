@@ -375,10 +375,16 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
     it back (Yamyi Mods does), is not `changed`. At F8 a file the mod read that is gone, or has another time or size than the mod
     saw, marks the mod `changed` and **none of its files are copied**; a file it never read is copied as it is. This is what
     the mod holds in memory, so the copy that a play unpacks is what the recorded game ran with, or nothing. **What stays
-    open:** an edit made within the same second that leaves the size as it was (the time is in whole seconds), and an edit
-    made while the recording runs, after the copy, to a file the mod reads again later. Neither is seen at record time; the
-    play does not have the file the mod read, and when it then parts from the recording, PR C's check ("Out of step", above)
-    says so. The start state's own signature (`Mods_Signature`) does not cover mod-data, so this is the only check.
+    open:** an edit made within the same second that leaves the size as it was (the time is in whole seconds); an edit made
+    while the recording runs, after the copy, to a file the mod reads again later; a file the mod opens with `"r+"` or `"a+"`
+    (it reads the file, but its record is cleared like a write's, so a later change to it by someone else is not seen), and an
+    edit by someone else after the mod's own write of a file it did not read again. A mod that looked for a file, found none and
+    kept its defaults in memory is **caught**: the record says "not there" (size -1), and an ini the player adds before F8 marks
+    the mod `changed`. None of the open windows is seen at record time; the play has not the file the mod read, and when it then
+    parts from the recording, PR C's check ("Out of step", above) says so. File names are compared as the file system does (no
+    case on Windows and macOS). The start state's own signature (`Mods_Signature`) does not cover mod-data, so this is the only
+    check. On macOS a folder's `.DS_Store` and `._*` files are copied like any hidden file (harmless: the mod never asks for
+    them, and they are in the file's size and count).
   - **`F mod-data: <id>=<status> ...`**, per mod that has a result (a mod with no folder has none, and the line is
     left out when none has): `copied/<files>/<bytes>/<hash>/<left out>` (the hash is of the names and bytes, which the
     play compares with what it unpacked), `big/<files>/<bytes>` (over a cap: nothing copied), `optout`, `changed`,

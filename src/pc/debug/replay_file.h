@@ -95,7 +95,7 @@ int ReplayFile_Open(const char *file, char *recording, size_t recording_size, ch
  * the entries "mod-data/<id>/<name>", and unpacked for a play one mod at a time, as the mod's code is about to start
  * (ReplayFile_UnpackModData). At most REPLAY_DATA_FILE_MAX bytes a file and REPLAY_DATA_BYTES in all, REPLAY_DATA_FILES a
  * mod and REPLAY_DATA_FILES_ALL in all; a mod's folder is copied whole or not at all, and one level deep (a folder inside
- * it, a link, a hidden file or a name some file system would not take are left out, and counted). The recording says
+ * it, a link or a name some file system would not take are left out, and counted; a hidden file is a file). The recording says
  * what happened to each mod in its header, `F mod-data: <id>=<status>[/...] ...`:
  *
  *     copied/<files>/<bytes>/<hash>/<left out>   in the file; the hash is of the names and bytes, which a play
@@ -107,7 +107,8 @@ int ReplayFile_Open(const char *file, char *recording, size_t recording_size, ch
  *
  * Nothing here knows of the mods (mods.c, which the recorder asks): `reads` are the files the mod has read, each with the
  * modification time and size it had when the mod last opened it for reading (a file the mod opened for writing is its own and
- * is not listed). A file in `reads` that is gone, or has another time or size now, is one that changed after the mod read it:
+ * is not listed; a file it looked for and did not find has size -1). A file in `reads` that is gone, or has another time or size
+ * now, or one that was not there and is now, is one that changed after the mod read it:
  * the mod is `changed`, and none of its files are copied. A file the mod never read is copied as it is. `read_overflow`: the
  * mod read more files than the record holds, which is `changed` too. A file edited within the same second to the same size, and
  * an edit while the recording runs, are not seen (notes/replays.md). */
@@ -149,7 +150,7 @@ size_t ReplayFile_ModDataLine(char *out, size_t size, const ReplayDataMod *mods,
 int ReplayFile_ModDataWord(const char *word, char *id, size_t id_size, ReplayDataResult *result);
 const char *ReplayFile_ModDataStatus(int status);
 /* The files of `id` in `file` unpacked into `folder`/<id>/ for a play: only entries named exactly
- * "mod-data/<id>/<plain name>" (never a path, a hidden file, a device name; another spelling of a taken name is left
+ * "mod-data/<id>/<plain name>" (never a path or a device name; a hidden file is a name like another; another spelling of a taken name is left
  * out). More files than REPLAY_DATA_FILES, a file over REPLAY_DATA_FILE_MAX, or more than what is left of `*bytes_left`
  * and `*files_left` (the whole replay's, which the caller keeps from one mod to the next) refuse all of that mod's: none
  * stay, -1 with why. `folder`/<id> must not exist. 0 with `found` made from what is on disk (status COPIED, its hash and

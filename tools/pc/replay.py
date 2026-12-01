@@ -89,7 +89,7 @@ class Replay:
         if not self.path.is_dir():
             with zipfile.ZipFile(self.path) as archive:
                 archive.extractall(self.folder)
-        self.meta = json.loads((self.folder / "replay.json").read_text(encoding="utf-8"))
+        self.meta = json.loads((self.folder / "replay.json").read_text(encoding="utf-8"), object_pairs_hook=first_wins)
         if self.meta.get("format") != 1 or self.meta.get("kind") not in ("recorded", "scripted"):
             raise SystemExit(f"{path}: not a replay this tool reads")
 
@@ -155,6 +155,14 @@ def parse(path: Path) -> dict:
     return result
 
 
+def first_wins(pairs) -> dict:
+    """The game takes the first of a repeated key (a stranger's file may repeat an id), not the last, which dict() and json.loads keep."""
+    found: dict = {}
+    for key, value in pairs:
+        found.setdefault(key, value)
+    return found
+
+
 def header_from(recording: dict, extra_settings: dict | None = None) -> dict:
     settings = dict(item.split("=", 1) for item in recording["F"].get("settings", "").split() if "=" in item)
     settings.update({key: str(value) for key, value in (extra_settings or {}).items()})
@@ -169,7 +177,7 @@ def header_from(recording: dict, extra_settings: dict | None = None) -> dict:
                        ("mod-data", "mod_data")):
         if key in recording["F"]:
             value = recording["F"][key]
-            header[field] = {} if value == "none" else dict(item.split("=", 1) for item in value.split() if "=" in item)
+            header[field] = {} if value == "none" else first_wins(item.split("=", 1) for item in value.split() if "=" in item)
     if "mod-signature" in recording["F"]:
         header["mod_signature"] = recording["F"]["mod-signature"]
     return header
@@ -296,7 +304,8 @@ def copy_mod_data(replay: "Replay", user: Path) -> None:
     `copied` and its mod set names, only the plain files right in `mod-data/<id>/` (never a link or a name replay_file.c would
     not take), within the caps of a file, of a mod and of the replay."""
     header = replay.meta["header"]
-    in_set = set(header.get("mod_set") or {}) | set(header.get("mods") or [])
+    # The mod set the file names: its `F mod-set` when it has one (even an empty one), else the ids of `F mods` (as the game).
+    in_set = set(header["mod_set"]) if "mod_set" in header else set(header.get("mods") or [])
     root = replay.file("mod-data")
     if not root.is_dir():
         return
@@ -307,7 +316,13 @@ def copy_mod_data(replay: "Replay", user: Path) -> None:
         source = root / mod_id
         if source.is_symlink() or not source.is_dir():
             continue
-        files = sorted(p for p in source.iterdir() if p.is_file() and not p.is_symlink() and plain_name(p.name))
+        files, taken = [], set()
+        for p in sorted(source.iterdir(), key=lambda q: q.name):
+            # Another spelling of a name already taken (a file system that does not tell "A" from "a" would make one file of two)
+            # is left out, as the game leaves it out.
+            if p.is_file() and not p.is_symlink() and plain_name(p.name) and p.name.lower() not in taken:
+                files.append(p)
+                taken.add(p.name.lower())
         sizes = [p.stat().st_size for p in files]
         if len(files) > DATA_FILES or any(s > DATA_FILE_MAX for s in sizes) or total_bytes + sum(sizes) > DATA_BYTES \
                 or total_files + len(files) > DATA_FILES_ALL:

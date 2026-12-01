@@ -1488,19 +1488,30 @@ static void check_begin(void)
 }
 
 /* The player is told, once, that the play parts from the recording: why, when it is known (the build, the mods). */
+/* One reason added to the notice's, whole or in a shorter form: what does not fit is never cut in the middle of a word. */
+static void add_reason(char *reasons, size_t size, const char *whole, const char *shorter)
+{
+    size_t used = strlen(reasons);
+    const char *join = used ? ", and " : ", ";
+    if (used + strlen(join) + strlen(whole) < size) snprintf(reasons + used, size - used, "%s%s", join, whole);
+    else if (used + strlen(join) + strlen(shorter) < size) snprintf(reasons + used, size - used, "%s%s", join, shorter);
+}
+
 static void tell_parted(unsigned frame)
 {
-    char text[700], reasons[560];
-    size_t used = 0;
+    /* The notice is at most 700 bytes (notice_queue.h): its two sentences take 115 of them. */
+    char text[700], reasons[576], whole[400];
     reasons[0] = '\0';
     if (replay_build && replay_build != (unsigned)Memories_StateBuildId())
-        used += (size_t)snprintf(reasons, sizeof(reasons), ", made with another version of the game");
-    if (differs_raw[0] && used < sizeof(reasons))
-        used += (size_t)snprintf(reasons + used, sizeof(reasons) - used, "%s this game's mods are not the recording's (%.200s)",
-                                 used ? ", and" : ",", differs_raw);
-    if (differs_data[0] && used < sizeof(reasons))
-        snprintf(reasons + used, sizeof(reasons) - used, "%s the data of its mods is not all in the replay (%.200s)",
-                 used ? ", and" : ",", differs_data);
+        add_reason(reasons, sizeof(reasons), "made with another version of the game", "made with another version of the game");
+    if (differs_raw[0]) {
+        snprintf(whole, sizeof(whole), "this game's mods are not the recording's (%s)", differs_raw);
+        add_reason(reasons, sizeof(reasons), whole, "this game's mods are not the recording's (see the log)");
+    }
+    if (differs_data[0]) {
+        snprintf(whole, sizeof(whole), "the data of its mods is not all in the replay (%s)", differs_data);
+        add_reason(reasons, sizeof(reasons), whole, "the data of its mods is not all in the replay (see the log)");
+    }
     snprintf(text, sizeof(text), "From frame %u the game no longer matches the recording%s. It keeps playing, but may not "
              "show what was recorded.", frame, reasons);
     notify("Replay out of step", "%s", text, NULL);

@@ -223,12 +223,14 @@ index, names with `strncpy` into a terminated buffer) and a test plays a hostile
 (`player_replay_test.py`, `mod_data_hostile_ini`).
 
 **What a replay carries of a code mod's `mod-data/<id>/`.** Every active code mod's folder is copied into the replay
-when a recording begins: its plain files, the folder itself (one level: a folder inside it, a link, a hidden file or a
-name Windows would not take, such as `nul.txt`, is left out and counted; a hidden file is a file like another), at most 16 MB a file and 16 MB, 64 files a mod and 256
+when a recording begins: its plain files, the folder itself (one level: a folder inside it, a link or a
+name Windows would not take, such as `nul.txt`, is left out and counted; a hidden file, `.DS_Store` on macOS included, is a
+file like another and is copied), at most 16 MB a file and 16 MB, 64 files a mod and 256
 files in all for the whole replay; over a cap, none of that mod's files are copied. A recording from boot keeps the
 folder as it was when the mod's code started; one made at run time (F8) copies what is there, unless a file the mod **read**
-(`open_data` with `"r"`) has changed since it read it (gone, or another size or time: none of the mod's files are copied). A file
-a mod opens for writing is its own: saving a config is not a change. **Anything a mod keeps in `mod-data/`
+(`open_data` with `"r"`) has changed since it read it (gone, or another size or time: none of the mod's files are copied), and
+so has a file it looked for, did not find and kept its defaults for, if the player has added it since. A file a mod opens for
+writing (`"w"`, `"a"`, or any mode with a `+`) is its own: saving a config is not a change. **Anything a mod keeps in `mod-data/`
 that is the player's own** (a name, a token, content they made, anything they would not post) **is copied into every
 replay they share unless the manifest says `"replay_data": false`**. Put such files outside what the replay should
 carry, or set the key: the mod then has an empty folder (its defaults) in a play, and the play says so in one line
