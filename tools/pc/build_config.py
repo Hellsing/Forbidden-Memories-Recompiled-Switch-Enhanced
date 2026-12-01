@@ -157,7 +157,8 @@ NOT_LENT_TO_MODS = {"SoftGpu_VramRaw", "SoftGpu_SettleObserver", "SoftGpu_SetDef
                     "Recorder_DeckSlots", "Recorder_ReplayState", "Recorder_Frame", "Settings_GetPending",
                     "ReplayFile_SnapshotModData", "ReplayFile_DropModDataSnapshots", "ReplayFile_AddModData",
                     "ReplayFile_ModDataLine", "ReplayFile_ModDataWord", "ReplayFile_ModDataStatus",
-                    "ReplayFile_UnpackModData", "Mods_ReplayDataOptOut", "Mods_ReplayDataRead", "Mods_ReplayDataHook"}
+                    "ReplayFile_UnpackModData", "Mods_ReplayDataOptOut", "Mods_ReplayDataReadCount", "Mods_ReplayDataReadAt",
+                    "Mods_ReplayDataReadOverflow", "Mods_ReplayDataHook"}
 MODULE_CONFIG = {"overworld": "overworld_before_coup"}
 GATED_MODULES = {"duel_effects", "credits"} | {name for name, _, _, _ in MODEL_MODULES}
 # The modules that have no retail ELF or function list in config/slus_01411.

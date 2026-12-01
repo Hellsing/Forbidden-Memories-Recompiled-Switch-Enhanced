@@ -358,8 +358,9 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
   those files where the mod reads them, and nowhere else:
   - **What is copied.** The plain files right in the folder, a mod's whole folder or none of it (a part of a mod's files
     is a state it was never in): at most 16 MB a file (`REPLAY_DATA_FILE_MAX`), 16 MB in all (`REPLAY_DATA_BYTES`), 64
-    files a mod and 256 in all. A folder inside it, a link, a hidden file (a leading dot) and a name some system would not
-    take (a path, a colon, a Windows device name like `nul.txt`, a trailing dot or space) are **left out and counted**; no
+    files a mod and 256 in all. A hidden file (a leading dot) is a file like another and is copied. A folder inside it, a link
+    and a name some system would not take (a path, a colon, a Windows device name like `nul.txt`, `COM1` or `COM` with a
+    superscript digit, a trailing dot or space) are **left out and counted** (the last number of the word); no
     mod in the repo keeps a subfolder (Yamyi Mods keeps one file), and `open_data` would let one (`a/b.ini`), so a mod
     that does is told on the play's line (`N things in its folder were left out`) and plays without them.
   - **When.** A recording **from boot** keeps what each mod's folder held **as the mod's code started**
@@ -367,16 +368,22 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
     `Recorder_Prepare` took the boot marker): in memory, until `record_from_boot` writes it, so a mod that reads its file in
     `init`, or rewrites it there, or writes its defaults when it has none, is recorded as it found it (a mod that
     started with no folder has none in the file: the play's mod writes its defaults again, the same ones). A recording
-    **from here** (F8) copies what is in the folder now: the mod read its file when it loaded (Yamyi Mods: when the first
-    card name is drawn), and a file modified **after the mod's last `open_data`** (`Mods_ReplayDataRead`, the time of its
-    last open, the file's modification time compared with `>`) is one the mod has not read, so it is not copied and the
-    mod is marked `changed`; a mod that opened its default file, wrote it and read it back (as Yamyi Mods does) is
-    not flagged. An edit made in the same second as the mod's last open is not seen. The start state's own signature
-    (`Mods_Signature`) does not cover mod-data, so this is the only check.
+    **from here** (F8) copies what is in the folder now, unless a file the mod **read** has changed since. The game keeps, for each
+    code mod (`Mods_ReplayDataReadAt`, mods.c, `note_data_open`), the files of its folder it opened for reading with the
+    modification time and size each had **when the mod last opened it** (at most 64 files; more is a flag). A file it opens for
+    writing leaves that list: what a mod wrote is its own, so a mod that saves its config, or writes its default file and reads
+    it back (Yamyi Mods does), is not `changed`. At F8 a file the mod read that is gone, or has another time or size than the mod
+    saw, marks the mod `changed` and **none of its files are copied**; a file it never read is copied as it is. This is what
+    the mod holds in memory, so the copy that a play unpacks is what the recorded game ran with, or nothing. **What stays
+    open:** an edit made within the same second that leaves the size as it was (the time is in whole seconds), and an edit
+    made while the recording runs, after the copy, to a file the mod reads again later. Neither is seen at record time; the
+    play does not have the file the mod read, and when it then parts from the recording, PR C's check ("Out of step", above)
+    says so. The start state's own signature (`Mods_Signature`) does not cover mod-data, so this is the only check.
   - **`F mod-data: <id>=<status> ...`**, per mod that has a result (a mod with no folder has none, and the line is
     left out when none has): `copied/<files>/<bytes>/<hash>/<left out>` (the hash is of the names and bytes, which the
     play compares with what it unpacked), `big/<files>/<bytes>` (over a cap: nothing copied), `optout`, `changed`,
-    `failed`. Optional, like the other mod lines: no format bump. The last release (v0.3.1-preview.2 and v0.3.0) has no
+    `failed` (the copy did not work, or a file was not the size it was listed with when read at boot). A mod count past
+    the game's 256 cannot be (MODS_MAX), so no mod is left out of the line for want of room. Optional, like the other mod lines: no format bump. The last release (v0.3.1-preview.2 and v0.3.0) has no
     player replays at all (`replay_file.c` came later): its `recorder.c` takes a plain recording and reads only the
     `I`, `C` and `E` lines (an `F` line is skipped), and its `replay.py` extracts the whole zip into a temp folder and
     looks at `replay.json`'s `format` and `kind`, so the new entries and fields are ignored.
@@ -400,7 +407,8 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
   - **What the play says.** One `replay: differs: mod-data: <id> (<why>), ...` line at the start for the mods that are
     on here and whose data is not as recorded (`too big to be in the replay`, `the mod keeps it out of replays`, `it was
     changed after the mod read it`, `it could not be copied`, `N things in its folder were left out`, or `its files are not
-    the recorded ones` when what was unpacked has another hash), counted by `MEMORIES_REPLAY_STRICT` like any difference;
+    the recorded ones` when what was unpacked has another hash), counted by `MEMORIES_REPLAY_STRICT` like any difference
+    (**a `copied` mod with `left out` above 0 counts too**: a file the play has not is a difference, and a strict gate means it);
     an unpacked mod says `the data of <id> is the replay's: N files`. If the play then parts, **the out-of-step notice adds
     the reason** ("... and the data of its mods is not all in the replay (<id> (the mod keeps it out of replays))").
     The play of a mod whose data was left out has an empty folder, its defaults, as before.

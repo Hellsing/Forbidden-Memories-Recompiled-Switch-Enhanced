@@ -29,6 +29,7 @@
 #include "pc/platform/paths.h"
 #include <ctype.h>
 #include <dirent.h>
+#include <zlib.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -859,9 +860,10 @@ static unsigned char zeros[(17u << 20)];
 static void mod_data_is_packed_and_unpacked(void)
 {
     static const char *const ids[] = {"data-a", "data-sub", "data-priv", "data-big", "data-changed", "data-same", "data-hidden",
-                                      "data-dirs", "data-none", "bad id"};
+                                      "data-dirs", "data-none", "bad id", "data-gone", "data-grown", "data-flood"};
     enum { COUNT = sizeof(ids) / sizeof(ids[0]) };
     ReplayDataMod mods[COUNT];
+    ReplayDataRead reads[4];
     ReplayDataResult results[COUNT], found;
     char file[1100], recording[1100], state[1100], why[400], line[1200], text[2400], path[1400], play[1100];
     unsigned char *bytes;
@@ -884,15 +886,37 @@ static void mod_data_is_packed_and_unpacked(void)
     snprintf(path, sizeof(path), "%s/user/mod-data/data-same/a.ini", root);
     CHECK(!set_times(path, now));   /* as new as the mod's last open, not newer: what it read */
     data_file("data-hidden", ".hidden", "h\n", 2);
+    data_file("data-gone", "other.ini", "o\n", 2);
+    data_file("data-grown", "g.ini", "gg\n", 3);
+    data_file("data-flood", "f.ini", "f\n", 2);
     data_file("data-dirs", "only/inside.ini", "i\n", 2);
+    /* What each mod read (its files as they were when it opened them): an edit, a file that is the same, one that is gone, one of
+     * another size, too many. A file the mod never read is copied as it is. */
+    reads[0].name = "a.ini";
+    reads[0].modified = (long long)now;
+    reads[0].size = 2;
+    reads[1].name = "a.ini";
+    reads[1].modified = (long long)now;
+    reads[1].size = 2;
+    reads[2].name = "gone.ini";
+    reads[2].modified = (long long)now;
+    reads[2].size = 2;
+    reads[3].name = "g.ini";
+    reads[3].modified = (long long)now;
+    reads[3].size = 1;
     for (i = 0; i < COUNT; i++) {
+        memset(&mods[i], 0, sizeof(mods[i]));
         mods[i].id = ids[i];
         mods[i].opt_out = !strcmp(ids[i], "data-priv");
-        mods[i].read_at = !strcmp(ids[i], "data-changed") || !strcmp(ids[i], "data-same") ? (long long)now : 0;
+        if (!strcmp(ids[i], "data-changed")) mods[i].reads = &reads[0], mods[i].read_count = 1;   /* its file is newer than that */
+        if (!strcmp(ids[i], "data-same")) mods[i].reads = &reads[1], mods[i].read_count = 1;
+        if (!strcmp(ids[i], "data-gone")) mods[i].reads = &reads[2], mods[i].read_count = 1;
+        if (!strcmp(ids[i], "data-grown")) mods[i].reads = &reads[3], mods[i].read_count = 1;
+        if (!strcmp(ids[i], "data-flood")) mods[i].read_overflow = 1;
     }
     path_in(file, sizeof(file), "data.yfmreplay");
     CHECK(!ReplayFile_Begin(file, recording, sizeof(recording), state, sizeof(state), why, sizeof(why)));
-    CHECK(ReplayFile_AddModData(file, mods, results, COUNT, 0) == 4);
+    CHECK(ReplayFile_AddModData(file, mods, results, COUNT, 0) == 5);
     CHECK(results[0].status == REPLAY_DATA_COPIED && results[0].files == 2 && results[0].bytes == 16 + sizeof(noise) &&
           results[0].left_out == 0);
     CHECK(results[1].status == REPLAY_DATA_COPIED && results[1].files == 1 && results[1].left_out == 1); /* deep/ is left out */
@@ -900,13 +924,14 @@ static void mod_data_is_packed_and_unpacked(void)
     CHECK(results[3].status == REPLAY_DATA_BIG && results[3].files == 2);
     CHECK(results[4].status == REPLAY_DATA_CHANGED);
     CHECK(results[5].status == REPLAY_DATA_COPIED);
-    CHECK(results[6].status == REPLAY_DATA_NONE);
+    CHECK(results[6].status == REPLAY_DATA_COPIED && results[6].files == 1 && results[6].left_out == 0);   /* a hidden file is a file */
+    CHECK(results[10].status == REPLAY_DATA_CHANGED && results[11].status == REPLAY_DATA_CHANGED && results[12].status == REPLAY_DATA_CHANGED);
     CHECK(results[7].status == REPLAY_DATA_COPIED && results[7].files == 0 && results[7].left_out == 1);   /* told, nothing to unpack */
     CHECK(results[8].status == REPLAY_DATA_NONE && results[9].status == REPLAY_DATA_NONE);
     ReplayFile_ModDataLine(line, sizeof(line), mods, results, COUNT);
     CHECK(strstr(line, "data-a=copied/2/300016/") && strstr(line, " data-sub=copied/1/2/") && strstr(line, "/1 data-priv=optout"));
-    CHECK(strstr(line, "data-big=big/2/") && strstr(line, " data-changed=changed") && !strstr(line, "data-hidden") &&
-          !strstr(line, "data-none") && !strstr(line, "bad id") && strstr(line, " data-dirs=copied/0/0/"));
+    CHECK(strstr(line, "data-big=big/2/") && strstr(line, " data-changed=changed") && strstr(line, " data-hidden=copied/1/") && strstr(line, " data-gone=changed") &&
+          strstr(line, " data-grown=changed") && strstr(line, " data-flood=changed") && !strstr(line, "data-none") && !strstr(line, "bad id") && strstr(line, " data-dirs=copied/0/0/"));
     /* The same words, read back: what a play compares what it unpacked with. */
     {
         char id[64];
@@ -928,7 +953,8 @@ static void mod_data_is_packed_and_unpacked(void)
           has_entry(file, "mod-data/data-sub/x.ini") && has_entry(file, "mod-data/data-same/a.ini"));
     CHECK(!has_entry(file, "mod-data/data-sub/deep/y.ini") && !has_entry(file, "mod-data/data-priv/secret.ini") &&
           !has_entry(file, "mod-data/data-big/small.ini") && !has_entry(file, "mod-data/data-changed/a.ini") &&
-          !has_entry(file, "mod-data/data-hidden/.hidden") && !has_entry(file, "mod-data/data-dirs/only/inside.ini"));
+          !has_entry(file, "mod-data/data-dirs/only/inside.ini"));
+    CHECK(has_entry(file, "mod-data/data-hidden/.hidden"));
     bytes = entry(file, "mod-data/data-a/notes.bin", &size);
     CHECK(bytes && size == sizeof(noise) && !memcmp(bytes, noise, size));
     free(bytes);
@@ -952,8 +978,8 @@ static void mod_data_is_packed_and_unpacked(void)
     snprintf(path, sizeof(path), "%s/data-a/notes.bin", play);
     CHECK(same_file(path, noise, sizeof(noise)));
     /* A mod the file has no files for, whatever it holds for others: nothing made. */
-    for (i = 2; i < COUNT - 1; i++) {
-        if (!strcmp(ids[i], "data-same")) continue;
+    for (i = 2; i < 9; i++) {   /* up to "data-none" */
+        if (!strcmp(ids[i], "data-same") || !strcmp(ids[i], "data-hidden")) continue;
         CHECK(!ReplayFile_UnpackModData(file, play, ids[i], &bytes_left, &files_left, &found, why, sizeof(why)) &&
               found.status == REPLAY_DATA_NONE);
         snprintf(path, sizeof(path), "%s/%s", play, ids[i]);
@@ -989,7 +1015,8 @@ static void mod_data_is_packed_and_unpacked(void)
  * the mod writes after: the file holds what the mod found, and a mod that started with nothing has nothing. */
 static void a_recording_from_boot_keeps_what_the_mod_found(void)
 {
-    ReplayDataMod mods[5] = {{"snap-a", 0, 0}, {"snap-priv", 1, 0}, {"snap-none", 0, 0}, {"snap-big", 0, 0}, {"snap-late", 0, 0}};
+    ReplayDataMod mods[5] = {{"snap-a", 0, NULL, 0, 0}, {"snap-priv", 1, NULL, 0, 0}, {"snap-none", 0, NULL, 0, 0},
+                             {"snap-big", 0, NULL, 0, 0}, {"snap-late", 0, NULL, 0, 0}};
     ReplayDataResult results[5], disk[5];
     char file[1100], recording[1100], state[1100], why[400], path[1400];
     unsigned char *bytes;
@@ -1104,7 +1131,7 @@ static void a_stranger_cannot_make_the_file_write_elsewhere(void)
     static char names[REPLAY_DATA_FILES + 2][40];
     size_t i;
     const char *const bad[] = {"mod-data/evil/CON", "mod-data/evil/nul.txt", "mod-data/evil/COM1.ini", "mod-data/evil/lpt9",
-                               "mod-data/evil/Aux", "mod-data/evil/conin$", "mod-data/evil/CLOCK$", "mod-data/evil/.hidden",
+                               "mod-data/evil/Aux", "mod-data/evil/conin$", "mod-data/evil/CLOCK$", "mod-data/evil/COM\xc2\xb9", "mod-data/evil/lpt\xc2\xb3.txt",
                                "mod-data/evil/dots.", "mod-data/evil/spaced ", "mod-data/evil/sub/deep.ini", "mod-data/other/x.ini",
                                "mod-data/Evil/x.ini", "mod-data/evil/a:b", "mod-data/evil/a<b", "mod-data/evil/q?",
                                "mod-data/evil/NUL .txt", "mod-data/evil/x\x01y"};
@@ -1118,6 +1145,11 @@ static void a_stranger_cannot_make_the_file_write_elsewhere(void)
         snprintf(path, sizeof(path), "%s/hostile/%d/play/mod-data/evil/good.ini", root, n);
         CHECK(rc == -1 ? !exists(path) : (rc == 1 && exists(path)));
         if (rc == 1 && strncmp(bad[i], "mod-data/other/", 15) && strncmp(bad[i], "mod-data/Evil/", 14)) CHECK(left == 1);
+    }
+    /* A hidden file is a file like another: it comes, both are counted as taken. */
+    {
+        HostileEntry pair[2] = {{"mod-data/evil/good.ini", 10}, {"mod-data/evil/.hidden", 10}};
+        CHECK(hostile_case(n++, pair, 2, REPLAY_DATA_BYTES, REPLAY_DATA_FILES_ALL, &left) == 2 && left == 0);
     }
     /* Names that leave the folder, absolute ones, a drive, a backslash: the hardened reader refuses the file. */
     for (i = 0; i < sizeof(out) / sizeof(out[0]); i++, n++) {
@@ -1168,6 +1200,165 @@ static void a_stranger_cannot_make_the_file_write_elsewhere(void)
         snprintf(path, sizeof(path), "%s/hostile/%d/play/mod-data/evil", root, n - 1);
         CHECK(!exists(path));
     }
+}
+
+
+/* --- a stranger's zip made of raw bytes (not through Mods_ZipAddData, which writes only what a zip should hold) ---------- */
+
+typedef struct {
+    const char *name;
+    const void *data;
+    size_t size;        /* the bytes that are in the file */
+    size_t declared;    /* the size the headers say (0: the same) */
+    int link;           /* the entry says it is a symbolic link (Unix attributes S_IFLNK) */
+} RawEntry;
+
+static void put16(unsigned char *at, unsigned value)
+{
+    at[0] = (unsigned char)value;
+    at[1] = (unsigned char)(value >> 8);
+}
+
+static void put32(unsigned char *at, unsigned long value)
+{
+    put16(at, (unsigned)(value & 0xFFFFu));
+    put16(at + 2, (unsigned)(value >> 16));
+}
+
+/* A stored zip, entry by entry: local headers and data, then the central directory. */
+static void raw_zip(const char *path, const RawEntry *entries, size_t count)
+{
+    FILE *out = fopen(path, "wb");
+    unsigned char header[46];
+    size_t i, central;
+    unsigned long *offsets = calloc(count + 1, sizeof(*offsets));
+    unsigned long at = 0;
+    CHECK(out && offsets);
+    if (!out || !offsets) return;
+    for (i = 0; i < count; i++) {
+        size_t length = strlen(entries[i].name), declared = entries[i].declared ? entries[i].declared : entries[i].size;
+        unsigned long crc = crc32(0, entries[i].data, (unsigned)entries[i].size);
+        memset(header, 0, 30);
+        put32(header, 0x04034b50ul);
+        put16(header + 4, 10);
+        put32(header + 14, crc);
+        put32(header + 18, declared);
+        put32(header + 22, declared);
+        put16(header + 26, (unsigned)length);
+        offsets[i] = at;
+        fwrite(header, 1, 30, out);
+        fwrite(entries[i].name, 1, length, out);
+        fwrite(entries[i].data, 1, entries[i].size, out);
+        at += 30 + length + entries[i].size;
+    }
+    central = (size_t)at;
+    for (i = 0; i < count; i++) {
+        size_t length = strlen(entries[i].name), declared = entries[i].declared ? entries[i].declared : entries[i].size;
+        memset(header, 0, 46);
+        put32(header, 0x02014b50ul);
+        put16(header + 4, (3u << 8) | 20u);   /* made on Unix: the attributes below are its modes */
+        put16(header + 6, 10);
+        put32(header + 16, crc32(0, entries[i].data, (unsigned)entries[i].size));
+        put32(header + 20, declared);
+        put32(header + 24, declared);
+        put16(header + 28, (unsigned)length);
+        put32(header + 38, entries[i].link ? (0120777ul << 16) : (0100644ul << 16));
+        put32(header + 42, offsets[i]);
+        fwrite(header, 1, 46, out);
+        fwrite(entries[i].name, 1, length, out);
+        at += 46 + length;
+    }
+    memset(header, 0, 22);
+    put32(header, 0x06054b50ul);
+    put16(header + 8, (unsigned)count);
+    put16(header + 10, (unsigned)count);
+    put32(header + 12, at - central);
+    put32(header + 16, central);
+    fwrite(header, 1, 22, out);
+    CHECK(!fclose(out));
+    free(offsets);
+}
+
+/* One raw zip unpacked for "evil" into a sandbox: -1 when it was refused, else how many files came; nothing anywhere else. */
+static int raw_case(const char *name, const RawEntry *entries, size_t count)
+{
+    char zip[1100], play[1200], up[1200], why[400];
+    ReplayDataResult found;
+    unsigned long long bytes_left = REPLAY_DATA_BYTES;
+    unsigned files_left = REPLAY_DATA_FILES_ALL, before, inside;
+    int rc;
+    snprintf(zip, sizeof(zip), "%s/raw-%s.yfmreplay", root, name);
+    raw_zip(zip, entries, count);
+    snprintf(up, sizeof(up), "%s/raw/%s", root, name);
+    snprintf(play, sizeof(play), "%s/play/mod-data", up);
+    CHECK(!Paths_MakeDirs(up));
+    before = count_files(root);
+    rc = ReplayFile_UnpackModData(zip, play, "evil", &bytes_left, &files_left, &found, why, sizeof(why));
+    inside = count_files(up);
+    CHECK(count_files(root) == before + inside);
+    CHECK(inside == (rc ? 0u : found.files));
+    return rc ? -1 : (int)inside;
+}
+
+static void a_zip_of_raw_bytes_cannot_make_the_file_write_elsewhere(void)
+{
+    static const char good[] = "good\n";
+    char zip[1100], play[1200], up[1200], why[400], id[16], name[64];
+    ReplayDataResult found;
+    unsigned long long bytes_left = REPLAY_DATA_BYTES;
+    unsigned files_left = REPLAY_DATA_FILES_ALL, before, mod, file;
+    RawEntry one[1] = {{"mod-data/evil/good.ini", good, sizeof(good) - 1, 0, 0}};
+    unsigned refused = 0;
+    /* A good one: the hand-made zip is read at all. */
+    CHECK(raw_case("good", one, 1) == 1);
+    {   /* The size the headers give is not the bytes' (a short one, a very long one): the reader refuses it. */
+        RawEntry short_[1] = {{"mod-data/evil/good.ini", good, sizeof(good) - 1, 2, 0}};
+        RawEntry long_[1] = {{"mod-data/evil/good.ini", good, sizeof(good) - 1, 200u << 20, 0}};
+        CHECK(raw_case("short", short_, 1) == -1);
+        CHECK(raw_case("long", long_, 1) == -1);
+    }
+    {   /* A link (Unix attributes S_IFLNK): refused, and it is not written as a file either. */
+        RawEntry link[2] = {{"mod-data/evil/good.ini", good, sizeof(good) - 1, 0, 0}, {"mod-data/evil/link.ini", "/etc/passwd", 11, 0, 1}};
+        CHECK(raw_case("link", link, 2) == -1);
+    }
+    {   /* The same name twice. */
+        RawEntry twice[2] = {{"mod-data/evil/good.ini", good, sizeof(good) - 1, 0, 0}, {"mod-data/evil/good.ini", "other\n", 6, 0, 0}};
+        CHECK(raw_case("twice", twice, 2) == -1);
+    }
+    /* More than 256 files across several mods, each mod alone within its 64: the replay's whole budget stops the one past it,
+     * and what came is within the budget, in the play's folder and nowhere else. */
+    snprintf(zip, sizeof(zip), "%s/raw-many.yfmreplay", root);
+    {
+        enum { MODS = 5, FILES = 60 };
+        static RawEntry many[MODS * FILES];
+        static char names[MODS * FILES][48];
+        size_t n = 0;
+        for (mod = 0; mod < MODS; mod++) {
+            for (file = 0; file < FILES; file++, n++) {
+                snprintf(names[n], sizeof(names[n]), "mod-data/m%u/f%02u.ini", mod, file);
+                many[n].name = names[n];
+                many[n].data = good;
+                many[n].size = sizeof(good) - 1;
+                many[n].declared = 0;
+                many[n].link = 0;
+            }
+        }
+        raw_zip(zip, many, n);
+    }
+    snprintf(up, sizeof(up), "%s/raw/many", root);
+    snprintf(play, sizeof(play), "%s/play/mod-data", up);
+    CHECK(!Paths_MakeDirs(up));
+    before = count_files(root);
+    for (mod = 0; mod < 5; mod++) {
+        snprintf(id, sizeof(id), "m%u", mod);
+        if (ReplayFile_UnpackModData(zip, play, id, &bytes_left, &files_left, &found, why, sizeof(why))) refused |= 1u << mod;
+        else CHECK(found.files == 60);
+    }
+    CHECK(refused == (1u << 4));   /* the fifth was refused, the four before it were not */
+    CHECK(files_left == REPLAY_DATA_FILES_ALL - 240);
+    CHECK(count_files(up) == 240 && count_files(root) == before + 240);
+    snprintf(name, sizeof(name), "%s/m4", play);
+    CHECK(!exists(name));   /* nothing of the refused mod is left */
 }
 
 /* --- the notices ---------------------------------------------------------- */
@@ -1262,6 +1453,7 @@ int main(int argc, char **argv)
     mod_data_is_packed_and_unpacked();
     a_recording_from_boot_keeps_what_the_mod_found();
     a_stranger_cannot_make_the_file_write_elsewhere();
+    a_zip_of_raw_bytes_cannot_make_the_file_write_elsewhere();
     the_question_names_what_is_missing();
     a_folder_that_cannot_be_emptied_stops_the_play();
     failures_leave_no_file();

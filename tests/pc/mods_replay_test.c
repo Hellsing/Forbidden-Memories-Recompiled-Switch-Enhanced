@@ -132,7 +132,9 @@ int main(int argc, char **argv)
     assert(Mods_LookOnly(find("look-audio")) && Mods_LookOnly(find("look-meta")) && Mods_LookOnly(find("not-in-replay")));
     assert(!Mods_LookOnly(find("texture-pack")) && !Mods_LookOnly(find("image-assets")));
     assert(Mods_ReplayDataOptOut(find("look-meta")) && !Mods_ReplayDataOptOut(find("look-audio")) && !Mods_ReplayDataOptOut(find("data-mod")));
-    assert(!Mods_ReplayDataOptOut(-1) && !Mods_ReplayDataRead(-1) && !Mods_ReplayDataRead(find("data-mod")));
+    assert(!Mods_ReplayDataOptOut(-1) && !Mods_ReplayDataReadCount(-1) && !Mods_ReplayDataReadAt(-1, 0) && !Mods_ReplayDataReadOverflow(-1));
+    assert(!Mods_ReplayDataReadCount(find("data-mod")) && !Mods_ReplayDataReadAt(find("data-mod"), 0) &&
+           !Mods_ReplayDataReadOverflow(find("data-mod")));   /* a data mod has no code to open a file */
     assert(!Mods_LookOnly(find("data-mod")) && !Mods_LookOnly(find("roster")) && !Mods_LookOnly(find("unknown-key")));
     /* On: the mod the replay names. Off: the player's own other data mod, the roster and the unknown key. */
     assert(Mods_Active(find("data-mod")) && !Mods_Active(find("other-data")));

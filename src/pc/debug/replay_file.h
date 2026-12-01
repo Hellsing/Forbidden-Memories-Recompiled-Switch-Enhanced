@@ -102,11 +102,15 @@ int ReplayFile_Open(const char *file, char *recording, size_t recording_size, ch
  *                                                checks against what it unpacked
  *     big/<files>/<bytes>                        over a cap: not in the file
  *     optout                                     the manifest says "replay_data": false: not in the file
- *     changed                                    modified after the mod last opened one: not in the file
+ *     changed                                    a file the mod read has been modified, swapped or removed since: not in the file
  *     failed                                     could not be copied: not in the file
  *
- * Nothing here knows of the mods (mods.c, which the recorder asks): `read_at` is the time, in seconds, of the mod's last
- * open of a file of its folder (0: never), and a file modified after it is one the mod has not read. */
+ * Nothing here knows of the mods (mods.c, which the recorder asks): `reads` are the files the mod has read, each with the
+ * modification time and size it had when the mod last opened it for reading (a file the mod opened for writing is its own and
+ * is not listed). A file in `reads` that is gone, or has another time or size now, is one that changed after the mod read it:
+ * the mod is `changed`, and none of its files are copied. A file the mod never read is copied as it is. `read_overflow`: the
+ * mod read more files than the record holds, which is `changed` too. A file edited within the same second to the same size, and
+ * an edit while the recording runs, are not seen (notes/replays.md). */
 #define REPLAY_DATA_FILE_MAX (16ul << 20)
 #define REPLAY_DATA_BYTES (16ul << 20)
 #define REPLAY_DATA_FILES 64
@@ -114,9 +118,15 @@ int ReplayFile_Open(const char *file, char *recording, size_t recording_size, ch
 #define REPLAY_DATA_NAME_MAX 100
 enum { REPLAY_DATA_NONE, REPLAY_DATA_COPIED, REPLAY_DATA_BIG, REPLAY_DATA_OPTOUT, REPLAY_DATA_CHANGED, REPLAY_DATA_FAILED };
 typedef struct {
+    const char *name;
+    long long modified, size;
+} ReplayDataRead;
+typedef struct {
     const char *id;
     int opt_out;
-    long long read_at;
+    const ReplayDataRead *reads;
+    unsigned read_count;
+    int read_overflow;
 } ReplayDataMod;
 typedef struct {
     int status;
@@ -131,7 +141,7 @@ void ReplayFile_SnapshotModData(const char *id, int opt_out);
 void ReplayFile_DropModDataSnapshots(void);
 /* Into the working folder of `file` (after ReplayFile_Begin): the data of `count` mods, in `results` what became of each.
  * `from_boot`: only what the snapshots hold (a mod without one has no data); else the user directory's mod-data/<id>/
- * as it is now, unless a file in it is newer than the mod's `read_at` (changed). Returns how many were copied. */
+ * as it is now, unless a file the mod read has changed since (`reads`: changed). Returns how many were copied. */
 int ReplayFile_AddModData(const char *file, const ReplayDataMod *mods, ReplayDataResult *results, int count, int from_boot);
 /* The words of `F mod-data:` for the mods that have a result (written like snprintf: the length they need without the
  * NUL), and one word read back into an id and what it says (0, or -1 when it is not one). */

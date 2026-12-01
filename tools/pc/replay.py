@@ -266,6 +266,61 @@ def settings_text(header: dict, executable: Path, mods: Path | None = None) -> s
     return "".join(f"{key}={value}\n" for key, value in settings.items())
 
 
+# What the game takes of a code mod's own folder (replay_file.h): the same names and caps, so that replay.py's play has what the
+# game's would.
+DATA_FILE_MAX, DATA_BYTES, DATA_FILES, DATA_FILES_ALL, DATA_NAME_MAX = 16 << 20, 16 << 20, 64, 256, 100
+DATA_DEVICES = {"con", "prn", "aux", "nul", "conin$", "conout$", "clock$"}
+
+
+def plain_name(name: str) -> bool:
+    """replay_file.c's plain_name: a name every file system takes that reaches nothing but itself (a leading dot is a name)."""
+    raw = name.encode("utf-8", "surrogatepass")
+    if not raw or len(raw) > DATA_NAME_MAX or name[-1] in ". ":
+        return False
+    if any(ord(c) < 0x20 or ord(c) == 0x7F or c in '/\\:<>"|?*' for c in name):
+        return False
+    base = name.split(".", 1)[0].rstrip(" ").lower()
+    if base in DATA_DEVICES:
+        return False
+    if len(base) == 4 and base[:3] in ("com", "lpt") and base[3] in "0123456789¹²³":
+        return False
+    return True
+
+
+def plain_id(mod_id: str) -> bool:
+    return 0 < len(mod_id) < 64 and all(c.isascii() and (c.isalnum() or c in "_-") for c in mod_id)
+
+
+def copy_mod_data(replay: "Replay", user: Path) -> None:
+    """The mods' own folders of a player's replay into the play's user folder: only the ids the recording's `F mod-data:` marks
+    `copied` and its mod set names, only the plain files right in `mod-data/<id>/` (never a link or a name replay_file.c would
+    not take), within the caps of a file, of a mod and of the replay."""
+    header = replay.meta["header"]
+    in_set = set(header.get("mod_set") or {}) | set(header.get("mods") or [])
+    root = replay.file("mod-data")
+    if not root.is_dir():
+        return
+    total_bytes, total_files = 0, 0
+    for mod_id, detail in (header.get("mod_data") or {}).items():
+        if not plain_id(mod_id) or mod_id not in in_set or detail.partition("/")[0] != "copied":
+            continue
+        source = root / mod_id
+        if source.is_symlink() or not source.is_dir():
+            continue
+        files = sorted(p for p in source.iterdir() if p.is_file() and not p.is_symlink() and plain_name(p.name))
+        sizes = [p.stat().st_size for p in files]
+        if len(files) > DATA_FILES or any(s > DATA_FILE_MAX for s in sizes) or total_bytes + sum(sizes) > DATA_BYTES \
+                or total_files + len(files) > DATA_FILES_ALL:
+            report(f"replay: mod-data of {mod_id} is over the caps: not put in the play")
+            continue
+        target = user / "mod-data" / mod_id
+        target.mkdir(parents=True, exist_ok=True)
+        for path in files:
+            shutil.copyfile(path, target / path.name)
+        total_bytes += sum(sizes)
+        total_files += len(files)
+
+
 DATA_LEFT_OUT = {"big": "too big", "optout": "the mod keeps it out of replays", "changed": "changed after the mod read it",
                  "failed": "it could not be copied"}
 
@@ -296,9 +351,13 @@ def mod_set_warnings(header: dict, executable: Path, mods: Path | None = None) -
         elif installed[mod_id] is not None and str(installed[mod_id]) != version:
             warnings.append(f"mod {mod_id}: recorded {version}, installed {installed[mod_id]}")
     for mod_id, detail in (header.get("mod_data") or {}).items():
-        status = detail.partition("/")[0]
+        status, _, rest = detail.partition("/")
         if status != "copied" and mod_id in installed:
             warnings.append(f"mod {mod_id}: its data was left out of the recording ({DATA_LEFT_OUT.get(status, status)})")
+        elif status == "copied" and mod_id in installed:
+            left_out = rest.split("/")[3] if len(rest.split("/")) > 3 else "0"
+            if left_out.isdigit() and int(left_out) > 0:
+                warnings.append(f"mod {mod_id}: {left_out} things in its folder were left out of the recording")
     return warnings
 
 
@@ -309,9 +368,8 @@ def play_recorded(replay: Replay, executable: Path, out: Path, timeout: float,
     if replay.meta.get("progress") and replay.file(replay.meta["progress"]).is_dir():
         # A player's replay (Game > Record replay): the saves as they were when it began.
         shutil.copytree(replay.file(replay.meta["progress"]), out / "user", dirs_exist_ok=True)
-    if replay.file("mod-data").is_dir():
-        # What the code mods had in their own folders (the game's play puts them under replays/.playing).
-        shutil.copytree(replay.file("mod-data"), out / "user/mod-data", dirs_exist_ok=True)
+    # What the code mods had in their own folders (the game's play puts them under replays/.playing).
+    copy_mod_data(replay, out / "user")
     settings = out / "settings.txt"
     mods = None
     if replay.meta.get("mods"):
@@ -493,7 +551,10 @@ def play_in(path: Path, executable: Path, do_check: bool, update: bool, timeout:
         # `F mod-data:` is what the recording copied, not what a play does (a plain play never copies): it stays.
         data = [line for line in recording.read_text().splitlines() if line.startswith("F mod-data: ")]
         if data and not any(line.startswith("F mod-data: ") for line in lines):
-            at = max((i for i, line in enumerate(lines[:200]) if line.startswith("F ")), default=-1) + 1
+            # The header block: the lines up to the first that is none of its own (the pads, the frames), and the F lines in it.
+            header_end = next((i for i, line in enumerate(lines) if not line.startswith(("yfm-recording", "build ", "start ", "F "))),
+                              len(lines))
+            at = max((i for i in range(header_end) if lines[i].startswith("F ")), default=header_end - 1) + 1
             lines[at:at] = data
         if not path.is_dir():
             raise SystemExit("--update rewrites a replay folder, not a zip")

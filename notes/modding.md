@@ -212,12 +212,23 @@ has on. Two things change for a mod while one plays; neither needs anything from
   mod that reads an ini of its own, as Yamyi Mods reads its name colors, so plays with the recorder's ini; one that
   creates its default file when there is none does so there, when the recorder had none either.
 
+**During a play, a mod's `mod-data/` is untrusted input.** The files `open_data` returns were made by whoever recorded the
+replay: any bytes, as long as the file's size and CRC are right (the reader checks names, sizes and links, never what a file
+says). A native mod parses them as it parses any file a stranger sends: with bounds on every line and number, no fixed
+buffer for a line it has not measured (`fgets` into a buffer cuts a long line, and the rest of it is the next line), no
+index from a number it has not checked, no trust in a section or a key being where the manual says. Nothing asks the
+player; the replay just plays. The repo's own mod that reads its folder, Yamyi Mods' `card_name_color.ini`, was read for
+this (every line is read with `fgets` into 160 bytes, numbers with `strtol` and a range, indexes against the counts they
+index, names with `strncpy` into a terminated buffer) and a test plays a hostile ini of 400 000 bytes
+(`player_replay_test.py`, `mod_data_hostile_ini`).
+
 **What a replay carries of a code mod's `mod-data/<id>/`.** Every active code mod's folder is copied into the replay
 when a recording begins: its plain files, the folder itself (one level: a folder inside it, a link, a hidden file or a
-name Windows would not take, such as `nul.txt`, is left out), at most 16 MB a file and 16 MB, 64 files a mod and 256
+name Windows would not take, such as `nul.txt`, is left out and counted; a hidden file is a file like another), at most 16 MB a file and 16 MB, 64 files a mod and 256
 files in all for the whole replay; over a cap, none of that mod's files are copied. A recording from boot keeps the
-folder as it was when the mod's code started; one made at run time (F8) copies what is there, unless a file was modified
-after the mod last called `open_data` (the mod has not read it: not copied). **Anything a mod keeps in `mod-data/`
+folder as it was when the mod's code started; one made at run time (F8) copies what is there, unless a file the mod **read**
+(`open_data` with `"r"`) has changed since it read it (gone, or another size or time: none of the mod's files are copied). A file
+a mod opens for writing is its own: saving a config is not a change. **Anything a mod keeps in `mod-data/`
 that is the player's own** (a name, a token, content they made, anything they would not post) **is copied into every
 replay they share unless the manifest says `"replay_data": false`**. Put such files outside what the replay should
 carry, or set the key: the mod then has an empty folder (its defaults) in a play, and the play says so in one line

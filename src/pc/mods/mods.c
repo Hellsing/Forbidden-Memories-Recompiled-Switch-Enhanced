@@ -121,7 +121,9 @@ typedef struct {
     const char *origin;         /* "shipped", "folder" or "installed", for the window */
     int restart;                 /* the manifest asks for a fresh process */
     int replay_data;             /* "replay_data": false keeps its mod-data/ out of the replays made with it (1: default) */
-    long long data_opened;       /* when it last opened a file of its mod-data/ (seconds since the epoch), 0 never */
+    ModsDataRead *data_reads;    /* the files of its mod-data/ it has read: what they were when it last opened each (replays) */
+    unsigned data_read_count;
+    int data_read_overflow;      /* it read more than the record holds */
     int default_enabled;
     int enabled;                 /* the player's choice, from the settings */
     int active;                  /* and whether it is in place right now */
@@ -365,19 +367,49 @@ static FILE *host_open_asset(const MemoriesModHost *host, const char *relative)
     return fopen(path, "rb");
 }
 
+/* What a replay needs to know of a mod's own folder (Mods_ReplayDataReadAt): for each file the mod opened for reading, what it
+ * was then (modification time and size), the last time it was opened. A file the mod opens for writing is its own from then on
+ * (its record goes: a mod that saves its config is not a mod whose file changed under it), and one it opened and never wrote,
+ * is the one it read. Only the files right in the folder are kept (the others are not copied); too many is an overflow. */
+#define DATA_READ_MAX 64
+static void note_data_open(Mod *mod, const char *relative, const char *path, const char *mode)
+{
+    struct stat info;
+    unsigned i;
+    int writing = strpbrk(mode, "wa+") != NULL;
+    if (strchr(relative, '/') || strchr(relative, '\\') || strlen(relative) >= sizeof(mod->data_reads[0].name)) return;
+    for (i = 0; i < mod->data_read_count; i++)
+        if (!strcmp(mod->data_reads[i].name, relative)) break;
+    if (writing) {
+        if (i < mod->data_read_count) mod->data_reads[i] = mod->data_reads[--mod->data_read_count];
+        return;
+    }
+    if (stat(path, &info) || !S_ISREG(info.st_mode)) return;
+    if (i == mod->data_read_count) {
+        if (i == DATA_READ_MAX || (!mod->data_reads && !(mod->data_reads = calloc(DATA_READ_MAX, sizeof(*mod->data_reads))))) {
+            mod->data_read_overflow = 1;
+            return;
+        }
+        mod->data_read_count++;
+        snprintf(mod->data_reads[i].name, sizeof(mod->data_reads[i].name), "%s", relative);
+    }
+    mod->data_reads[i].modified = (long long)info.st_mtime;
+    mod->data_reads[i].size = (long long)info.st_size;
+}
+
 static FILE *host_open_data(const MemoriesModHost *host, const char *relative, const char *mode)
 {
     Mod *mod = owner(host);
+    FILE *file;
     char relative_path[PATH_MAX_], path[PATH_MAX_];
     if (!mod || !Paths_Contained(relative) || !mode) return NULL;
     if (snprintf(relative_path, sizeof(relative_path), "mod-data/%s/%s", mod->id, relative) >= (int)sizeof(relative_path)) {
         return NULL;
     }
     if (Paths_User(path, sizeof(path), relative_path)) return NULL;
-    /* When the mod last asked: a file of its folder modified after is one it has not read (Mods_ReplayDataRead). The
-     * last, not the first: a mod that writes its default file and reads it back has read what is there. */
-    mod->data_opened = (long long)time(NULL);
-    return fopen(path, mode);
+    file = fopen(path, mode);
+    if (file) note_data_open(mod, relative, path, mode);
+    return file;
 }
 
 static int host_setting(const MemoriesModHost *host, const char *key, int fallback)
@@ -6272,7 +6304,14 @@ int Mods_Failed(int index) { return at(index) && (mods[index].broken || mods[ind
 /* What a replay needs of a code mod's own data (mods.h): metadata and a clock, never a thing the mod does. */
 int Mods_ReplayDataOptOut(int index) { return at(index) && !mods[index].replay_data; }
 
-long long Mods_ReplayDataRead(int index) { return at(index) ? mods[index].data_opened : 0; }
+unsigned Mods_ReplayDataReadCount(int index) { return at(index) ? mods[index].data_read_count : 0; }
+
+const ModsDataRead *Mods_ReplayDataReadAt(int index, unsigned which)
+{
+    return at(index) && which < mods[index].data_read_count ? &mods[index].data_reads[which] : NULL;
+}
+
+int Mods_ReplayDataReadOverflow(int index) { return at(index) && mods[index].data_read_overflow; }
 
 void Mods_ReplayDataHook(void (*hook)(const char *id, int opt_out)) { replay_data_hook = hook; }
 

@@ -110,7 +110,12 @@ Headless, on the virtual clock, with SDL's dummy sound:
      "replay_data": false (a test-made copy of Yamyi Mods under another id, in the player's own mods folder) is
      marked `optout`, with no entry, one `differs: mod-data:` line at the start of a play and the reason in the
      out-of-step notice (and a refusal when strict). A folder over the caps (a file over 16 MB) is marked `big`
-     the same way. After a play stops with the game going on the replay's copy is still the mod's folder.
+     the same way. After a play stops with the game going on the mod's first read is of the replay's folder (the test takes
+     the replay's ini away: the default file the mod writes is under replays/.playing, and the viewer's mod-data/ is not made).
+ 22. The same from here (F8): a recording made after the mod read its ini carries it, and a viewer with another ini plays it
+     frame for frame; the ini edited after the mod read it is `changed`, said at the recording and at the start of the play;
+     a mod that wrote its default file and read it back is not `changed`. A hostile ini (long lines, binary, huge numbers)
+     read by the recording game and by the play changes nothing: both reach their ends, frame for frame.
 
 What this does not cover. MEMORIES_PLAY is the environment's way into the
 same unpack, progress folder and playback that File > Play replay... reaches
@@ -1589,17 +1594,20 @@ def mod_data_over_the_cap(work: Path) -> None:
 
 def mod_data_stays_the_replays_after_a_stop(work: Path, file: Path) -> None:
     """A play that stops with the game going on (the control channel's `load`, a host action) keeps the replay's mod-data
-    redirect, and the copied files stay where they were unpacked: what the mod writes or reads is the replay's, the
-    viewer's own mod-data/ is byte for byte as it was."""
+    redirect. The play is stopped at frame 360, long before the mod reads its ini (the first card name is at frame 4105), so
+    what matters is what the mod does when it reads afterwards: its ini (the replay's, which the test takes away) is looked
+    for under replays/.playing, its default file is written there, and the viewer's own mod-data/ (none at all here, so that a
+    default file written into it would show) is never touched. The read is forced with the build deck screen, which draws names."""
     viewer = work / "data-stop-viewer"
-    blue = tiers_ini("blue")
-    write_ini(viewer, blue)
-    before = tree_digest(viewer / "mod-data")
+    viewer.mkdir(parents=True, exist_ok=True)
+    red = tiers_ini("red")
     game = yfm_control.Game(EXE, out=work / "data-stop", settings={**SHIPPED_OFF, "mod.yamyi-mods": 0},
                             env={"MEMORIES_PLAY": str(file), "MEMORIES_USER_DIR": str(viewer), "SDL_AUDIODRIVER": "dummy"})
     log_path = work / "data-stop" / "game.log"
+    inside = viewer / "replays/.playing/mod-data/yamyi-mods/card_name_color.ini"
     try:
         game.step(300)
+        assert inside.read_text(encoding="utf-8") == red, "the replay's ini was not unpacked at the start"
         try:
             game.command(f"load {work / 'no-such.state'}")
             raise AssertionError("a state that is not there was loaded")
@@ -1608,13 +1616,153 @@ def mod_data_stays_the_replays_after_a_stop(work: Path, file: Path) -> None:
         game.step(60)
         stopped = log_path.read_text(encoding="utf-8", errors="replace")
         assert re.search(r"mod data to \S*\.playing", stopped), "after the stop the mod data is not the replay's own copy"
-        inside = viewer / "replays/.playing/mod-data/yamyi-mods/card_name_color.ini"
-        assert inside.is_file() and inside.read_text(encoding="utf-8") == tiers_ini("red")
+        assert not (viewer / "mod-data").exists()
+        # Past the stop, the mod reads for the first time: its ini is not there (the replay's is taken away), so it writes its
+        # default file, and where that goes says which folder it read.
+        inside.unlink()
+        game.poke("gDuel_awPlayerDeck", struct.pack("<40H", *range(1, 41)))
+        game.poke("gLibrary_abCardChest", bytes([3]) * 722)
+        game.goto("build_deck")
+        game.step(200)
+        assert inside.is_file() and inside.stat().st_size > 5000, "the mod's read after the stop did not reach the replay's folder"
+        assert not (viewer / "mod-data").exists(), "a mod that read after the stop made its file in the viewer's own mod-data"
         game.quit()
     finally:
         game.close()
-    assert tree_digest(viewer / "mod-data") == before, "a play that stopped wrote the viewer's mod-data"
-    print("player_replay_test: after a stop the mod's data is still the replay's copy, and the viewer's folder is as it was")
+    assert not (viewer / "mod-data").exists()
+    print("player_replay_test: after a stop the mod's first read is of the replay's folder (its default file is written there), "
+          "and the viewer's own mod-data/ is not made")
+
+
+def wait_for_pack(file: Path, timeout: float = 120) -> None:
+    """A recording that was stopped (`record stop`) is packed on a thread of its own: the file is there when its parts folder is gone."""
+    deadline = time.monotonic() + timeout
+    parts = Path(str(file) + ".parts")
+    while time.monotonic() < deadline:
+        if file.is_file() and not parts.exists():
+            return
+        time.sleep(0.2)
+    raise AssertionError(f"{file} was not packed")
+
+
+def mod_data_from_here(work: Path) -> None:
+    """A recording from here (F8, a start state) carries the mod's ini as well, and says when it cannot. Yamyi Mods reads its ini
+    when the first card name is drawn (frame 4105 of these pads). A game that is past it records with the changed ini (every
+    name red), and a viewer with another ini (blue) and the mod off plays it frame for frame, its own mod-data/ as it was. Then
+    the ini is edited, a file the mod read that is not what it read: the next F8 says `changed`, copies nothing, and the play
+    says so at its start. A game with no ini at all, where the mod writes its default file and reads it back, is not `changed`:
+    that file is copied."""
+    on = {"mod.yamyi-mods": 1, "mod.yamyi-mods.rarity_name_colors": 1}
+    red, blue = tiers_ini("red"), tiers_ini("blue")
+    user = work / "data-here-player"
+    write_ini(user, red)
+    first, second = work / "data-here-a.yfmreplay", work / "data-here-b.yfmreplay"
+    game = yfm_control.Game(EXE, out=work / "data-here", env={"MEMORIES_INPUT": names_presses(), "MEMORIES_USER_DIR": str(user),
+                                                              "SDL_AUDIODRIVER": "dummy"},
+                            settings={**SHIPPED_OFF, **on})
+    try:
+        game.wait_until(lambda g: g.info()["frame"] >= 4140, 6000, every=60, what="a card name drawn")
+        start_recording(game, first)
+        game.wait_until(lambda g: g.info()["frame"] >= 4300, 400, every=10, what="frame 4300")
+        game.command("record stop")
+        wait_for_pack(first)
+        # The player edits the file the mod has read (another size and time), and records again.
+        (user / "mod-data/yamyi-mods/card_name_color.ini").write_text(tiers_ini("green") + "# edited after the mod read it\n",
+                                                                       encoding="utf-8", newline="")
+        start_recording(game, second)
+        game.step(20)
+        game.command("record stop")
+        wait_for_pack(second)
+        game.quit()
+    finally:
+        game.close()
+    lines = recording_lines(first)
+    assert "start state start.state" in lines
+    data = facts(lines, "mod-data")["mod-data"]
+    assert re.fullmatch(rf"yamyi-mods=copied/1/{len(red.encode())}/[0-9a-f]{{8}}/0", data), data
+    with zipfile.ZipFile(first) as archive:
+        assert archive.read("mod-data/yamyi-mods/card_name_color.ini") == red.encode()
+    log = (work / "data-here" / "game.log").read_text(encoding="utf-8", errors="replace")
+    assert re.search(r"from a state taken at VBlank \d+ \(the mods hashed in [0-9.]+ ms, their data copied in [0-9.]+ ms\)", log), log[-600:]
+    assert "the data of yamyi-mods is in the replay: 1 files" in log
+    viewer = work / "data-here-viewer"
+    write_ini(viewer, blue)
+    text = settings_for(**{"mod.yamyi-mods": 0, "mod.yamyi-mods.rarity_name_colors": 0})
+    before = tree_digest(viewer / "mod-data")
+    played = work / "data-here-played.txt"
+    out = run_game(environment(viewer, text, MEMORIES_PLAY=str(first), MEMORIES_RECORD=str(played), MEMORIES_REPLAY_STRICT="1"),
+                   work / "data-here-play.log")
+    assert not differs(out) and "out of step" not in out, (differs(out), out_of_step_notice(out))
+    assert tree_digest(viewer / "mod-data") == before, "the play changed the viewer's own mod-data"
+    assert (viewer / "replays/.playing/mod-data/yamyi-mods/card_name_color.ini").read_bytes() == red.encode()
+    count = checked(first, played, "from here, with the replay's own ini and the viewer's another")
+    assert count > 100, count
+    # The ini edited after the mod read it: said, not copied.
+    assert facts(recording_lines(second), "mod-data")["mod-data"] == "yamyi-mods=changed"
+    with zipfile.ZipFile(second) as archive:
+        assert not [n for n in archive.namelist() if n.startswith("mod-data/")], archive.namelist()
+    assert "the data of yamyi-mods is not in the replay: a file the mod read has been changed since" in log, log[-800:]
+    out = run_game(environment(viewer, text, MEMORIES_PLAY=str(second), MEMORIES_DUMP_FRAME="40",
+                               MEMORIES_DUMP_PATH=str(work / "data-here-b.ppm")), work / "data-here-b-play.log")
+    assert differs(out) == ["mod-data: yamyi-mods (it was changed after the mod read it)"], differs(out)
+    assert tree_digest(viewer / "mod-data") == before
+
+    # No ini at all: the mod writes its default file ("w", then "r"), which is its own and not a change.
+    user = work / "data-here-default-player"
+    user.mkdir()
+    third = work / "data-here-c.yfmreplay"
+    game = yfm_control.Game(EXE, out=work / "data-here-default", env={"MEMORIES_INPUT": names_presses(), "MEMORIES_USER_DIR": str(user),
+                                                                      "SDL_AUDIODRIVER": "dummy"},
+                            settings={**SHIPPED_OFF, **on})
+    try:
+        game.wait_until(lambda g: g.info()["frame"] >= 4140, 6000, every=60, what="a card name drawn")
+        assert (user / "mod-data/yamyi-mods/card_name_color.ini").is_file(), "the mod did not write its default file"
+        start_recording(game, third)
+        game.step(20)
+        game.command("record stop")
+        wait_for_pack(third)
+        game.quit()
+    finally:
+        game.close()
+    data = facts(recording_lines(third), "mod-data")["mod-data"]
+    assert re.fullmatch(r"yamyi-mods=copied/1/\d{4,}/[0-9a-f]{8}/0", data), data   # its default file: some KB
+    print("player_replay_test: a recording from here carries the ini the mod read, says `changed` when it was edited after, "
+          "and does not take a file the mod wrote and read back for a change")
+
+
+def hostile_ini() -> bytes:
+    """Bytes for a mod to parse that nobody wrote for it: very long lines (one of 300 000 bytes with no end of line), binary, NUL
+    and 0xFF bytes, numbers that do not fit, signs where there are none, colors out of range, a section of 3000 cards."""
+    return (b"[tiers]\n" + b"undroppable_color = " + b"9" * 20000 + b"\n" + b"A" * 100000 + b"\n" + bytes(range(256)) * 40 + b"\n" +
+            b"legendary_threshold = 99999999999999999999999999\nlegendary_color = 99999999999999999999\ndefault_color = -5\n"
+            b"uncommon_threshold = -99999999999999999999\nuncommon_color = 6\n"
+            b"[Colors]\nred = 99999999999999999999 (999999999999,-5,1e99)\nx = 7 (255,0,255\ny = 8 (1,2,3)\nz = 1 (1,2,3,4)\n"
+            b"w = -1 (1,2,3)\n" + b"n = 7 (" + b"1," * 5000 + b")\n"
+            b"[rank_multipliers]\ns_a_pow = 99999999999999999999.99999999999999999\nb_c_d = -3\ns_a_tec = " + b"7" * 5000 + b"\n"
+            b"[duelist_tier_multipliers]\ndefault = 1e99\n" + b"q" * 200 + b" = 3\n"
+            b"[duelist_tiers]\nHeishin = nosuchtier\n" + b"z" * 400 + b" = default\n"
+            b"[cards]\n" + b"1 = red\n" * 3000 + b"-1 = red\n0 = red\n99999999999999999999 = red\n= red\n= \n" +
+            b"\x00" * 500 + b"x" * 300000)   # no end of line at the end of the file
+
+
+def mod_data_hostile_ini(work: Path) -> None:
+    """A replay's mod-data is someone's bytes (notes/modding.md): a hostile ini for Yamyi Mods, in the file from the recording
+    and read by the recorder's own game and by the viewer's, does not crash either: both reach their end, and the play is as
+    recorded."""
+    on = {"mod.yamyi-mods": 1, "mod.yamyi-mods.rarity_name_colors": 1}
+    bad = hostile_ini()
+    file = record_from_boot_item(work, "data-hostile", {**SHIPPED_OFF, **on}, presses=names_presses(), frames=NAMES_FRAMES,
+                                 prepare=lambda user: write_ini(user, "", extra={"card_name_color.ini": bad}))
+    with zipfile.ZipFile(file) as archive:
+        assert archive.read("mod-data/yamyi-mods/card_name_color.ini") == bad
+    viewer = work / "data-hostile-viewer"
+    write_ini(viewer, tiers_ini("blue"))
+    played = work / "data-hostile-played.txt"
+    out = run_game(environment(viewer, settings_for(**{"mod.yamyi-mods": 0}), MEMORIES_PLAY=str(file), MEMORIES_RECORD=str(played),
+                               MEMORIES_REPLAY_STRICT="1"), work / "data-hostile-play.log")
+    assert not differs(out) and "out of step" not in out, (differs(out), out_of_step_notice(out))
+    assert "frames checked: all as recorded" in out, out[-600:]
+    print(f"player_replay_test: a hostile ini ({len(bad)} bytes) is read by the recording game and the play, which reach their ends as recorded")
 
 
 def hashes_of(file: Path) -> list[tuple[int, int, str]]:
@@ -2021,6 +2169,8 @@ def main() -> int:
         mod_data_the_mod_keeps_out(work, fixtures)
         mod_data_over_the_cap(work)
         mod_data_stays_the_replays_after_a_stop(work, data_file)
+        mod_data_from_here(work)
+        mod_data_hostile_ini(work)
     except BaseException:
         print(f"player_replay_test: kept {work}")
         raise

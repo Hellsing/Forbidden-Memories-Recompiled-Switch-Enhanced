@@ -118,7 +118,7 @@ def mod_lines(work: Path) -> None:
     assert not list((work / "output").glob("*/user/mod-data")), "a replay with no mod-data has none put in the play's folder"
 
 
-DATA = "F mod-data: alpha=copied/2/9/0badcafe/0 bigmod=big/3/20971520 private=optout changed=changed\n"
+DATA = "F mod-data: alpha=copied/3/9/0badcafe/2 bigmod=big/3/20971520 private=optout changed=changed\n"
 
 
 def mod_data(work: Path) -> None:
@@ -131,7 +131,7 @@ def mod_data(work: Path) -> None:
     plain = work / "data.txt"
     plain.write_text(recorded)
     header = replay.header_from(replay.parse(plain))
-    assert header["mod_data"] == {"alpha": "copied/2/9/0badcafe/0", "bigmod": "big/3/20971520", "private": "optout",
+    assert header["mod_data"] == {"alpha": "copied/3/9/0badcafe/2", "bigmod": "big/3/20971520", "private": "optout",
                                   "changed": "changed"}, header
     assert "mod_data" not in replay.header_from(replay.parse(work / "same.txt"))
     program = work / "data-program"
@@ -142,7 +142,8 @@ def mod_data(work: Path) -> None:
     assert "mod bigmod: its data was left out of the recording (too big)" in warnings, warnings
     assert "mod private: its data was left out of the recording (the mod keeps it out of replays)" in warnings, warnings
     assert "mod changed: its data was left out of the recording (changed after the mod read it)" in warnings, warnings
-    assert not [w for w in warnings if "alpha" in w and "data" in w], warnings   # copied: nothing to tell
+    assert "mod alpha: 2 things in its folder were left out of the recording" in warnings, warnings   # copied, with some left out
+    assert not [w for w in warnings if "alpha" in w and "data was left out" in w], warnings
     # A replay folder with the entries, and the same as a .yfmreplay.
     folder = work / "with-data"
     folder.mkdir()
@@ -152,6 +153,15 @@ def mod_data(work: Path) -> None:
     (folder / "mod-data/alpha").mkdir(parents=True)
     (folder / "mod-data/alpha/a.ini").write_bytes(b"one=1\r\n")
     (folder / "mod-data/alpha/b.bin").write_bytes(bytes(range(256)))
+    (folder / "mod-data/alpha/.hidden").write_bytes(b"a hidden file is a file\n")
+    # What the game takes and replay.py's play does not: a device name, a folder inside, an id the recording left out, one that is not in
+    # its mod set, and one whose name is not an id.
+    (folder / "mod-data/alpha/nul.txt").write_bytes(b"x")
+    (folder / "mod-data/alpha/sub").mkdir()
+    (folder / "mod-data/alpha/sub/deep.ini").write_bytes(b"x")
+    for other in ("bigmod", "private", "stranger", "bad id"):
+        (folder / "mod-data" / other).mkdir()
+        (folder / "mod-data" / other / "x.ini").write_bytes(b"x")
     seen = work / "data-seen"
     script = work / "data_game.py"
     script.write_text("import os, shutil\nfrom pathlib import Path\n"
@@ -172,7 +182,8 @@ def mod_data(work: Path) -> None:
         for source in (folder, zipped):
             assert replay.play(source, program / "memories-pc", True, False, 20), source
             assert (seen / "alpha/a.ini").read_bytes() == b"one=1\r\n" and (seen / "alpha/b.bin").read_bytes() == bytes(range(256)), source
-            assert sorted(p.name for p in (seen / "alpha").iterdir()) == ["a.ini", "b.bin"], source
+            assert sorted(p.name for p in (seen / "alpha").iterdir()) == [".hidden", "a.ini", "b.bin"], source
+            assert sorted(p.name for p in seen.iterdir()) == ["alpha"], source
         assert "mod private: its data was left out of the recording" in output.getvalue(), output.getvalue()
         # --update: the recording is the play's, which has no F mod-data line, and the line stays; the entries are as they were.
         assert replay.play(folder, program / "memories-pc", False, True, 20)
