@@ -103,6 +103,26 @@ static void clear_played(void)
     played[0] = played[1] = played_fixed[0] = played_fixed[1] = 0;
 }
 
+/* A code mod's mod-data/ in the replay (notes/replays.md, "A mod's data"; replay_file.h). Recording: what each mod's
+ * folder held, written into the working folder when the recording begins, and `F mod-data:` says what became of each.
+ * Playing: that line's mods, unpacked one at a time as each mod's code is about to start (Mods_ReplayDataHook). */
+static char *data_line;             /* recording: the words of `F mod-data:` (heap), written with the header */
+static double data_ms;              /* ...and how long the copy took, for the line that says the recording began */
+static double snapshot_ms;          /* ...from boot, what reading each mod's folder as its code started took (it is in data_ms) */
+static int data_snapshots;          /* a recording from boot is coming: each mod's folder is kept as its code starts */
+static char play_zip[1200];         /* playing: the .yfmreplay the data is unpacked from */
+typedef struct {
+    char id[64];
+    ReplayDataResult expected, found;
+    int wanted;                     /* the file has files for it and it is one of the replay's mods: unpacked when it starts */
+    int unpacked, refused;
+} DataEntry;
+#define DATA_ENTRIES 256   /* MODS_MAX */
+static DataEntry data_entries[DATA_ENTRIES];
+static int data_count;
+static unsigned long long data_bytes_left = REPLAY_DATA_BYTES;
+static unsigned data_files_left = REPLAY_DATA_FILES_ALL;
+
 static void begin(void)
 {
     started = 1;
@@ -286,6 +306,7 @@ static void write_mod_facts(void)
         if (options[0]) fprintf(out, "F mod-settings: %s\n", options);
     }
     fprintf(out, "F mod-signature: %08x\n", Mods_Signature());
+    if (data_line && data_line[0]) fprintf(out, "F mod-data: %s\n", data_line);
     free(set);
     free(options);
     free(pictures);
@@ -457,6 +478,98 @@ static void at_exit_end(void)
     Recorder_FinishPacking();
 }
 
+static int mod_index(const char *id)
+{
+    int i;
+    for (i = 0; i < Mods_Count(); i++)
+        if (!strcmp(Mods_Id(i), id)) return i;
+    return -1;
+}
+
+static void drop_data_line(void)
+{
+    free(data_line);
+    data_line = NULL;
+}
+
+/* The mods' own folders into the working folder of a recording that has just begun (replay_file.h): every active code mod's,
+ * unless its manifest says "replay_data": false. From boot, what each folder held as the mod's code started (the snapshots
+ * data_hook took); from here, what is in it now, unless a file is newer than the mod's last open of one. The words for
+ * `F mod-data:` are kept for write_header. */
+static void copy_mod_data(const char *file, int from_boot)
+{
+    struct timespec began, ended;
+    ReplayDataMod *mods;
+    ReplayDataResult *results;
+    ReplayDataRead *reads;
+    int count = Mods_Count(), n = 0, i, copied;
+    unsigned room = 0, used = 0, which;
+    size_t need;
+    drop_data_line();
+    data_ms = 0;
+    clock_gettime(CLOCK_MONOTONIC, &began);
+    for (i = 0; i < count; i++) room += Mods_ReplayDataReadCount(i);
+    mods = calloc((size_t)count + 1, sizeof(*mods));
+    results = calloc((size_t)count + 1, sizeof(*results));
+    reads = calloc((size_t)room + 1, sizeof(*reads));
+    if (mods && results && reads) {
+        for (i = 0; i < count; i++) {
+            if (!Mods_Active(i) || !Mods_HasCode(i)) continue;
+            mods[n].id = Mods_Id(i);
+            mods[n].opt_out = Mods_ReplayDataOptOut(i);
+            mods[n].reads = reads + used;
+            for (which = 0; which < Mods_ReplayDataReadCount(i); which++) {
+                const ModsDataRead *read = Mods_ReplayDataReadAt(i, which);
+                reads[used].name = read->name;
+                reads[used].modified = read->modified;
+                reads[used].size = read->size;
+                used++;
+                mods[n].read_count++;
+            }
+            mods[n].read_overflow = Mods_ReplayDataReadOverflow(i);
+            n++;
+        }
+        copied = ReplayFile_AddModData(file, mods, results, n, from_boot);
+        need = ReplayFile_ModDataLine(NULL, 0, mods, results, n);
+        if (need && (data_line = malloc(need + 1)) != NULL) ReplayFile_ModDataLine(data_line, need + 1, mods, results, n);
+        for (i = 0; i < n; i++) {
+            if (results[i].status == REPLAY_DATA_COPIED)
+                fprintf(stderr, "memories-pc: record: the data of %s is in the replay: %u files, %llu bytes%s\n", mods[i].id,
+                        results[i].files, results[i].bytes, results[i].left_out ? " (some of its folder was not plain files: left out)" : "");
+            else if (results[i].status)
+                fprintf(stderr, "memories-pc: record: the data of %s is not in the replay: %s\n", mods[i].id,
+                        results[i].status == REPLAY_DATA_BIG ? "it is over the replay's caps" :
+                        results[i].status == REPLAY_DATA_OPTOUT ? "its manifest says \"replay_data\": false" :
+                        results[i].status == REPLAY_DATA_CHANGED ? "a file the mod read has been changed since" :
+                        "it could not be copied");
+        }
+        (void)copied;
+    }
+    free(mods);
+    free(results);
+    free(reads);
+    if (from_boot) ReplayFile_DropModDataSnapshots();
+    clock_gettime(CLOCK_MONOTONIC, &ended);
+    data_ms = (double)(ended.tv_sec - began.tv_sec) * 1000.0 + (double)(ended.tv_nsec - began.tv_nsec) / 1e6;
+    if (from_boot) data_ms += snapshot_ms;
+}
+
+/* Mods_ReplayDataHook: a mod's code is about to start. A recording from boot keeps what its folder holds now; a play
+ * puts the replay's files there (unpack_mod_data). */
+static void unpack_mod_data(const char *id);
+
+static void data_hook(const char *id, int opt_out)
+{
+    if (data_snapshots) {
+        struct timespec began, ended;
+        clock_gettime(CLOCK_MONOTONIC, &began);
+        ReplayFile_SnapshotModData(id, opt_out);
+        clock_gettime(CLOCK_MONOTONIC, &ended);
+        snapshot_ms += (double)(ended.tv_sec - began.tv_sec) * 1000.0 + (double)(ended.tv_nsec - began.tv_nsec) / 1e6;
+    }
+    if (data_count) unpack_mod_data(id);
+}
+
 /* The header: what made it, and where it starts. */
 static void write_header(const char *state)
 {
@@ -464,6 +577,7 @@ static void write_header(const char *state)
     if (state && *state) fprintf(out, "start state %s\n", state);
     else fprintf(out, "start boot\n");
     write_facts();
+    drop_data_line();
     fflush(out);
     if (!at_exit) {
         at_exit = 1;
@@ -512,6 +626,7 @@ typedef struct {
     char *mod_set;     /* F mod-set: "<id>=<hash>/<kind>/<version> ...", or NULL */
     char *mod_settings; /* F mod-settings: "mod.<id>.<key>=<value> ...", or NULL */
     char *mod_pictures; /* F mod-pictures: the ids of the mods that paint over the game's pictures, or NULL */
+    char *mod_data;     /* F mod-data: what the file holds of the mods' own folders, "<id>=<status>[/...] ...", or NULL */
 } ReplayHeader;
 
 static void free_header(ReplayHeader *header)
@@ -521,6 +636,7 @@ static void free_header(ReplayHeader *header)
     free(header->mod_set);
     free(header->mod_settings);
     free(header->mod_pictures);
+    free(header->mod_data);
     memset(header, 0, sizeof(*header));
 }
 
@@ -558,6 +674,8 @@ static int read_header(const char *path, ReplayHeader *header)
             if (keep_text(&header->mod_settings, line + 16)) more = -1;
         } else if (!strncmp(line, "F mod-pictures: ", 16)) {
             if (keep_text(&header->mod_pictures, line + 16)) more = -1;
+        } else if (!strncmp(line, "F mod-data: ", 12)) {
+            if (keep_text(&header->mod_data, line + 12)) more = -1;
         } else if (!strncmp(line, "F clock: ", 9)) {
             header->real_clock = !strcmp(line + 9, "real");
         } else if (strncmp(line, "build ", 6) && strncmp(line, "start ", 6) && strncmp(line, "F ", 2)) {
@@ -573,18 +691,98 @@ static int read_header(const char *path, ReplayHeader *header)
  * (and #544's sweep of leftovers only takes ".partial" files and ".parts" folders of replays/, never this one),
  * and what is there still, because a file could not be removed, is not used: the mods' data goes under a folder
  * of this start's own. `folder` is the replay's folder; it is left as it is, or made another one. */
-static void fresh_mod_data(char *folder, size_t size)
+static int fresh_mod_data(char *folder, size_t size)
 {
     char data[1300];
     struct stat info;
-    if (snprintf(data, sizeof(data), "%s/mod-data", folder) >= (int)sizeof(data)) return;
+    if (snprintf(data, sizeof(data), "%s/mod-data", folder) >= (int)sizeof(data)) return -1;
     if (!stat(data, &info)) Mods_ImportRemoveTree(data);
     if (!stat(data, &info)) {
         char other[1300];
-        snprintf(other, sizeof(other), "%s/fresh-%lu", folder, (unsigned long)time(NULL));
+        if (snprintf(other, sizeof(other), "%s/fresh-%lu", folder, (unsigned long)time(NULL)) >= (int)sizeof(other) ||
+            strlen(other) >= size)
+            return -1;
         fprintf(stderr, "memories-pc: replay: %s could not be emptied: the mods' data goes under %s\n", data, other);
         snprintf(folder, size, "%s", other);
     }
+    return 0;
+}
+
+/* The replay's folder for the mods' data, from its recording's path (what ReplayFile_Open unpacked next to): emptied, and made
+ * the redirect of the mods' open_data (Paths_SetModDataDir). 0, or -1 when a path does not fit, which refuses the play as a
+ * folder that cannot be emptied does: a cut path would be another folder. */
+static int set_mod_data_folder(const char *recording)
+{
+    char folder[1200];
+    size_t length = strlen(recording);
+    if (length >= sizeof(folder)) return -1;
+    memcpy(folder, recording, length + 1);
+    while (length && folder[length - 1] != '/' && folder[length - 1] != '\\') length--;
+    if (!length) return 0;
+    folder[length - 1] = '\0';
+    if (fresh_mod_data(folder, sizeof(folder))) return -1;
+    return Paths_SetModDataDir(folder);
+}
+
+/* A mod of the replay starts: its files are unpacked into the replay's own mod-data/ (paths.h, Paths_ModDataDir, which is
+ * where its open_data looks and which is empty: fresh_mod_data), once, and only when the file says it has some. */
+static void unpack_mod_data(const char *id)
+{
+    char root[1300], why[300];
+    const char *where = Paths_ModDataDir();
+    int i;
+    for (i = 0; i < data_count; i++) {
+        DataEntry *entry = &data_entries[i];
+        if (strcmp(entry->id, id) || !entry->wanted || entry->unpacked) continue;
+        entry->unpacked = 1;
+        if (!where || snprintf(root, sizeof(root), "%s/mod-data", where) >= (int)sizeof(root)) {
+            entry->refused = 1;
+            fprintf(stderr, "memories-pc: replay: the data of %s is not unpacked: the replay has no folder for it\n", id);
+        } else if (ReplayFile_UnpackModData(play_zip, root, id, &data_bytes_left, &data_files_left, &entry->found, why,
+                                            sizeof(why))) {
+            entry->refused = 1;
+            fprintf(stderr, "memories-pc: replay: the data of %s is not unpacked: %s\n", id, why);
+        } else {
+            fprintf(stderr, "memories-pc: replay: the data of %s is the replay's: %u files, %llu bytes, in %s/%s\n", id,
+                    entry->found.files, entry->found.bytes, root, id);
+        }
+        return;
+    }
+}
+
+/* Whether `id` is one of the mods the file names (`F mod-set:` words, else the ids of `F mods:`). */
+static int in_mod_set(const ReplayHeader *header, const char *id)
+{
+    const char *at = header->mod_set ? header->mod_set : header->mods;
+    size_t length = strlen(id);
+    while (at && *at) {
+        size_t word = strcspn(at, " ");
+        if (word >= length && !strncmp(at, id, length) && (header->mod_set ? at[length] == '=' : word == length)) return 1;
+        at += word;
+        while (*at == ' ') at++;
+    }
+    return 0;
+}
+
+/* `F mod-data:` of the file, kept for what a play does about each mod (unpack_mod_data, report_differences). */
+static void read_data_entries(const ReplayHeader *header)
+{
+    char *copy, *word, *next;
+    int seen;
+    data_count = 0;
+    if (!header->mod_data || !(copy = strdup(header->mod_data))) return;
+    for (word = copy; word && *word && data_count < DATA_ENTRIES; word = next) {
+        DataEntry *entry = &data_entries[data_count];
+        next = strchr(word, ' ');
+        if (next) *next++ = '\0';
+        memset(entry, 0, sizeof(*entry));
+        if (ReplayFile_ModDataWord(word, entry->id, sizeof(entry->id), &entry->expected)) continue;
+        for (seen = 0; seen < data_count && strcmp(data_entries[seen].id, entry->id); seen++) {}
+        if (seen < data_count) continue;   /* a repeated id: the first stands */
+        entry->wanted = entry->expected.status == REPLAY_DATA_COPIED && entry->expected.files && in_mod_set(header, entry->id);
+        data_count++;
+    }
+    free(copy);
 }
 
 /* The build that made the replay playing, for the differences told at the start (0: it says none). */
@@ -595,19 +793,12 @@ static unsigned replay_build;
  * file with neither (older than the replays' mods) leaves the player's mods as they are. */
 static void apply_replay_mods(ReplayHeader *header, const char *recording)
 {
-    char folder[1200], *word, *next;
+    char *word, *next;
     int count = 0, options = 0;
-    size_t length = strlen(recording);
-    if (length < sizeof(folder)) {
-        memcpy(folder, recording, length + 1);
-        while (length && folder[length - 1] != '/' && folder[length - 1] != '\\') length--;
-        if (length) {
-            folder[length - 1] = '\0';
-            fresh_mod_data(folder, sizeof(folder));
-            Paths_SetModDataDir(folder);
-        }
-    }
+    (void)recording;   /* the mod-data folder was set before the settings were laid over (set_mod_data_folder) */
     if (!header->mod_set && !header->mods) return;
+    read_data_entries(header);   /* before the words of the mod set are cut up below */
+    if (data_count) Mods_ReplayDataHook(data_hook);
     Mods_ReplayBegin(header->from_here);
     if (header->mod_set) {
         for (word = header->mod_set; word && *word; word = next) {
@@ -685,6 +876,12 @@ static int apply_replay_settings(const char *file, const char *recording)
         notify("Replay not played",
                "%s was recorded on the real-time clock, where each frame came at its own moment: it cannot be played "
                "back.", file, NULL);
+        return -1;
+    }
+    /* Before anything is laid over the player's: a play whose mod-data folder cannot be had is not played. */
+    if (set_mod_data_folder(recording)) {
+        free_header(&header);
+        notify("Replay not played", "%s could not be played: the path of the folder it is unpacked into is too long.", file, NULL);
         return -1;
     }
     for (word = header.settings; word && *word; word = next) {
@@ -964,6 +1161,7 @@ static int open_player_replay(const char *file, char *recording, size_t size)
     }
     read_script(recording);
     snprintf(play_recording, sizeof(play_recording), "%s", recording);
+    snprintf(play_zip, sizeof(play_zip), "%s", file);
     /* Players' replays hold the pads only: a poke or a jump is the control
      * channel's, which a stranger's file has no business running. */
     if (command_count) {
@@ -1001,9 +1199,11 @@ static int record_from_boot(const char *file)
         notify("Recording not started", "%s", why, NULL);
         return -1;
     }
+    copy_mod_data(file, 1);
     snprintf(out_path, sizeof(out_path), "%s", recording_path);
     if (!(out = fopen(recording_path, "w"))) {
         ReplayFile_Abandon(file);
+        drop_data_line();
         notify("Recording not started", "Could not write %s.", recording_path, NULL);
         return -1;
     }
@@ -1011,7 +1211,8 @@ static int record_from_boot(const char *file)
     snprintf(zip_path, sizeof(zip_path), "%s", file);
     recording = 1;
     player_record = 1;
-    fprintf(stderr, "memories-pc: record: recording to %s from boot (the mods hashed in %.3f ms)\n", file, mod_facts_ms);
+    fprintf(stderr, "memories-pc: record: recording to %s from boot (the mods hashed in %.3f ms, their data copied in %.3f ms)\n",
+            file, mod_facts_ms, data_ms);
     return 0;
 }
 
@@ -1056,6 +1257,12 @@ void Recorder_Prepare(void)
                "be removed: the game took too long to restart, or did not restart. Game > Record replay from boot... "
                "asks again.", NULL, NULL);
     }
+    /* A recording from boot is coming: the folder of each code mod is kept as its code starts (data_hook), which is the
+     * folder the recording's mods read. */
+    if (boot_taken == 0 && !(play && *play)) {
+        data_snapshots = 1;
+        Mods_ReplayDataHook(data_hook);
+    }
     if (play && *play && ReplayFile_Is(play)) {
         /* Read now, before the settings are loaded and the mods and the text are built: the replay's game
          * settings go over the player's (settings.h, Settings_Override), the language included. */
@@ -1069,6 +1276,56 @@ void Recorder_Prepare(void)
  * that does not load gets. */
 static char differs_first[300];
 static char differs_raw[300];      /* the same without its full stop, for the out-of-step notice */
+
+static char differs_data[208];     /* what is not as recorded in the mods' own folders, for the out-of-step notice */
+
+/* The mods' own data that this play does not have as the recording did: left out of the file (too big, the mod's choice,
+ * changed after it read it), or not what was unpacked. Only for the mods that are on here. One line. */
+static int data_differences(void)
+{
+    char list[sizeof(differs_data)];
+    size_t used = 0;
+    int i, more = 0;
+    list[0] = '\0';
+    for (i = 0; i < data_count; i++) {
+        const DataEntry *entry = &data_entries[i];
+        char buffer[80];
+        const char *why = NULL;
+        int index = mod_index(entry->id);
+        if (index < 0 || !Mods_Active(index)) continue;
+        switch (entry->expected.status) {
+        case REPLAY_DATA_BIG: why = "too big to be in the replay"; break;
+        case REPLAY_DATA_OPTOUT: why = "the mod keeps it out of replays"; break;
+        case REPLAY_DATA_CHANGED: why = "it was changed after the mod read it"; break;
+        case REPLAY_DATA_FAILED: why = "it could not be copied"; break;
+        case REPLAY_DATA_COPIED:
+            if (entry->wanted && (!entry->unpacked || entry->refused || entry->found.hash != entry->expected.hash ||
+                                  entry->found.files != entry->expected.files))
+                why = "its files are not the recorded ones";
+            else if (entry->expected.left_out) {
+                snprintf(buffer, sizeof(buffer), "%u things in its folder were left out", entry->expected.left_out);
+                why = buffer;
+            }
+            break;
+        default: break;
+        }
+        if (why) {
+            char item[160];
+            size_t length = (size_t)snprintf(item, sizeof(item), "%s%s (%s)", used ? ", " : "", entry->id, why);
+            /* Whole items only, with room for ", and 999 more": nothing is cut in the middle of one */
+            if (length >= sizeof(item) || used + length + 16 > sizeof(list)) more++;
+            else {
+                memcpy(list + used, item, length + 1);
+                used += length;
+            }
+        }
+    }
+    if (more && used + 16 <= sizeof(list)) snprintf(list + used, sizeof(list) - used, ", and %d more", more > 999 ? 999 : more);
+    if (!list[0]) return 0;
+    snprintf(differs_data, sizeof(differs_data), "%s", list);
+    fprintf(stderr, "memories-pc: replay: differs: mod-data: %s\n", differs_data);
+    return 1;
+}
 
 /* Once the mods are loaded: how this game differs from what the replay was made with, one stderr line each
  * ("replay: differs: ..."), and nothing else is said or refused (notes/replays.md, "Mods"): most differences
@@ -1087,6 +1344,7 @@ static void report_differences(void)
         shown++;
     }
     if (count > shown) fprintf(stderr, "memories-pc: replay: differs: %d more mods\n", count - shown);
+    count += data_differences();
     if (replay_build && replay_build != (unsigned)Memories_StateBuildId()) {
         fprintf(stderr, "memories-pc: replay: differs: build: recorded %08x, here %08x\n", replay_build,
                 (unsigned)Memories_StateBuildId());
@@ -1230,16 +1488,30 @@ static void check_begin(void)
 }
 
 /* The player is told, once, that the play parts from the recording: why, when it is known (the build, the mods). */
+/* One reason added to the notice's, whole or in a shorter form: what does not fit is never cut in the middle of a word. */
+static void add_reason(char *reasons, size_t size, const char *whole, const char *shorter)
+{
+    size_t used = strlen(reasons);
+    const char *join = used ? ", and " : ", ";
+    if (used + strlen(join) + strlen(whole) < size) snprintf(reasons + used, size - used, "%s%s", join, whole);
+    else if (used + strlen(join) + strlen(shorter) < size) snprintf(reasons + used, size - used, "%s%s", join, shorter);
+}
+
 static void tell_parted(unsigned frame)
 {
-    char text[620], reasons[400];
-    size_t used = 0;
+    /* The notice is at most 700 bytes (notice_queue.h): its two sentences take 115 of them. */
+    char text[700], reasons[576], whole[400];
     reasons[0] = '\0';
     if (replay_build && replay_build != (unsigned)Memories_StateBuildId())
-        used += (size_t)snprintf(reasons, sizeof(reasons), ", made with another version of the game");
-    if (differs_raw[0] && used < sizeof(reasons))
-        snprintf(reasons + used, sizeof(reasons) - used, "%s this game's mods are not the recording's (%.200s)",
-                 used ? ", and" : ",", differs_raw);
+        add_reason(reasons, sizeof(reasons), "made with another version of the game", "made with another version of the game");
+    if (differs_raw[0]) {
+        snprintf(whole, sizeof(whole), "this game's mods are not the recording's (%s)", differs_raw);
+        add_reason(reasons, sizeof(reasons), whole, "this game's mods are not the recording's (see the log)");
+    }
+    if (differs_data[0]) {
+        snprintf(whole, sizeof(whole), "the data of its mods is not all in the replay (%s)", differs_data);
+        add_reason(reasons, sizeof(reasons), whole, "the data of its mods is not all in the replay (see the log)");
+    }
     snprintf(text, sizeof(text), "From frame %u the game no longer matches the recording%s. It keeps playing, but may not "
              "show what was recorded.", frame, reasons);
     notify("Replay out of step", "%s", text, NULL);
@@ -1371,6 +1643,7 @@ void Recorder_Init(void)
             fprintf(stderr, "memories-pc: record: cannot write %s\n", record);
         } else {
             recording = 1;
+            drop_data_line();   /* a plain recording copies nothing: its mods' data is the machine's */
             write_header(state);
         }
     }
@@ -1383,6 +1656,10 @@ void Recorder_Init(void)
         } else {
             record_from_boot(boot_file);
         }
+    }
+    if (data_snapshots) {
+        data_snapshots = 0;
+        ReplayFile_DropModDataSnapshots();
     }
     states_every = every ? (unsigned)strtoul(every, NULL, 10) : 0;
     if (!recording && !playing) return;
@@ -1651,20 +1928,24 @@ int Recorder_Start(const char *path, char *why, size_t why_size)
             ReplayFile_Abandon(path); /* a copy that failed halfway left its folder */
             return -1;
         }
+        copy_mod_data(path, 0);
     } else {
         snprintf(recording_path, sizeof(recording_path), "%s", path);
         snprintf(state, sizeof(state), "%s.start.state", path);
+        drop_data_line();
     }
     snprintf(out_path, sizeof(out_path), "%s", recording_path);
     if (!(out = fopen(recording_path, "w"))) {
         snprintf(why, why_size, "Could not write %.200s.", recording_path);
         if (packed) ReplayFile_Abandon(path);
+        drop_data_line();
         return -1;
     }
     Platform_SetSteppedAudio(1);
     Platform_SetVirtualClock(1);
     if (Memories_StateSaveHere(state)) {
         snprintf(why, why_size, "The start state was not saved (not at a state point: try again).");
+        drop_data_line();
         fclose(out);
         out = NULL;
         remove(recording_path);
@@ -1684,8 +1965,8 @@ int Recorder_Start(const char *path, char *why, size_t why_size)
     pending_count = dropped = 0;
     clock_written = 0;
     last_state = 0;
-    fprintf(stderr, "memories-pc: record: recording to %s from a state taken at VBlank %u (the mods hashed in %.3f ms)\n",
-            path, Platform_VBlankCount(), mod_facts_ms);
+    fprintf(stderr, "memories-pc: record: recording to %s from a state taken at VBlank %u (the mods hashed in %.3f ms, their data "
+                    "copied in %.3f ms)\n", path, Platform_VBlankCount(), mod_facts_ms, packed ? data_ms : 0.0);
     /* Returns only when the load was refused. */
     Memories_StateLoadHere(state, why, why_size);
     zip_path[0] = '\0';

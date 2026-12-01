@@ -120,6 +120,10 @@ typedef struct {
     char mips_said[STATUS_MAX];  /* the MIPS warning last said on stderr */
     const char *origin;         /* "shipped", "folder" or "installed", for the window */
     int restart;                 /* the manifest asks for a fresh process */
+    int replay_data;             /* "replay_data": false keeps its mod-data/ out of the replays made with it (1: default) */
+    ModsDataRead *data_reads;    /* the files of its mod-data/ it has read: what they were when it last opened each (replays) */
+    unsigned data_read_count;
+    int data_read_overflow;      /* it read more than the record holds */
     int default_enabled;
     int enabled;                 /* the player's choice, from the settings */
     int active;                  /* and whether it is in place right now */
@@ -363,16 +367,63 @@ static FILE *host_open_asset(const MemoriesModHost *host, const char *relative)
     return fopen(path, "rb");
 }
 
+/* What a replay needs to know of a mod's own folder (Mods_ReplayDataReadAt): for each file the mod opened for reading, what it
+ * was then (modification time and size), the last time it was opened; for a file it looked for and did not find, that it was
+ * not there (size -1: a mod that kept its defaults because it had no ini has read that, and an ini the player adds after is
+ * a change). A file the mod opens for writing, "w", "a" or with a "+", is its own from then on (its record goes: a mod that
+ * saves its config is not a mod whose file changed under it; a failed open of that kind changes nothing), and one it opened
+ * and never wrote, is the one it read. Names are compared as the file system does (no case on Windows and macOS). Only the files
+ * right in the folder are kept (the others are not copied); too many is an overflow. */
+#define DATA_READ_MAX 64
+
+static int same_data_name(const char *a, const char *b)
+{
+#if defined(_WIN32) || defined(__APPLE__)
+    for (; *a && *b && tolower((unsigned char)*a) == tolower((unsigned char)*b); a++, b++) {}
+    return !*a && !*b;
+#else
+    return !strcmp(a, b);
+#endif
+}
+
+static void note_data_open(Mod *mod, const char *relative, const char *path, const char *mode, int opened)
+{
+    struct stat info;
+    unsigned i;
+    int writing = strpbrk(mode, "wa+") != NULL, absent = !opened;
+    if (strchr(relative, '/') || strchr(relative, '\\') || strlen(relative) >= sizeof(mod->data_reads[0].name)) return;
+    for (i = 0; i < mod->data_read_count; i++)
+        if (same_data_name(mod->data_reads[i].name, relative)) break;
+    if (writing) {
+        if (opened && i < mod->data_read_count) mod->data_reads[i] = mod->data_reads[--mod->data_read_count];
+        return;
+    }
+    if (opened && (stat(path, &info) || !S_ISREG(info.st_mode))) absent = 1;   /* a folder or a file that went: not a file read */
+    if (i == mod->data_read_count) {
+        if (i == DATA_READ_MAX || (!mod->data_reads && !(mod->data_reads = calloc(DATA_READ_MAX, sizeof(*mod->data_reads))))) {
+            mod->data_read_overflow = 1;
+            return;
+        }
+        mod->data_read_count++;
+        snprintf(mod->data_reads[i].name, sizeof(mod->data_reads[i].name), "%s", relative);
+    }
+    mod->data_reads[i].modified = absent ? 0 : (long long)info.st_mtime;
+    mod->data_reads[i].size = absent ? -1 : (long long)info.st_size;
+}
+
 static FILE *host_open_data(const MemoriesModHost *host, const char *relative, const char *mode)
 {
     Mod *mod = owner(host);
+    FILE *file;
     char relative_path[PATH_MAX_], path[PATH_MAX_];
     if (!mod || !Paths_Contained(relative) || !mode) return NULL;
     if (snprintf(relative_path, sizeof(relative_path), "mod-data/%s/%s", mod->id, relative) >= (int)sizeof(relative_path)) {
         return NULL;
     }
     if (Paths_User(path, sizeof(path), relative_path)) return NULL;
-    return fopen(path, mode);
+    file = fopen(path, mode);
+    note_data_open(mod, relative, path, mode, file != NULL);
+    return file;
 }
 
 static int host_setting(const MemoriesModHost *host, const char *key, int fallback)
@@ -3815,6 +3866,8 @@ static int old_android_object(const Mod *mod)
 #endif
 #endif
 
+static void (*replay_data_hook)(const char *id, int opt_out);
+
 static int load_library(Mod *mod)
 {
     char path[PATH_MAX_];
@@ -3828,6 +3881,8 @@ static int load_library(Mod *mod)
     entry = symbol.function;
     fill_host(mod);
     memset(&mod->hooks, 0, sizeof(mod->hooks));
+    /* The recorder's turn: a recording from boot keeps the mod's folder as it is, a play puts the replay's there. */
+    if (replay_data_hook) replay_data_hook(mod->id, !mod->replay_data);
     if (!entry(&mod->host, &mod->hooks)) {
         memset(&mod->hooks, 0, sizeof(mod->hooks));
         Mods_ClearHooks((int)(mod - mods));
@@ -3860,7 +3915,7 @@ static int load_library(Mod *mod)
  * that would leave the mod doing nothing, so it is a warning, not an error. */
 static const char *const manifest_keys[] = {
     "id", "name", "version", "author", "description", "library", "libraries", "enabled", "restart", "legacy_setting",
-    "data", "textures", "assets", "cards", "audio", "min_api", "game", "requires", "after", "conflicts", "priority",
+    "replay_data", "data", "textures", "assets", "cards", "audio", "min_api", "game", "requires", "after", "conflicts", "priority",
     "settings", "fusions", "equips", "rituals", "drops", "decks", "duelists", "text", "font",
     "chest_overflow", "terrain_bonus", "trap_thresholds", "equip_bonus_default", "passwords", "starter",
     "starter_pools", "title", "menu", "limits", "guardian_stars", "attributes", "packs", "pack_shop",
@@ -3890,7 +3945,7 @@ static int distance(const char *a, const char *b)
 
 static void check_keys(Mod *mod, const JsonValue *root)
 {
-    static const char *const booleans[] = {"enabled", "restart"};
+    static const char *const booleans[] = {"enabled", "restart", "replay_data"};
     const JsonValue *member;
     unsigned i;
     for (member = Json_At(root, 0); member; member = Json_Next(member)) {
@@ -4007,6 +4062,7 @@ static int read_manifest(Mod *mod, const char *directory, const char *origin)
         }
     }
     mod->restart = Json_Bool(Json_Member(root, "restart"), 0);
+    mod->replay_data = Json_Bool(Json_Member(root, "replay_data"), 1);
     mod->default_enabled = Json_Bool(Json_Member(root, "enabled"), 0);
     text = Json_String(Json_Member(root, "textures"), NULL);
     if (text && *text) {
@@ -5785,7 +5841,7 @@ int Mods_ReplayPicturesDiffer(char *out, size_t size)
 int Mods_LookOnly(int index)
 {
     static const char *const allowed[] = {"id", "name", "version", "author", "description", "api", "min_api", "restart",
-                                          "enabled", "legacy_setting", "settings", "audio"};
+                                          "enabled", "legacy_setting", "replay_data", "settings", "audio"};
     static const char *const folders[] = {"duelists", "decks", "drops", "portraits"};
     const JsonValue *root, *member;
     const Mod *mod = at(index);
@@ -6259,6 +6315,26 @@ const char *Mods_Directory(int index) { return at(index) ? mods[index].directory
 const char *Mods_Origin(int index) { return at(index) ? mods[index].origin : ""; }
 int Mods_Active(int index) { return at(index) && mods[index].active; }
 int Mods_Failed(int index) { return at(index) && (mods[index].broken || mods[index].failed); }
+/* What a replay needs of a code mod's own data (mods.h): metadata and a clock, never a thing the mod does. */
+int Mods_ReplayDataOptOut(int index) { return at(index) && !mods[index].replay_data; }
+
+unsigned Mods_ReplayDataReadCount(int index) { return at(index) ? mods[index].data_read_count : 0; }
+
+const ModsDataRead *Mods_ReplayDataReadAt(int index, unsigned which)
+{
+    return at(index) && which < mods[index].data_read_count ? &mods[index].data_reads[which] : NULL;
+}
+
+int Mods_ReplayDataReadOverflow(int index) { return at(index) && mods[index].data_read_overflow; }
+
+/* The same for a test, which has no code mod to open a file: what host_open_data tells note_data_open. */
+void Mods_ReplayDataNoteOpen(int index, const char *relative, const char *path, const char *mode, int opened)
+{
+    if (at(index) && relative && path && mode) note_data_open(&mods[index], relative, path, mode, opened);
+}
+
+void Mods_ReplayDataHook(void (*hook)(const char *id, int opt_out)) { replay_data_hook = hook; }
+
 int Mods_HasCode(int index) { return at(index) && Manifest_HasCode(Mods_Manifest(index)); }
 
 unsigned Mods_CodeHash(int index) { return at(index) ? mods[index].code_hash : 0; }

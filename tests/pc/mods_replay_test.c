@@ -78,7 +78,8 @@ int main(int argc, char **argv)
     make_dir("mods/texture-pack/images");
     mod("image-assets", "\"assets\":{}");
     mod("look-audio", "\"audio\":{}");
-    mod("look-meta", "\"settings\":[{\"key\":\"tone\",\"default\":1,\"min\":0,\"max\":3}]");
+    /* "replay_data" is metadata too: it keeps the mod's mod-data/ out of replays and never makes the mod count. */
+    mod("look-meta", "\"replay_data\":false,\"settings\":[{\"key\":\"tone\",\"default\":1,\"min\":0,\"max\":3}]");
     mod("roster", "\"description\":\"decks in a folder\"");
     make_dir("mods/roster/decks");
     mod("unknown-key", "\"limits\":{}");
@@ -130,6 +131,57 @@ int main(int argc, char **argv)
     /* Look-only, by the rule: nothing in the manifest but metadata and the presentation keys. */
     assert(Mods_LookOnly(find("look-audio")) && Mods_LookOnly(find("look-meta")) && Mods_LookOnly(find("not-in-replay")));
     assert(!Mods_LookOnly(find("texture-pack")) && !Mods_LookOnly(find("image-assets")));
+    assert(Mods_ReplayDataOptOut(find("look-meta")) && !Mods_ReplayDataOptOut(find("look-audio")) && !Mods_ReplayDataOptOut(find("data-mod")));
+    assert(!Mods_ReplayDataOptOut(-1) && !Mods_ReplayDataReadCount(-1) && !Mods_ReplayDataReadAt(-1, 0) && !Mods_ReplayDataReadOverflow(-1));
+    assert(!Mods_ReplayDataReadCount(find("data-mod")) && !Mods_ReplayDataReadAt(find("data-mod"), 0) &&
+           !Mods_ReplayDataReadOverflow(find("data-mod")));   /* a data mod has no code to open a file */
+    /* What host_open_data tells the record of a mod's reads (Mods_ReplayDataNoteOpen: a data mod has no code to open files). */
+    {
+        char real[1024], folder[1024];
+        const int mod = find("data-mod");
+        const ModsDataRead *read;
+        unsigned i;
+        snprintf(folder, sizeof(folder), "%s/note-open", root);
+        make_dir("note-open");
+        snprintf(real, sizeof(real), "%s/a.ini", folder);
+        write_text("note-open/a.ini", "abc");
+        assert(mod >= 0 && !Mods_ReplayDataReadCount(mod));
+        /* looked for and not found: a record of "not there" */
+        Mods_ReplayDataNoteOpen(mod, "none.ini", "/no/such/none.ini", "r", 0);
+        assert(Mods_ReplayDataReadCount(mod) == 1 && (read = Mods_ReplayDataReadAt(mod, 0)) != NULL && !strcmp(read->name, "none.ini") &&
+               read->size == -1);
+        /* read: what the file is; read again: the record is replaced */
+        Mods_ReplayDataNoteOpen(mod, "a.ini", real, "r", 1);
+        assert(Mods_ReplayDataReadCount(mod) == 2 && (read = Mods_ReplayDataReadAt(mod, 1)) != NULL && read->size == 3);
+        write_text("note-open/a.ini", "abcdef");
+        Mods_ReplayDataNoteOpen(mod, "a.ini", real, "rb", 1);
+        assert(Mods_ReplayDataReadCount(mod) == 2 && Mods_ReplayDataReadAt(mod, 1)->size == 6);
+        /* a failed write-open changes nothing; a successful one, "w" or "r+", clears the record; the failed read after it is a new one */
+        Mods_ReplayDataNoteOpen(mod, "a.ini", real, "w", 0);
+        assert(Mods_ReplayDataReadCount(mod) == 2);
+        Mods_ReplayDataNoteOpen(mod, "a.ini", real, "r+", 1);
+        assert(Mods_ReplayDataReadCount(mod) == 1 && !strcmp(Mods_ReplayDataReadAt(mod, 0)->name, "none.ini"));
+        Mods_ReplayDataNoteOpen(mod, "none.ini", "/no/such/none.ini", "w", 1);   /* it made the file it looked for: its own now */
+        assert(Mods_ReplayDataReadCount(mod) == 0);
+        /* names in other letters: one record where the file system says so, two elsewhere */
+        Mods_ReplayDataNoteOpen(mod, "Config.ini", real, "r", 1);
+        Mods_ReplayDataNoteOpen(mod, "config.ini", real, "r", 1);
+#if defined(_WIN32) || defined(__APPLE__)
+        assert(Mods_ReplayDataReadCount(mod) == 1);
+        Mods_ReplayDataNoteOpen(mod, "CONFIG.INI", real, "w", 1);
+        assert(Mods_ReplayDataReadCount(mod) == 0);
+#else
+        assert(Mods_ReplayDataReadCount(mod) == 2);
+#endif
+        /* a nested name is not kept (a folder inside is not copied); too many files is an overflow */
+        Mods_ReplayDataNoteOpen(mod, "sub/x.ini", real, "r", 1);
+        for (i = 0; i < 70; i++) {
+            char name[32];
+            snprintf(name, sizeof(name), "f%02u.ini", i);
+            Mods_ReplayDataNoteOpen(mod, name, "/no/such", "r", 0);
+        }
+        assert(Mods_ReplayDataReadCount(mod) <= 64 && Mods_ReplayDataReadOverflow(mod));
+    }
     assert(!Mods_LookOnly(find("data-mod")) && !Mods_LookOnly(find("roster")) && !Mods_LookOnly(find("unknown-key")));
     /* On: the mod the replay names. Off: the player's own other data mod, the roster and the unknown key. */
     assert(Mods_Active(find("data-mod")) && !Mods_Active(find("other-data")));

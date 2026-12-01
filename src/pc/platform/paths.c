@@ -419,10 +419,16 @@ const char *Paths_ProgressDir(void)
 
 /* What a code mod stores (mod-data/<id>/, Mods_OpenData): while a replay plays, under the replay's own folder. */
 static char mod_data_dir[PATH_MAX_];
+#define MOD_DATA_ROOM 200   /* "/mod-data/" and an id of 63 and "/" and a name of 100, with some to spare */
 
-void Paths_SetModDataDir(const char *directory)
+int Paths_SetModDataDir(const char *directory)
 {
+    size_t length = directory ? strlen(directory) : 0;
+    /* A path that does not fit, with room under it for "/mod-data/<id>/<name>", is refused, not cut: a cut path is another
+     * folder, and what a mod writes there is not the replay's. The redirect is as it was. */
+    if (length + MOD_DATA_ROOM >= sizeof(mod_data_dir)) return -1;
     snprintf(mod_data_dir, sizeof(mod_data_dir), "%s", directory ? directory : "");
+    return 0;
 }
 
 const char *Paths_ModDataDir(void)

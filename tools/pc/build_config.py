@@ -140,6 +140,9 @@ MODULES += MODEL_MODULES
 # readers and writers (a replay's mod set and options, settings.h), Mods_Replay*
 # (the registry of mods.h), Mods_LookOnly, Mods_DataHash and Paths_SetModDataDir
 # (paths.h): a replay's mods are the port's to hold, never a mod's.
+# ReplayFile_*ModData* and Mods_ReplayData*: a replay's copy of a code mod's own
+# folder (replay_file.h, mods.h): which mod's, and what a play puts there, is the
+# recorder's to say, never a mod's.
 NOT_LENT_TO_MODS = {"SoftGpu_VramRaw", "SoftGpu_SettleObserver", "SoftGpu_SetDeferred", "SoftGpu_Deferred",
                     "SoftGpu_SetModVramUsers", "SoftGpu_HoldClock", "SoftGpu_InTick", "SoftGpu_Clock",
                     "SoftGpu_DeferredStats", "SoftGpu_UndoSaves", "SoftGpu_CopyTaken", "SoftGpu_CopyPatches", "SoftGpu_SetCopyReach",
@@ -151,7 +154,11 @@ NOT_LENT_TO_MODS = {"SoftGpu_VramRaw", "SoftGpu_SettleObserver", "SoftGpu_SetDef
                     "Mods_ReplaySetLine", "Mods_ReplaySettingsLine", "Mods_LookOnly", "Mods_DataHash",
                     "Paths_SetModDataDir", "Paths_ModDataDir", "Settings_Hold", "Settings_SetNow",
                     "Mods_HasPictures", "Mods_ReplayPictures", "Mods_ReplayPicturesDiffer", "Mods_ReplayPicturesLine",
-                    "Recorder_DeckSlots", "Recorder_ReplayState", "Recorder_Frame", "Settings_GetPending"}
+                    "Recorder_DeckSlots", "Recorder_ReplayState", "Recorder_Frame", "Settings_GetPending",
+                    "ReplayFile_SnapshotModData", "ReplayFile_DropModDataSnapshots", "ReplayFile_AddModData",
+                    "ReplayFile_ModDataLine", "ReplayFile_ModDataWord", "ReplayFile_ModDataStatus",
+                    "ReplayFile_UnpackModData", "Mods_ReplayDataOptOut", "Mods_ReplayDataReadCount", "Mods_ReplayDataReadAt",
+                    "Mods_ReplayDataReadOverflow", "Mods_ReplayDataNoteOpen", "Mods_ReplayDataHook"}
 MODULE_CONFIG = {"overworld": "overworld_before_coup"}
 GATED_MODULES = {"duel_effects", "credits"} | {name for name, _, _, _ in MODEL_MODULES}
 # The modules that have no retail ELF or function list in config/slus_01411.

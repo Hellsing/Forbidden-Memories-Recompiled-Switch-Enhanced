@@ -62,6 +62,10 @@ When a recording starts:
   (`saves/`), what they keep beside them (`cards/`, `packs/`, `duelists/`,
   `decks/`, `tower/`) and the memory card images (`memcard1.mcd`,
   `memcard2.mcd`), as they are at the start.
+- Each active **code mod's own folder** (`mod-data/<id>/`: the ini a mod reads at start) is copied too, unless the mod's
+  manifest says `"replay_data": false`, within the caps below ("A mod's data", under Playing): so a play reads the
+  recorder's configuration and looks as recorded. Which mods' data went in, and which did not and why, is on
+  one `F mod-data:` line of the recording.
 
 **Game > Record replay from boot...** is the other kind. Where Record replay
 starts from the game as it is (a start state), this one restarts the game and
@@ -311,7 +315,7 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
 - **Which mods are look-only** (`Mods_LookOnly`, mods.c): no code, no disc data, no roster folder
   (`duelists/`, `decks/`, `drops/`, `portraits/` beside the manifest), and no top-level manifest key but metadata
   (`id`, `name`, `version`, `author`, `description`, `min_api`, `restart`, `enabled`, `legacy_setting`,
-  `settings`) and `audio`. Any other key makes it count: a needless "different mods" costs less than a silent
+  `replay_data`, `settings`) and `audio`. Any other key makes it count: a needless "different mods" costs less than a silent
   divergence. **A texture pack and named images (`textures`, `assets`) count, and so does the HD pack**, which the
   design had as look-only: they were tested and are not. Played with and without the pack, the repo's
   x64-gate-textures duel replay has 3114 of 4580 frame hashes apart (the hashes cover the framebuffer, which
@@ -329,7 +333,7 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
   mod's id and manifest, the lists read from it (fusions, cards), what it put on the disc
   (`Mods_DataHash`: the regions', models' and patches' own content, nothing that depends on the other mods)
   and its options as they are applied. The recording says how long that took on its
-  `record: recording to` line: 0.35 ms with the repo's biggest fixture mod (3D Monsters) on, 0.17 ms with Yamyi Mods and the card pack, about 1 ms with all five shipped mods on at a cold start (Windows, 32-bit; each time the game's thread pays it once).
+  `record: recording to` line (`the mods hashed in X ms`, then `their data copied in Y ms`, below): 0.35 ms with the repo's biggest fixture mod (3D Monsters) on, 0.17 ms with Yamyi Mods and the card pack, about 1 ms with all five shipped mods on at a cold start (Windows, 32-bit; each time the game's thread pays it once).
 - **What differs is told, never asked.** `File > Play replay...` reads `replay.json` of the chosen file
   (`ReplayFile_Peek`: only that member) and, when it names a mod that counts and is not installed, or a language
   this game has no text for, adds one sentence to the question and its OK reads "Play anyway" (Cancel stays the
@@ -347,12 +351,83 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
   touched by the replay's values. A variable `MEMORIES_MOD_<ID>` still wins over the replay's choice for that mod,
   with a line on stderr; so do `MEMORIES_MOD_<ID>_<KEY>` and `MEMORIES_MODS=0` (they are the tests' and agents'
   own knobs).
-- **A mod's data.** While a replay plays, `mod-data/` is under the replay's own folder
-  (`replays/.playing/mod-data/<id>/`, `Paths_SetModDataDir`, paths.h; set in `Recorder_Prepare`, which is before a mod's
-  `init` reads it): empty at the start, so a code mod uses its defaults, and what it writes stays there. The
-  viewer's `mod-data/` is never read or written by a play. **The recording does not copy a mod's data into
-  the replay yet** (a mod whose look depends on a file in its `mod-data/`, as Yamyi Mods' name colors do on its ini,
-  plays from its defaults): it waits for the owners' decision on what a shared file may carry.
+- **A mod's data** (`mod-data/<id>/`, what a code mod's `open_data` reads and writes: Yamyi Mods' name colors come from its
+  ini there, and are drawn into the frame). **It is in the replay.** A recording copies it, `ReplayFile_AddModData`
+  (replay_file.c), for every **active code mod** (the mod set the file names), as the entries `mod-data/<id>/<name>`,
+  and says what became of each mod on one header line, `F mod-data:` (also `mod_data` in `replay.json`). A play puts
+  those files where the mod reads them, and nowhere else:
+  - **What is copied.** The plain files right in the folder, a mod's whole folder or none of it (a part of a mod's files
+    is a state it was never in): at most 16 MB a file (`REPLAY_DATA_FILE_MAX`), 16 MB in all (`REPLAY_DATA_BYTES`), 64
+    files a mod and 256 in all. A hidden file (a leading dot) is a file like another and is copied. A folder inside it, a link
+    and a name some system would not take (a path, a colon, a Windows device name like `nul.txt`, `COM1` or `COM` with a
+    superscript digit, a trailing dot or space) are **left out and counted** (the last number of the word); no
+    mod in the repo keeps a subfolder (Yamyi Mods keeps one file), and `open_data` would let one (`a/b.ini`), so a mod
+    that does is told on the play's line (`N things in its folder were left out`) and plays without them.
+  - **When.** A recording **from boot** keeps what each mod's folder held **as the mod's code started**
+    (`ReplayFile_SnapshotModData`, called by `Mods_ReplayDataHook` in `load_library` right before `MemoriesModInit`, when
+    `Recorder_Prepare` took the boot marker): in memory, until `record_from_boot` writes it, so a mod that reads its file in
+    `init`, or rewrites it there, or writes its defaults when it has none, is recorded as it found it (a mod that
+    started with no folder has none in the file: the play's mod writes its defaults again, the same ones). A recording
+    **from here** (F8) copies what is in the folder now, unless a file the mod **read** has changed since. The game keeps, for each
+    code mod (`Mods_ReplayDataReadAt`, mods.c, `note_data_open`), the files of its folder it opened for reading with the
+    modification time and size each had **when the mod last opened it** (at most 64 files; more is a flag). A file it opens for
+    writing leaves that list: what a mod wrote is its own, so a mod that saves its config, or writes its default file and reads
+    it back (Yamyi Mods does), is not `changed`. At F8 a file the mod read that is gone, or has another time or size than the mod
+    saw, marks the mod `changed` and **none of its files are copied**; a file it never read is copied as it is. This is what
+    the mod holds in memory, so the copy that a play unpacks is what the recorded game ran with, or nothing. **What stays
+    open:** an edit made within the same second that leaves the size as it was (the time is in whole seconds); an edit made
+    while the recording runs, after the copy, to a file the mod reads again later; a file the mod opens with `"r+"` or `"a+"`
+    (it reads the file, but its record is cleared like a write's, so a later change to it by someone else is not seen), and an
+    edit by someone else after the mod's own write of a file it did not read again. A mod that looked for a file, found none and
+    kept its defaults in memory is **caught**: the record says "not there" (size -1), and an ini the player adds before F8 marks
+    the mod `changed`. None of the open windows is seen at record time; the play has not the file the mod read, and when it then
+    parts from the recording, PR C's check ("Out of step", above) says so. File names are compared as the file system does (no
+    case on Windows and macOS). The start state's own signature (`Mods_Signature`) does not cover mod-data, so this is the only
+    check. On macOS a folder's `.DS_Store` and `._*` files are copied like any hidden file (harmless: the mod never asks for
+    them, and they are in the file's size and count).
+  - **`F mod-data: <id>=<status> ...`**, per mod that has a result (a mod with no folder has none, and the line is
+    left out when none has): `copied/<files>/<bytes>/<hash>/<left out>` (the hash is of the names and bytes, which the
+    play compares with what it unpacked), `big/<files>/<bytes>` (over a cap: nothing copied), `optout`, `changed`,
+    `failed` (the copy did not work, or a file was not the size it was listed with when read at boot). A mod count past
+    the game's 256 cannot be (MODS_MAX), so no mod is left out of the line for want of room. Optional, like the other mod lines: no format bump. The last release (v0.3.1-preview.2 and v0.3.0) has no
+    player replays at all (`replay_file.c` came later): its `recorder.c` takes a plain recording and reads only the
+    `I`, `C` and `E` lines (an `F` line is skipped), and its `replay.py` extracts the whole zip into a temp folder and
+    looks at `replay.json`'s `format` and `kind`, so the new entries and fields are ignored.
+  - **Opt-out.** A manifest key **`"replay_data": false`** keeps the mod's data out of every replay made with it
+    (`optout`; nothing is read): for a mod whose folder is the player's own content. It is metadata: in the key list, in
+    `check_keys`' booleans, in `Mods_LookOnly`'s allowed keys (it never changes look-only versus counted) and the
+    editor's list. The default is to copy.
+  - **Playing** (`Recorder_Prepare`, `unpack_mod_data`): while a replay plays `mod-data/` is under the replay's own folder
+    (`replays/.playing/mod-data/<id>/`, `Paths_SetModDataDir`, paths.h), empty at the start, and each mod's files are
+    unpacked **as its code is about to start** (`Mods_ReplayDataHook` again, so only a mod that is installed and on gets
+    any, and the folder is the one the play really uses, a `fresh-<time>` fallback included): `ReplayFile_UnpackModData`
+    takes only the entries named exactly `mod-data/<id>/<plain name>` of an id the file's `F mod-data:` marks `copied` and
+    its mod set names. The hardened reader (`import.c`) has refused every name that leaves its folder (`..`, absolute, a
+    drive, a backslash), a link, a size that lies and a bad CRC; the rest is filtered again (a subfolder, a hidden file, a
+    device name, a name that another spells in other letters), more than 64 files for a mod, a file over 16 MB or
+    more than the replay's 16 MB and 256 files in all refuse all of that mod's files and leave none (a limit of 0 is
+    never passed to the reader, which takes it for none), and the target folder must not be there. The viewer's own
+    `mod-data/` is never read or written by a play, and the copy is only read from the file: nothing is written back to
+    the replay or to the player's folder, also when the play stops and the game goes on (the redirect stays until
+    the restart).
+  - **What the play says.** One `replay: differs: mod-data: <id> (<why>), ...` line at the start for the mods that are
+    on here and whose data is not as recorded (`too big to be in the replay`, `the mod keeps it out of replays`, `it was
+    changed after the mod read it`, `it could not be copied`, `N things in its folder were left out`, or `its files are not
+    the recorded ones` when what was unpacked has another hash), counted by `MEMORIES_REPLAY_STRICT` like any difference
+    (**a `copied` mod with `left out` above 0 counts too**: a file the play has not is a difference, and a strict gate means it);
+    an unpacked mod says `the data of <id> is the replay's: N files`. If the play then parts, **the out-of-step notice adds
+    the reason** ("... and the data of its mods is not all in the replay (<id> (the mod keeps it out of replays))").
+    The play of a mod whose data was left out has an empty folder, its defaults, as before.
+  - **Cost.** The copy is on the game's thread at the start of a recording from here (F8), like the progress copy, and
+    its time is on the `record: recording to` line (`their data copied in X ms`). Measured with the 32-bit Windows game, nothing else running: Yamyi Mods' real ini (18 KB) 3 ms; a folder at the
+    cap, one 16 MiB file 17-19 ms and sixteen files of 1 MiB 29-38 ms (a file costs a few ms of its own: the system
+    creates and closes it). That is under the 50 ms where it would be felt, so **the copy stays on the game's thread
+    and the cap is unchanged**; it was 36-39 and 50-62 ms while the hash went byte by byte (`fnv` now takes a word at
+    a time). A recording from boot reads each folder as its mod starts, while the game restarts: it adds the same
+    to the start, which nobody waits at.
+  - `replay.py`: `play` puts a replay's `mod-data/` in the play's user folder (`out/user/mod-data`) and warns about a
+    mod whose data was left out, as the game's play tells it; `--update` keeps the entries and the `F mod-data:` line
+    (a plain play copies nothing, so the line is not in what it writes).
 - **The Mods window cannot change mods during a play** (`Mods_ReplayHeld`): Apply says "Mods cannot change while a
   replay plays: File > Stop replay first", `Mods_SetEnabled`, `Mods_Apply`, `Mods_OptionSet` and the profile save
   refuse, as the window shows it; so do Import, Remove, the modpack export and the HD pack's Download. After the
@@ -371,11 +446,13 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
   folders and the notice says "Anything saved now goes to the replay's own copy and is lost when the game
   restarts" (`after_stop`); the Mods window's export of a modpack, Import and Remove are refused as Apply is
   (they would write the replay's order and options, or lose a change into the replay's copy).
-- **mod-data is empty at every start.** `ReplayFile_Open` removes the whole of `replays/.playing/` first, and
-  `fresh_mod_data` removes `.playing/mod-data` again before the redirect is set (a folder that cannot be emptied is
-  left and another is used, said on stderr). #544's sweep of leftovers takes only `.partial` files and `.parts`
-  folders of `replays/` and never this one. A play whose `.playing` folder cannot be removed does not start (a
-  notice says why): what is left in it would be the new play's.
+- **mod-data is empty at every start, and then the replay's.** `ReplayFile_Open` removes the whole of `replays/.playing/` first
+  (what an earlier play unpacked there goes with it), and `fresh_mod_data` removes `.playing/mod-data` again before the
+  redirect is set (a folder that cannot be emptied is left and another is used, said on stderr); only then are a mod's
+  files unpacked into it, as it starts. #544's sweep of leftovers takes only `.partial` files and `.parts` folders of
+  `replays/` (a recording's working folder, which holds `mod-data/` too, until it is packed and removed) and never
+  `.playing`. A play whose `.playing` folder cannot be removed does not start (a notice says why): what is left in it
+  would be the new play's.
 - **What a file says is checked against what is installed.** A file is someone's. Its option values are played
   as the recording had them: the game that was recorded ran with them (`Mods_Setting` does not check a stored
   value, and a hand-edited `settings.txt` can hold anything a code mod must cope with), so a value the manifest
@@ -466,7 +543,8 @@ and a mod's own settings are the replay's copy.
 
 - The file is read with the Mods window's hardened zip reader
   (`src/pc/mods/import.c`): no name that leaves its folder, no link,
-  sizes and CRCs checked, and only the progress names above are unpacked.
+  sizes and CRCs checked, and only the progress names above are unpacked, and a mod's `mod-data/<id>/<plain name>`
+  (only for a mod the file's mod set names and its `F mod-data:` marks `copied`, as that mod starts, within the caps).
 - **The start state is loaded as a save state is** (File > Load state), with
   the same checks (`state.c`: the build it was made by, its chunks), and a
   save state restores the whole game as it was, its stack included: as with
@@ -485,7 +563,8 @@ A `.yfmreplay` is the zip `tools/pc/replay.py` reads (format 1, kind
 `"progress": "progress"`), `recording.txt` (`recorder.h`'s lines, from
 `start state start.state`, or `start boot`), `start.state` (not in a
 recording from boot, whose `replay.json` says `"start": {"kind": "boot"}`) and
-`progress/` (the save slots and the memory card images, in both kinds). The
+`progress/` (the save slots and the memory card images, in both kinds) and, when a code mod has data of its own,
+`mod-data/<id>/<name>` (see "A mod's data"). The
 game reads these things of the recording's own header, and never `replay.json`
 (the two may disagree): the `yfm-recording` format number, `build`, `start`,
 `F clock:`, `F settings:` and, for the mods, `F mods:`, `F mod-set:` and
@@ -501,6 +580,7 @@ them (an older build, `replay.py` before them) skips them:
 | `F data-signatures: cards=<hex> packs=<hex> disc=<hex>` | what the mods changed in common (`Mods_CardSignature`, `Mods_PackSignature`, `Mods_DiscSignature`) |
 | `F mod-settings: mod.<id>.order=<n> mod.<id>.<key>=<v> ...` | the active mods' load order and options as applied (declared options, and the knobs a mod keeps that it does not declare) |
 | `F mod-signature: <hex>` | `Mods_Signature`, what a start state's check compares |
+| `F mod-data: <id>=<status>[/...] ...` | what the recording carries of each active code mod's own folder (`mod-data/<id>/`): `copied/<files>/<bytes>/<hash>/<left out>`, `big/<files>/<bytes>`, `optout`, `changed` or `failed` (see "A mod's data" above); only when some mod has one |
 | `F mod-pictures: <id> ...` | the active mods that paint over the game's pictures (`textures` or `assets` in the manifest), only when there is one: what lets a play that lacks such a mod know why its frame hashes are not the recording's (out of step, above) |
 | `A <VBlank> <frame> deck-slots`, `P <VBlank> <frame> <key>=<value>` | host actions, see "Host actions in the file" |
 
@@ -603,13 +683,12 @@ A **mod turned on or off** or **a mod's option changed** in the Mods window ends
 recording, as before (`Recorder_HostAction("Turning a mod on or off")`), and **cannot be done during a
 play**: Apply is refused (above), where it used to end the play.
 
-Not checked yet (the next part of PR 2): nothing tells the player when a play has
-parted from its recording (the frame hashes are there for it). A replay made by
+A play that parts from its recording is told ("Out of step", above). A replay made by
 another build is played, not refused (`replay: differs: build:` on stderr; from a start
-state the state's own check relocates it or refuses it by name). **A mod's own stored data
-(`mod-data/`) is not copied into the replay**: a play starts with an empty one, so a code
-mod that draws something from a file there (Yamyi Mods' name colors, from its ini) plays from
-its defaults. A replay made with such a mod set differently from its defaults can part.
+state the state's own check relocates it or refuses it by name). A mod's own stored data
+(`mod-data/`) is in the replay (above): a code mod that draws something from a file there (Yamyi Mods'
+name colors, from its ini) plays from the recorder's copy, unless the data was left out (`big`, the
+mod's `replay_data: false`, `changed`), which the play says and the notice gives as a reason if it parts.
 
 Not on Android yet: there are no menu items, and the phone's mixer stays
 on its own thread.

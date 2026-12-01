@@ -107,6 +107,7 @@ editors write, is fine):
 | `enabled` | whether the mod is applied the first time the game sees it |
 | `restart` | whether changing it needs a fresh process. Data overrides default to `true`, because the game reads most of what they change while it starts; code mods and `audio` default to `false` |
 | `legacy_setting` | an older settings key to read the player's choice from, once |
+| `replay_data` | `false` keeps the mod's `mod-data/<id>/` out of the replays made with it (default `true`: a code mod's folder is copied into the replay), below |
 | `data` | what the mod changes on the disc, below |
 | `assets` | images the mod replaces by name: an entry each, or the name of a directory holding them, below |
 | `textures` | a directory inside the mod holding a texture pack, below |
@@ -137,7 +138,7 @@ bounds in `requires` are checked before activation. API 3 also supports
 Any other top-level key is a warning beside the mod in the Mods window, with
 the key it most likely meant: a manifest that says `"libary"` or `"texture"`
 would otherwise load a mod that does nothing, without a word
-(`unknown key 'libary' (did you mean 'library'?)`). `enabled` and `restart`
+(`unknown key 'libary' (did you mean 'library'?)`). `enabled`, `restart` and `replay_data`
 that are not `true` or `false` are warned about too. A warning never stops
 the mod loading; the manifest keeps its warnings for the whole session,
 however often the mod is applied.
@@ -205,17 +206,45 @@ has on. Two things change for a mod while one plays; neither needs anything from
   (`mod.<id>.<key>`, and the load order), and a key the replay did not have reads as not set: the player's own
   values of the mod are not seen. `set_setting` changes that copy only: nothing a mod sets during a play reaches
   the player's `settings.txt`. A variable `MEMORIES_MOD_<ID>_<KEY>` is still read first, as ever.
-- **`open_data` is the replay's folder.** `mod-data/<id>/` resolves under `replays/.playing/mod-data/<id>/`,
-  empty at the start: the mod finds none of the player's files and anything it writes stays there. (Nothing of the
-  mod's data is carried inside the replay yet, so a mod that reads its own file at load plays from its defaults,
-  as on a first run.) A mod that creates its default file when there is none, as Yamyi Mods does, does so there.
+- **`open_data` is the replay's folder.** `mod-data/<id>/` resolves under `replays/.playing/mod-data/<id>/`, which holds
+  the files the recording copied from the recorder's own `mod-data/<id>/` (below), put there right before the mod's code
+  starts (`MemoriesModInit`), and anything the mod writes stays there: the player's own files are not seen or changed. A
+  mod that reads an ini of its own, as Yamyi Mods reads its name colors, so plays with the recorder's ini; one that
+  creates its default file when there is none does so there, when the recorder had none either.
+
+**During a play, a mod's `mod-data/` is untrusted input.** The files `open_data` returns were made by whoever recorded the
+replay: any bytes, as long as the file's size and CRC are right (the reader checks names, sizes and links, never what a file
+says). A native mod parses them as it parses any file a stranger sends: with bounds on every line and number, no fixed
+buffer for a line it has not measured (`fgets` into a buffer cuts a long line, and the rest of it is the next line), no
+index from a number it has not checked, no trust in a section or a key being where the manual says. Nothing asks the
+player; the replay just plays. The repo's own mod that reads its folder, Yamyi Mods' `card_name_color.ini`, was read for
+this (every line is read with `fgets` into 160 bytes, numbers with `strtol` and a range, indexes against the counts they
+index, names with `strncpy` into a terminated buffer) and a test plays a hostile ini of 400 000 bytes
+(`player_replay_test.py`, `mod_data_hostile_ini`).
+
+**What a replay carries of a code mod's `mod-data/<id>/`.** Every active code mod's folder is copied into the replay
+when a recording begins: its plain files, the folder itself (one level: a folder inside it, a link or a
+name Windows would not take, such as `nul.txt`, is left out and counted; a hidden file, `.DS_Store` on macOS included, is a
+file like another and is copied), at most 16 MB a file and 16 MB, 64 files a mod and 256
+files in all for the whole replay; over a cap, none of that mod's files are copied. A recording from boot keeps the
+folder as it was when the mod's code started; one made at run time (F8) copies what is there, unless a file the mod **read**
+(`open_data` with `"r"`) has changed since it read it (gone, or another size or time: none of the mod's files are copied), and
+so has a file it looked for, did not find and kept its defaults for, if the player has added it since. A file a mod opens for
+writing (`"w"`, `"a"`, or any mode with a `+`) is its own: saving a config is not a change. **Anything a mod keeps in `mod-data/`
+that is the player's own** (a name, a token, content they made, anything they would not post) **is copied into every
+replay they share unless the manifest says `"replay_data": false`**. Put such files outside what the replay should
+carry, or set the key: the mod then has an empty folder (its defaults) in a play, and the play says so in one line
+(`differs: mod-data: <id> (the mod keeps it out of replays)`) and, if it parts from the recording, in its notice. The
+key is metadata like `restart`: it never changes whether a mod is look-only or counts. A mod whose files change what
+is drawn or played should keep that configuration in `mod-data/` and leave the key alone: that is what lets a friend play
+the replay as it was recorded.
 
 The mods of a play are the replay's and cannot be changed from the Mods window until the game restarts.
 
 A replay is made with some mods and played, at a friend's, with others. A mod only **changes how the game looks or
 sounds** is not compared on a play from boot: it is *look-only*, when it has no code, no disc data or roster
 folder (`duelists`, `decks`, `drops`, `portraits`) and no top-level key other than the metadata (`id`, `name`,
-`version`, `author`, `description`, `min_api`, `restart`, `enabled`, `legacy_setting`, `settings`) and `audio`.
+`version`, `author`, `description`, `min_api`, `restart`, `enabled`, `legacy_setting`, `replay_data`, `settings`) and `audio`.
 Anything else, an unknown key included, makes the mod count: the replay then plays only with the mod on, and a
 friend who lacks it is asked once before the replay plays. **A texture pack (`textures`) and named images
 (`assets`) count, the HD pack with them**: the game reads some pictures back into its own memory, so a replay of

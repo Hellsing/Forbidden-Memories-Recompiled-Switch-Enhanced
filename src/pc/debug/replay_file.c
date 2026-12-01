@@ -266,6 +266,502 @@ int ReplayFile_Begin(const char *file, char *recording, size_t recording_size, c
     return 0;
 }
 
+/* --- a code mod's mod-data/, carried in the file (replay_file.h) --------------------------------------------- */
+
+/* One file's name as an entry of mod-data/<id>/, in a replay that is someone's: a plain name that every file system the game runs
+ * on can make and that reaches nothing but itself. Not empty or longer than REPLAY_DATA_NAME_MAX, no slash, backslash or colon (a
+ * path, a drive, on Windows a stream), no control character and none of < > " | ? *, not ending in a dot or a space (Windows drops
+ * them; that is also what keeps "." and ".." out), and not a device name Windows keeps for itself, with any extension: CON PRN
+ * AUX NUL COM1-9 LPT1-9 CONIN$ CONOUT$ CLOCK$ and COM and LPT with a superscript 1, 2 or 3 ("nul.txt" and "nul .txt" are the
+ * device). A leading dot is a name like another: a mod may keep a ".config", and it is copied. */
+static int plain_name(const char *name)
+{
+    static const char *const devices[] = {"con", "prn", "aux", "nul", "conin$", "conout$", "clock$"};
+    size_t length = strlen(name), base, i, k;
+    char lower[16];
+    if (!length || length > REPLAY_DATA_NAME_MAX || name[length - 1] == '.' || name[length - 1] == ' ') return 0;
+    for (i = 0; i < length; i++) {
+        unsigned char c = (unsigned char)name[i];
+        if (c < 0x20 || c == 0x7f || strchr("/\\:<>\"|?*", c)) return 0;
+    }
+    base = strcspn(name, ".");
+    while (base && name[base - 1] == ' ') base--;
+    if (base && base < sizeof(lower)) {
+        for (i = 0; i < base; i++) lower[i] = (char)tolower((unsigned char)name[i]);
+        lower[base] = '\0';
+        for (k = 0; k < sizeof(devices) / sizeof(devices[0]); k++)
+            if (!strcmp(lower, devices[k])) return 0;
+        if (base == 4 && (!strncmp(lower, "com", 3) || !strncmp(lower, "lpt", 3)) && lower[3] >= '0' && lower[3] <= '9') return 0;
+        /* COM1, COM2, COM3 with a superscript digit (UTF-8: C2 B9, C2 B2, C2 B3) are devices too */
+        if (base == 5 && (!strncmp(lower, "com", 3) || !strncmp(lower, "lpt", 3)) && (unsigned char)lower[3] == 0xC2 &&
+            ((unsigned char)lower[4] == 0xB9 || (unsigned char)lower[4] == 0xB2 || (unsigned char)lower[4] == 0xB3))
+            return 0;
+    }
+    return 1;
+}
+
+static int same_letters(const char *a, const char *b)
+{
+    for (; *a && *b && tolower((unsigned char)*a) == tolower((unsigned char)*b); a++, b++) {}
+    return !*a && !*b;
+}
+
+/* A mod's id as a folder name: what the mod loader takes for one. */
+static int plain_id(const char *id)
+{
+    size_t length = id ? strlen(id) : 0;
+    return length && length < 64 && strspn(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == length;
+}
+
+/* A folder's hash: for each file in name order, the name, a zero byte, the bytes, and their count (FNV-1a over little-endian
+ * words of four bytes, and the last few bytes one at a time: a fourth of the multiplications, 16 MB in a few ms). A file is hashed
+ * in pieces of 64 KB that are whole words (copy_hashed), whatever way it is read. Equal for two folders only when they hold
+ * the same names and bytes; it checks a copy, it is no defence against a hand that makes one. */
+#define HASH_START 2166136261u
+
+static unsigned fnv(unsigned hash, const void *bytes, size_t count)
+{
+    const unsigned char *at = bytes;
+    for (; count >= 4; count -= 4, at += 4)
+        hash = (hash ^ ((unsigned)at[0] | (unsigned)at[1] << 8 | (unsigned)at[2] << 16 | (unsigned)at[3] << 24)) * 16777619u;
+    while (count--) hash = (hash ^ *at++) * 16777619u;
+    return hash;
+}
+
+static unsigned hash_name(unsigned hash, const char *name) { return fnv(fnv(hash, name, strlen(name)), "", 1); }
+
+static unsigned hash_size(unsigned hash, unsigned long long size)
+{
+    unsigned count[2];
+    count[0] = (unsigned)size;
+    count[1] = (unsigned)(size >> 32);
+    return fnv(hash, count, sizeof(count));
+}
+
+/* Copies `from` to `to` (NULL: only reads it) and folds the file into `*hash`. Fails when it is longer than `limit` (it may
+ * have grown since it was listed) or cannot be read or written. Its length in *size. */
+static int copy_hashed(const char *from, const char *to, const char *name, unsigned *hash, unsigned long long *size,
+                       unsigned long long limit)
+{
+    static char buffer[65536];
+    FILE *in = fopen(from, "rb"), *out = NULL;
+    size_t got;
+    unsigned long long total = 0;
+    unsigned h = hash_name(*hash, name);
+    int ok = 1;
+    if (!in) return -1;
+    if (to && !(out = fopen(to, "wb"))) {
+        fclose(in);
+        return -1;
+    }
+    while ((got = fread(buffer, 1, sizeof(buffer), in)) > 0) {
+        total += got;
+        if (total > limit || (out && fwrite(buffer, 1, got, out) != got)) {
+            ok = 0;
+            break;
+        }
+        h = fnv(h, buffer, got);
+    }
+    if (ferror(in)) ok = 0;
+    fclose(in);
+    if (out && fclose(out)) ok = 0;
+    if (!ok) {
+        if (to) remove(to);
+        return -1;
+    }
+    *hash = hash_size(h, total);
+    *size = total;
+    return 0;
+}
+
+typedef struct {
+    char name[REPLAY_DATA_NAME_MAX + 1];
+    unsigned long long size;
+    long long modified;
+} DataFile;
+
+static int by_name(const void *a, const void *b) { return strcmp(((const DataFile *)a)->name, ((const DataFile *)b)->name); }
+
+/* The plain files right in `folder`, by name, at most `room` of them (more is *over), and how many things were left out: a
+ * folder, a link, anything but a regular file, a name plain_name refuses. Nothing is dropped without being counted (a hidden
+ * file is a file). -1 when the folder is not there. */
+static int list_data(const char *folder, DataFile *files, unsigned room, unsigned *count, unsigned *left_out, int *over)
+{
+    DIR *listing = opendir(folder);
+    struct dirent *entry;
+    *count = *left_out = 0;
+    *over = 0;
+    if (!listing) return -1;
+    while ((entry = readdir(listing))) {
+        char path[1300];
+        struct stat info;
+        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
+        if (snprintf(path, sizeof(path), "%s/%s", folder, entry->d_name) >= (int)sizeof(path) || Mods_ImportIsLink(path) ||
+            stat(path, &info) || !S_ISREG(info.st_mode) || !plain_name(entry->d_name)) {
+            (*left_out)++;
+            continue;
+        }
+        if (*count == room) {
+            *over = 1;
+            continue;
+        }
+        snprintf(files[*count].name, sizeof(files[*count].name), "%.*s", REPLAY_DATA_NAME_MAX, entry->d_name);   /* plain_name: at most that */
+        files[*count].size = (unsigned long long)info.st_size;
+        files[*count].modified = (long long)info.st_mtime;
+        (*count)++;
+    }
+    closedir(listing);
+    qsort(files, *count, sizeof(files[0]), by_name);
+    return 0;
+}
+
+/* --- a recording from boot reads the folder before the mod's code starts: kept in memory until the file is made --- */
+
+typedef struct {
+    char name[REPLAY_DATA_NAME_MAX + 1];
+    unsigned char *bytes;
+    size_t size;
+} SnapFile;
+
+typedef struct {
+    char id[64];
+    int status;             /* NONE, COPIED (files held), BIG, OPTOUT, FAILED */
+    unsigned count, left_out;
+    unsigned long long total;
+    SnapFile *files;
+} Snapshot;
+
+#define SNAPSHOT_MAX 256   /* MODS_MAX: every mod can have one */
+static Snapshot snapshots[SNAPSHOT_MAX];
+static int snapshot_count;
+static unsigned long long snapshot_held;
+
+void ReplayFile_DropModDataSnapshots(void)
+{
+    int i;
+    unsigned j;
+    for (i = 0; i < snapshot_count; i++) {
+        for (j = 0; j < snapshots[i].count && snapshots[i].files; j++) free(snapshots[i].files[j].bytes);
+        free(snapshots[i].files);
+    }
+    memset(snapshots, 0, sizeof(snapshots));
+    snapshot_count = 0;
+    snapshot_held = 0;
+}
+
+void ReplayFile_SnapshotModData(const char *id, int opt_out)
+{
+    static DataFile listed[REPLAY_DATA_FILES + 1];
+    char from[1300], path[1500];
+    Snapshot *snap;
+    unsigned count, left_out, i;
+    unsigned long long total = 0;
+    int over;
+    if (!plain_id(id) || snapshot_count == SNAPSHOT_MAX) return;
+    snap = &snapshots[snapshot_count++];
+    snprintf(snap->id, sizeof(snap->id), "%s", id);
+    if (opt_out) {
+        snap->status = REPLAY_DATA_OPTOUT;
+        return;
+    }
+    if (snprintf(from, sizeof(from), "%s/mod-data/%s", Paths_UserDir(), id) >= (int)sizeof(from) || !is_directory(from) ||
+        Mods_ImportIsLink(from) || list_data(from, listed, REPLAY_DATA_FILES, &count, &left_out, &over))
+        return;   /* no folder: the mod starts with none */
+    if (!count && !left_out && !over) return;
+    for (i = 0; i < count; i++) {
+        total += listed[i].size;
+        if (listed[i].size > REPLAY_DATA_FILE_MAX) over = 1;
+    }
+    snap->count = count;
+    snap->left_out = left_out;
+    snap->total = total;
+    if (over || total > REPLAY_DATA_BYTES - (snapshot_held < REPLAY_DATA_BYTES ? snapshot_held : REPLAY_DATA_BYTES)) {
+        snap->status = REPLAY_DATA_BIG;
+        snap->count = count;
+        return;
+    }
+    snap->status = REPLAY_DATA_FAILED;
+    if (count && !(snap->files = calloc(count, sizeof(*snap->files)))) {
+        snap->count = 0;
+        return;
+    }
+    for (i = 0; i < count; i++) {
+        FILE *file;
+        unsigned char *bytes = malloc((size_t)listed[i].size + 1);   /* one byte more than it was listed with: a file that grew */
+        size_t got = 0;
+        int ok = 0;
+        snprintf(path, sizeof(path), "%s/%s", from, listed[i].name);
+        file = bytes ? fopen(path, "rb") : NULL;
+        if (file) {
+            got = fread(bytes, 1, (size_t)listed[i].size + 1, file);
+            ok = !ferror(file) && got == (size_t)listed[i].size;   /* it opened, and is the size it was listed with */
+            fclose(file);
+        }
+        snprintf(snap->files[i].name, sizeof(snap->files[i].name), "%s", listed[i].name);
+        snap->files[i].bytes = bytes;
+        snap->files[i].size = got;
+        if (!ok) {   /* not a copy to trust: nothing of it is kept, and what was read is not held */
+            unsigned j;
+            for (j = 0; j <= i; j++) free(snap->files[j].bytes);
+            free(snap->files);
+            snap->files = NULL;
+            snap->count = 0;
+            snap->total = 0;
+            return;
+        }
+    }
+    snapshot_held += total;
+    snap->status = REPLAY_DATA_COPIED;
+}
+
+/* One snapshot into the working folder: all of its files or none. */
+static void write_snapshot(const char *work, const Snapshot *snap, ReplayDataResult *result, unsigned long long *bytes_left,
+                           unsigned *files_left)
+{
+    char to[1300], path[1500];
+    unsigned i, hash = HASH_START;
+    memset(result, 0, sizeof(*result));
+    if (snap->status != REPLAY_DATA_COPIED) {
+        result->status = snap->status;
+        if (snap->status == REPLAY_DATA_BIG) {
+            result->files = snap->count;
+            result->bytes = snap->total;
+        }
+        return;
+    }
+    if (snap->total > *bytes_left || snap->count > *files_left) {
+        result->status = REPLAY_DATA_BIG;
+        result->files = snap->count;
+        result->bytes = snap->total;
+        return;
+    }
+    snprintf(to, sizeof(to), "%s/mod-data/%s", work, snap->id);
+    if (Paths_MakeDirs(to)) {
+        result->status = REPLAY_DATA_FAILED;
+        return;
+    }
+    for (i = 0; i < snap->count; i++) {
+        FILE *out;
+        int ok;
+        snprintf(path, sizeof(path), "%s/%s", to, snap->files[i].name);
+        out = fopen(path, "wb");
+        ok = out && (!snap->files[i].size || fwrite(snap->files[i].bytes, 1, snap->files[i].size, out) == snap->files[i].size);
+        if (out && fclose(out)) ok = 0;
+        if (!ok) {
+            Mods_ImportRemoveTree(to);
+            memset(result, 0, sizeof(*result));
+            result->status = REPLAY_DATA_FAILED;
+            return;
+        }
+        hash = hash_size(fnv(hash_name(hash, snap->files[i].name), snap->files[i].bytes, snap->files[i].size), snap->files[i].size);
+    }
+    result->status = REPLAY_DATA_COPIED;
+    result->files = snap->count;
+    result->bytes = snap->total;
+    result->left_out = snap->left_out;
+    result->hash = hash;
+    *bytes_left -= snap->total;
+    *files_left -= snap->count;
+}
+
+/* The same file name, as the file system tells: Windows and macOS do not tell "Config.ini" from "config.ini". */
+static int same_file_name(const char *a, const char *b)
+{
+#if defined(_WIN32) || defined(__APPLE__)
+    return same_letters(a, b);
+#else
+    return !strcmp(a, b);
+#endif
+}
+
+/* Whether the mod read a file (one that was there), or read too many to say. */
+static int read_something(const ReplayDataMod *mod)
+{
+    unsigned r;
+    if (mod->read_overflow) return 1;
+    for (r = 0; r < mod->read_count; r++)
+        if (mod->reads[r].size >= 0) return 1;
+    return 0;
+}
+
+/* Whether a file the mod read is not the one it read: gone, or another modification time or size than it had when the mod
+ * opened it; or a file it looked for and did not find (size -1) that is there now. Too many reads for the mod's record is changed
+ * too. */
+static int reads_changed(const ReplayDataMod *mod, const DataFile *files, unsigned count)
+{
+    unsigned r, i;
+    if (mod->read_overflow) return 1;
+    for (r = 0; r < mod->read_count; r++) {
+        const ReplayDataRead *read = &mod->reads[r];
+        for (i = 0; i < count && !same_file_name(files[i].name, read->name); i++) {}
+        if (read->size < 0) {
+            if (i < count) return 1;   /* it had none, and has one now */
+            continue;
+        }
+        if (i == count || files[i].modified != read->modified || (long long)files[i].size != read->size) return 1;
+    }
+    return 0;
+}
+
+/* One mod's folder, as it is now, into the working folder: all of its plain files or none (a part of a mod's files is a
+ * state the mod was never in). */
+static void copy_one_mod(const char *work, const ReplayDataMod *mod, ReplayDataResult *result, unsigned long long *bytes_left,
+                         unsigned *files_left)
+{
+    static DataFile files[REPLAY_DATA_FILES + 1];
+    char from[1300], to[1300], source[1500], target[1500];
+    unsigned count, left_out, i, hash = HASH_START;
+    unsigned long long total = 0;
+    int over, changed = 0;
+    memset(result, 0, sizeof(*result));
+    if (mod->opt_out) {
+        result->status = REPLAY_DATA_OPTOUT;
+        return;
+    }
+    if (snprintf(from, sizeof(from), "%s/mod-data/%s", Paths_UserDir(), mod->id) >= (int)sizeof(from) || !is_directory(from) ||
+        Mods_ImportIsLink(from) || list_data(from, files, REPLAY_DATA_FILES, &count, &left_out, &over)) {
+        /* no folder: the mod has no data of its own (yet), unless it read a file that has since gone */
+        if (read_something(mod)) result->status = REPLAY_DATA_CHANGED;
+        return;
+    }
+    if (!count && !left_out && !over) {
+        if (read_something(mod)) result->status = REPLAY_DATA_CHANGED;
+        return;
+    }
+    for (i = 0; i < count; i++) {
+        total += files[i].size;
+        if (files[i].size > REPLAY_DATA_FILE_MAX) over = 1;
+    }
+    changed = reads_changed(mod, files, count);
+    if (over || total > *bytes_left || count > *files_left) {
+        result->status = REPLAY_DATA_BIG;
+        result->files = count;
+        result->bytes = total;
+        return;
+    }
+    if (changed) {
+        result->status = REPLAY_DATA_CHANGED;
+        return;
+    }
+    snprintf(to, sizeof(to), "%s/mod-data/%s", work, mod->id);
+    if (Paths_MakeDirs(to)) {
+        result->status = REPLAY_DATA_FAILED;
+        return;
+    }
+    for (i = 0; i < count; i++) {
+        unsigned long long size = 0;
+        snprintf(source, sizeof(source), "%s/%s", from, files[i].name);
+        snprintf(target, sizeof(target), "%s/%s", to, files[i].name);
+        if (copy_hashed(source, target, files[i].name, &hash, &size, REPLAY_DATA_FILE_MAX) || size != files[i].size) {
+            Mods_ImportRemoveTree(to);   /* the folder this made, no more */
+            memset(result, 0, sizeof(*result));
+            result->status = REPLAY_DATA_FAILED;
+            return;
+        }
+        result->bytes += size;
+    }
+    result->status = REPLAY_DATA_COPIED;
+    result->files = count;
+    result->left_out = left_out;
+    result->hash = hash;
+    *bytes_left -= result->bytes;
+    *files_left -= count;
+}
+
+int ReplayFile_AddModData(const char *file, const ReplayDataMod *mods, ReplayDataResult *results, int count, int from_boot)
+{
+    char work[1100];
+    unsigned long long bytes_left = REPLAY_DATA_BYTES;
+    unsigned files_left = REPLAY_DATA_FILES_ALL;
+    int i, j, copied = 0;
+    for (i = 0; i < count; i++) memset(&results[i], 0, sizeof(results[i]));
+    if (work_folder(file, work, sizeof(work))) return 0;
+    for (i = 0; i < count; i++) {
+        if (!plain_id(mods[i].id)) continue;
+        if (!from_boot) {
+            copy_one_mod(work, &mods[i], &results[i], &bytes_left, &files_left);
+        } else {
+            for (j = 0; j < snapshot_count; j++)
+                if (!strcmp(snapshots[j].id, mods[i].id)) write_snapshot(work, &snapshots[j], &results[i], &bytes_left, &files_left);
+            if (mods[i].opt_out && !results[i].status) results[i].status = REPLAY_DATA_OPTOUT;
+        }
+        copied += results[i].status == REPLAY_DATA_COPIED;
+    }
+    return copied;
+}
+
+const char *ReplayFile_ModDataStatus(int status)
+{
+    static const char *const names[] = {"none", "copied", "big", "optout", "changed", "failed"};
+    return status >= 0 && status < (int)(sizeof(names) / sizeof(names[0])) ? names[status] : "none";
+}
+
+size_t ReplayFile_ModDataLine(char *out, size_t size, const ReplayDataMod *mods, const ReplayDataResult *results, int count)
+{
+    size_t needed = 0;
+    int i;
+    if (size) out[0] = '\0';
+    for (i = 0; i < count; i++) {
+        char word[200];
+        int length;
+        if (!results[i].status || !plain_id(mods[i].id)) continue;
+        if (results[i].status == REPLAY_DATA_COPIED)
+            length = snprintf(word, sizeof(word), "%s=copied/%u/%llu/%08x/%u", mods[i].id, results[i].files, results[i].bytes,
+                              results[i].hash, results[i].left_out);
+        else if (results[i].status == REPLAY_DATA_BIG)
+            length = snprintf(word, sizeof(word), "%s=big/%u/%llu", mods[i].id, results[i].files, results[i].bytes);
+        else
+            length = snprintf(word, sizeof(word), "%s=%s", mods[i].id, ReplayFile_ModDataStatus(results[i].status));
+        if (length <= 0 || length >= (int)sizeof(word)) continue;
+        if (needed + (size_t)length + (needed ? 1 : 0) < size)
+            snprintf(out + needed, size - needed, "%s%s", needed ? " " : "", word);
+        needed += (size_t)length + (needed ? 1 : 0);
+    }
+    return needed;
+}
+
+int ReplayFile_ModDataWord(const char *word, char *id, size_t id_size, ReplayDataResult *result)
+{
+    const char *equals = strchr(word, '=');
+    char status[16];
+    unsigned files = 0, hash = 0, left_out = 0;
+    unsigned long long bytes = 0;
+    size_t length;
+    memset(result, 0, sizeof(*result));
+    if (!equals || (size_t)(equals - word) >= id_size) return -1;
+    memcpy(id, word, (size_t)(equals - word));
+    id[equals - word] = '\0';
+    if (!plain_id(id)) return -1;
+    for (length = 0; equals[1 + length]; length++) {   /* a status and numbers: no sign (sscanf takes "-1" for a number) */
+        char c = equals[1 + length];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '/')) return -1;
+    }
+    length = strcspn(equals + 1, "/");
+    if (length >= sizeof(status)) return -1;
+    memcpy(status, equals + 1, length);
+    status[length] = '\0';
+    if (!strcmp(status, "copied")) {
+        result->status = REPLAY_DATA_COPIED;
+        if (sscanf(equals + 1 + length, "/%u/%llu/%x/%u", &files, &bytes, &hash, &left_out) < 3) return -1;
+    } else if (!strcmp(status, "big")) {
+        result->status = REPLAY_DATA_BIG;
+        if (sscanf(equals + 1 + length, "/%u/%llu", &files, &bytes) < 2) files = 0, bytes = 0;
+    } else if (!strcmp(status, "optout")) {
+        result->status = REPLAY_DATA_OPTOUT;
+    } else if (!strcmp(status, "changed")) {
+        result->status = REPLAY_DATA_CHANGED;
+    } else if (!strcmp(status, "failed")) {
+        result->status = REPLAY_DATA_FAILED;
+    } else {
+        return -1;
+    }
+    result->files = files;
+    result->bytes = bytes;
+    result->hash = hash;
+    result->left_out = left_out;
+    return 0;
+}
+
 /* JSON text: quotes, backslashes and control characters escaped. */
 static void json_string(char **at, char *end, const char *text, size_t length)
 {
@@ -347,7 +843,7 @@ static int read_line(FILE *file, char **line, size_t *capacity)
 static char *header_json(const char *recording, size_t *size, int *from_boot)
 {
     static const char *const keys[] = {"build: ", "os: ", "settings: ", "mods: ", "clock: ", "mod-set: ", "mod-settings: ",
-                                       "mod-signature: ", "data-signatures: "};
+                                       "mod-signature: ", "data-signatures: ", "mod-data: "};
     enum { KEY_COUNT = sizeof(keys) / sizeof(keys[0]) };
     /* On the heap and not static: it runs on a pack's thread, and two packs may run at once. */
     char *values[KEY_COUNT] = {NULL}, *line = malloc(8192);
@@ -419,6 +915,10 @@ static char *header_json(const char *recording, size_t *size, int *from_boot)
         json_raw(&at, end, ",\n  \"data_signatures\": ");
         json_words(&at, end, values[8], 1);
     }
+    if (present[9]) {
+        json_raw(&at, end, ",\n  \"mod_data\": ");
+        json_words(&at, end, values[9], 1);
+    }
     if (present[7]) {
         json_raw(&at, end, ",\n  \"mod_signature\": ");
         json_string(&at, end, values[7], strlen(values[7]));
@@ -449,6 +949,50 @@ static int add_one(const char *path, const char *name, void *context)
     char entry[400];
     if (snprintf(entry, sizeof(entry), "%s/%s", add->prefix, name) >= (int)sizeof(entry)) return 0;
     return Mods_ZipAddFile(add->zip, entry, path, add->why, add->why_size) ? 0 : -1;
+}
+
+/* Like each_file, and a hidden file is a file (a mod's own folder keeps what it likes: plain_name). */
+static int each_data_file(const char *directory, int (*each)(const char *path, const char *name, void *context),
+                          void *context)
+{
+    DIR *listing = opendir(directory);
+    struct dirent *entry;
+    int failed = 0;
+    if (!listing) return 0;
+    while (!failed && (entry = readdir(listing))) {
+        char path[1500];
+        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
+        if (snprintf(path, sizeof(path), "%s/%s", directory, entry->d_name) >= (int)sizeof(path)) continue;
+        if (Mods_ImportIsLink(path) || !is_file(path)) continue;
+        failed = each(path, entry->d_name, context);
+    }
+    closedir(listing);
+    return failed;
+}
+
+/* The mods' folders in the working folder, as the entries "mod-data/<id>/<name>". */
+static int add_mod_data_entries(ModsZipOut *zip, const char *work, char *why, size_t why_size)
+{
+    char folder[1200], inner[1500], prefix[300];
+    DIR *listing;
+    struct dirent *entry;
+    int ok = 1;
+    snprintf(folder, sizeof(folder), "%s/mod-data", work);
+    if (!is_directory(folder) || !(listing = opendir(folder))) return 1;
+    while (ok && (entry = readdir(listing))) {
+        AddTo add;
+        if (!plain_id(entry->d_name)) continue;
+        snprintf(inner, sizeof(inner), "%s/%s", folder, entry->d_name);
+        if (Mods_ImportIsLink(inner) || !is_directory(inner)) continue;
+        snprintf(prefix, sizeof(prefix), "mod-data/%s", entry->d_name);
+        add.zip = zip;
+        add.prefix = prefix;
+        add.why = why;
+        add.why_size = why_size;
+        ok = !each_data_file(inner, add_one, &add);
+    }
+    closedir(listing);
+    return ok;
 }
 
 /* The packing itself, on whichever thread: the zip is written beside the
@@ -514,6 +1058,7 @@ static int pack_files(const char *file, unsigned long long recording_size, char 
             ok = Mods_ZipAddFile(zip, prefix, path, why, why_size);
         }
     }
+    if (ok) ok = add_mod_data_entries(zip, work, why, why_size);
     if (!ok) Mods_ZipAbandon(zip);
     if (!Mods_ZipFinish(zip, why, why_size)) return -1; /* it removes the .partial */
     if (rename(partial, file)) {
@@ -826,6 +1371,114 @@ int ReplayFile_Open(const char *file, char *recording, size_t recording_size, ch
     }
     Mods_ImportClose(import);
     return got > 0 ? 0 : -1;
+}
+
+/* The files of mod-data/<id>/ in `file`, unpacked into `folder`/<id>/ for the mod `id` whose code is about to start (the
+ * recorder asks as each mod loads, so only a mod that is installed and on gets any). An entry is taken only when it is
+ * exactly "mod-data/<id>/<name>" with a plain name (plain_name): nothing below a folder, no path, no device name, no
+ * name some system refuses (a hidden file is taken: a leading dot is a name like another), and no name another entry
+ * spells in other letters (a file system that does not tell "A" from "a" would make one file of two).
+ * What the hardened reader refuses never gets here (Mods_ImportOpen: a name that leaves its folder,
+ * a link, a size that lies; Mods_ImportExtract: a bad CRC). Over a cap (replay_file.h) refuses all of the mod's files and
+ * leaves none: -1 with why. `folder`/<id> must not be there (the play's mod-data starts empty: recorder.c). 0 with *found
+ * made from what is on disk, status NONE when the file has no file for the mod. */
+int ReplayFile_UnpackModData(const char *file, const char *folder, const char *id, unsigned long long *bytes_left,
+                             unsigned *files_left, ReplayDataResult *found, char *why, size_t why_size)
+{
+    static DataFile listed[REPLAY_DATA_FILES + 1];
+    static char taken[REPLAY_DATA_FILES + 1][REPLAY_DATA_NAME_MAX + 1];
+    char prefix[100], target[1300], path[1500];
+    ModsImport *import;
+    const char *name;
+    unsigned count = 0, left_out = 0, listed_count, other_left, hash = HASH_START;
+    unsigned long long total = 0, sum = 0;
+    int i, j, over, refused = 0, made = 0;
+    memset(found, 0, sizeof(*found));
+    if (!plain_id(id)) {
+        snprintf(why, why_size, "That is not a mod's id.");
+        return -1;
+    }
+    if (snprintf(prefix, sizeof(prefix), "mod-data/%s/", id) >= (int)sizeof(prefix) ||
+        snprintf(target, sizeof(target), "%s/%s", folder, id) >= (int)sizeof(target)) {
+        snprintf(why, why_size, "The path is too long.");
+        return -1;
+    }
+    if (!access(target, F_OK) || Mods_ImportIsLink(target)) {
+        snprintf(why, why_size, "%s is there already.", target);
+        return -1;
+    }
+    if (!(import = Mods_ImportOpen(file, why, why_size))) return -1;
+    for (i = 0; !refused && (name = Mods_ImportFile(import, i)) != NULL; i++) {
+        const char *rest;
+        unsigned long long room, max;
+        int got, same = 0;
+        struct stat info;
+        if (strncmp(name, prefix, strlen(prefix))) continue;
+        rest = name + strlen(prefix);
+        if (!plain_name(rest)) {
+            left_out++;
+            continue;
+        }
+        for (j = 0; j < (int)count && !same; j++) same = same_letters(taken[j], rest);
+        if (same) {
+            left_out++;
+            continue;
+        }
+        if (count == REPLAY_DATA_FILES || count >= *files_left) {
+            snprintf(why, why_size, "It holds more files for %s than a replay carries.", id);
+            refused = 1;
+            break;
+        }
+        room = *bytes_left > total ? *bytes_left - total : 0;
+        if (!room) {
+            snprintf(why, why_size, "Its files for %s are more than a replay carries.", id);
+            refused = 1;
+            break;
+        }
+        if (!made) {
+            if (Paths_MakeDirs(target)) {
+                snprintf(why, why_size, "Could not make %s.", target);
+                refused = 1;
+                break;
+            }
+            made = 1;
+        }
+        if (snprintf(path, sizeof(path), "%s/%s", target, rest) >= (int)sizeof(path)) {
+            left_out++;
+            continue;
+        }
+        max = room < REPLAY_DATA_FILE_MAX ? room : REPLAY_DATA_FILE_MAX;   /* never 0: the reader takes that for no limit */
+        got = Mods_ImportExtract(import, name, path, (unsigned long)max, why, why_size);
+        if (got <= 0) {
+            if (!got) snprintf(why, why_size, "%s is not in the file.", name);
+            refused = 1;
+            break;
+        }
+        snprintf(taken[count], sizeof(taken[count]), "%s", rest);
+        count++;
+        if (!stat(path, &info)) total += (unsigned long long)info.st_size;
+    }
+    Mods_ImportClose(import);
+    if (refused) {
+        if (made) Mods_ImportRemoveTree(target);   /* the folder this made */
+        return -1;
+    }
+    /* What is on disk now, by name: its hash is the recording's when the files are the ones that were made. */
+    if (made && !list_data(target, listed, REPLAY_DATA_FILES, &listed_count, &other_left, &over)) {
+        for (j = 0; j < (int)listed_count; j++) {
+            unsigned long long size = 0;
+            snprintf(path, sizeof(path), "%s/%s", target, listed[j].name);
+            if (!copy_hashed(path, NULL, listed[j].name, &hash, &size, REPLAY_DATA_FILE_MAX)) sum += size;
+        }
+        found->files = listed_count;
+        found->bytes = sum;
+        found->hash = hash;
+        *bytes_left -= sum < *bytes_left ? sum : *bytes_left;
+        *files_left -= listed_count < *files_left ? listed_count : *files_left;
+    }
+    found->status = made ? REPLAY_DATA_COPIED : REPLAY_DATA_NONE;
+    found->left_out = left_out;
+    return 0;
 }
 
 /* Only replay.json is taken from the .yfmreplay, to a file of its own that is read and removed: nothing else is
