@@ -1376,8 +1376,9 @@ int ReplayFile_Open(const char *file, char *recording, size_t recording_size, ch
 /* The files of mod-data/<id>/ in `file`, unpacked into `folder`/<id>/ for the mod `id` whose code is about to start (the
  * recorder asks as each mod loads, so only a mod that is installed and on gets any). An entry is taken only when it is
  * exactly "mod-data/<id>/<name>" with a plain name (plain_name): nothing below a folder, no path, no device name, no
- * name some system refuses (a hidden file is taken: a leading dot is a name like another), and no name another entry spells in other letters (a file system that does not tell "A" from "a" would
- * make one file of two). What the hardened reader refuses never gets here (Mods_ImportOpen: a name that leaves its folder,
+ * name some system refuses (a hidden file is taken: a leading dot is a name like another), and no name another entry
+ * spells in other letters (a file system that does not tell "A" from "a" would make one file of two).
+ * What the hardened reader refuses never gets here (Mods_ImportOpen: a name that leaves its folder,
  * a link, a size that lies; Mods_ImportExtract: a bad CRC). Over a cap (replay_file.h) refuses all of the mod's files and
  * leaves none: -1 with why. `folder`/<id> must not be there (the play's mod-data starts empty: recorder.c). 0 with *found
  * made from what is on disk, status NONE when the file has no file for the mod. */

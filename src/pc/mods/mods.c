@@ -411,7 +411,6 @@ static void note_data_open(Mod *mod, const char *relative, const char *path, con
     mod->data_reads[i].size = absent ? -1 : (long long)info.st_size;
 }
 
-
 static FILE *host_open_data(const MemoriesModHost *host, const char *relative, const char *mode)
 {
     Mod *mod = owner(host);
