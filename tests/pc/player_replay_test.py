@@ -1597,7 +1597,7 @@ def mod_data_stays_the_replays_after_a_stop(work: Path, file: Path) -> None:
     redirect. The play is stopped at frame 360, long before the mod reads its ini (the first card name is at frame 4105), so
     what matters is what the mod does when it reads afterwards: its ini (the replay's, which the test takes away) is looked
     for under replays/.playing, its default file is written there, and the viewer's own mod-data/ (none at all here, so that a
-    default file written into it would show) is never touched. The read is forced with the build deck screen, which draws names."""
+    default file written into it would show) is never touched. The read is forced with the Library, which draws every name it shows."""
     viewer = work / "data-stop-viewer"
     viewer.mkdir(parents=True, exist_ok=True)
     red = tiers_ini("red")
@@ -1620,10 +1620,9 @@ def mod_data_stays_the_replays_after_a_stop(work: Path, file: Path) -> None:
         # Past the stop, the mod reads for the first time: its ini is not there (the replay's is taken away), so it writes its
         # default file, and where that goes says which folder it read.
         inside.unlink()
-        game.poke("gDuel_awPlayerDeck", struct.pack("<40H", *range(1, 41)))
-        game.poke("gLibrary_abCardChest", bytes([3]) * 722)
-        game.goto("build_deck")
-        game.step(200)
+        game.poke("gLibrary_abCardChest", bytes([1]) * 722)
+        game.goto("library")
+        game.step(300)
         assert inside.is_file() and inside.stat().st_size > 5000, "the mod's read after the stop did not reach the replay's folder"
         assert not (viewer / "mod-data").exists(), "a mod that read after the stop made its file in the viewer's own mod-data"
         game.quit()
