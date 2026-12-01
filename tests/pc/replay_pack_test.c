@@ -1282,7 +1282,7 @@ static void raw_zip(const char *path, const RawEntry *entries, size_t count)
 /* One raw zip unpacked for "evil" into a sandbox: -1 when it was refused, else how many files came; nothing anywhere else. */
 static int raw_case(const char *name, const RawEntry *entries, size_t count)
 {
-    char zip[1100], play[1200], up[1200], why[400];
+    char zip[1100], play[1300], up[1200], why[400];
     ReplayDataResult found;
     unsigned long long bytes_left = REPLAY_DATA_BYTES;
     unsigned files_left = REPLAY_DATA_FILES_ALL, before, inside;
@@ -1303,7 +1303,7 @@ static int raw_case(const char *name, const RawEntry *entries, size_t count)
 static void a_zip_of_raw_bytes_cannot_make_the_file_write_elsewhere(void)
 {
     static const char good[] = "good\n";
-    char zip[1100], play[1200], up[1200], why[400], id[16], name[64];
+    char zip[1100], play[1300], up[1200], why[400], id[16], name[1400];
     ReplayDataResult found;
     unsigned long long bytes_left = REPLAY_DATA_BYTES;
     unsigned files_left = REPLAY_DATA_FILES_ALL, before, mod, file;
