@@ -372,7 +372,7 @@ static FILE *host_open_asset(const MemoriesModHost *host, const char *relative)
  * not there (size -1: a mod that kept its defaults because it had no ini has read that, and an ini the player adds after is
  * a change). A file the mod opens for writing, "w", "a" or with a "+", is its own from then on (its record goes: a mod that
  * saves its config is not a mod whose file changed under it; a failed open of that kind changes nothing), and one it opened
- * and never wrote, is the one it read. Names are compared as the file system does (no case on Windows and macOS). Only the files
+ * and never wrote, is the one it read; a failed re-open of a file it read keeps what it read (the file has gone). Names are compared as the file system does (no case on Windows and macOS). Only the files
  * right in the folder are kept (the others are not copied); too many is an overflow. */
 #define DATA_READ_MAX 64
 
@@ -399,6 +399,9 @@ static void note_data_open(Mod *mod, const char *relative, const char *path, con
         return;
     }
     if (opened && (stat(path, &info) || !S_ISREG(info.st_mode))) absent = 1;   /* a folder or a file that went: not a file read */
+    /* A file the mod read and now cannot open (the player deleted it): keep what it read, so F8 sees the file gone and the mod
+     * changed; the mod may still hold what it read, and a play's mod would find nothing. */
+    if (absent && i < mod->data_read_count && mod->data_reads[i].size >= 0) return;
     if (i == mod->data_read_count) {
         if (i == DATA_READ_MAX || (!mod->data_reads && !(mod->data_reads = calloc(DATA_READ_MAX, sizeof(*mod->data_reads))))) {
             mod->data_read_overflow = 1;

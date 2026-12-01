@@ -299,13 +299,18 @@ def plain_id(mod_id: str) -> bool:
     return 0 < len(mod_id) < 64 and all(c.isascii() and (c.isalnum() or c in "_-") for c in mod_id)
 
 
+def ascii_lower(name: str) -> str:
+    """A name's letters as replay_file.c compares them: A-Z folded, nothing else (str.lower folds every alphabet)."""
+    return "".join(chr(ord(c) + 32) if "A" <= c <= "Z" else c for c in name)
+
+
 def copy_mod_data(replay: "Replay", user: Path) -> None:
     """The mods' own folders of a player's replay into the play's user folder: only the ids the recording's `F mod-data:` marks
     `copied` and its mod set names, only the plain files right in `mod-data/<id>/` (never a link or a name replay_file.c would
     not take), within the caps of a file, of a mod and of the replay."""
     header = replay.meta["header"]
     # The mod set the file names: its `F mod-set` when it has one (even an empty one), else the ids of `F mods` (as the game).
-    in_set = set(header["mod_set"]) if "mod_set" in header else set(header.get("mods") or [])
+    in_set = set(header.get("mod_set") or {}) if "mod_set" in header else set(header.get("mods") or [])
     root = replay.file("mod-data")
     if not root.is_dir():
         return
@@ -320,9 +325,9 @@ def copy_mod_data(replay: "Replay", user: Path) -> None:
         for p in sorted(source.iterdir(), key=lambda q: q.name):
             # Another spelling of a name already taken (a file system that does not tell "A" from "a" would make one file of two)
             # is left out, as the game leaves it out.
-            if p.is_file() and not p.is_symlink() and plain_name(p.name) and p.name.lower() not in taken:
+            if p.is_file() and not p.is_symlink() and plain_name(p.name) and ascii_lower(p.name) not in taken:
                 files.append(p)
-                taken.add(p.name.lower())
+                taken.add(ascii_lower(p.name))
         sizes = [p.stat().st_size for p in files]
         if len(files) > DATA_FILES or any(s > DATA_FILE_MAX for s in sizes) or total_bytes + sum(sizes) > DATA_BYTES \
                 or total_files + len(files) > DATA_FILES_ALL:

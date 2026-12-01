@@ -156,6 +156,9 @@ int main(int argc, char **argv)
         write_text("note-open/a.ini", "abcdef");
         Mods_ReplayDataNoteOpen(mod, "a.ini", real, "rb", 1);
         assert(Mods_ReplayDataReadCount(mod) == 2 && Mods_ReplayDataReadAt(mod, 1)->size == 6);
+        /* read, then gone (the player deleted it) and a re-read fails: what it read stays, so F8 sees the file gone */
+        Mods_ReplayDataNoteOpen(mod, "a.ini", "/no/such/a.ini", "r", 0);
+        assert(Mods_ReplayDataReadCount(mod) == 2 && Mods_ReplayDataReadAt(mod, 1)->size == 6);
         /* a failed write-open changes nothing; a successful one, "w" or "r+", clears the record; the failed read after it is a new one */
         Mods_ReplayDataNoteOpen(mod, "a.ini", real, "w", 0);
         assert(Mods_ReplayDataReadCount(mod) == 2);
