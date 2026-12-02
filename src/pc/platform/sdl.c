@@ -2806,6 +2806,7 @@ static void pump(void)
              * console has no pointer to reach Mods or Controls with. Its
              * buttons are read in the game's layout, as the bar's are. */
             if (Panel_Pad(ButtonLayout_Apply(presses, 0, Settings_Get(SET_JP_BUTTONS)))) menu_dirty = 1;
+            if (!Panel_Shown()) panel_after(0); /* the pad closed it: the game goes on */
         }
 #ifdef SDL_PLATFORM_SWITCH
         else if (bar_pad_presses(presses)) menu_dirty = 1;

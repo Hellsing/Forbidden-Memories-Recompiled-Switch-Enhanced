@@ -4615,6 +4615,7 @@ int ModsWindow_Pad(uint16_t pressed)
             pad_widget = PAD_WIDGET_NONE;
         }
         pad_place();
+        if (closed) pack_jobs_stop(); /* the window closes: its jobs end with it */
         return closed;
     }
     if (pressed & (0x0400 | 0x0800)) { /* L1 and R1: the section before or after */
@@ -4628,6 +4629,7 @@ int ModsWindow_Pad(uint16_t pressed)
     if (pressed & BUTTON_LAYOUT_CROSS) {
         closed = pad_activate(&l);
         pad_place();
+        if (closed) pack_jobs_stop(); /* Close, or Apply with nothing to keep */
         return closed;
     }
     {
