@@ -1,5 +1,6 @@
 #ifndef MEMORIES_PC_MODS_WINDOW_H
 #define MEMORIES_PC_MODS_WINDOW_H
+#include <stdint.h>
 #include "menu.h"
 void ModsWindow_Init(void);
 void ModsWindow_Resize(int width, int height);
@@ -37,6 +38,20 @@ enum {
     MODS_UI_OPTION = 100
 };
 int ModsWindow_Locate(int id, int *x, int *y);
+/* The same widget's whole rect in window pixels (0 when it is not shown):
+ * ModsWindow_Locate gives that rect's centre, so both agree. A row's rect is
+ * the whole row, so a focus ring can go round it. */
+int ModsWindow_LocateRect(int id, int *x, int *y, int *w, int *h);
+/* The panel's controller (panel.h, Panel_Pad): newly pressed buttons in the
+ * game's button layout, View > Japanese buttons already applied. The pad
+ * keeps its own focus, apart from the keyboard's `focus`: L1 and R1 step
+ * between the page's sections (its top bar, list, header, tabs, settings,
+ * footer), the D-pad moves inside one, Left and Right change a value (the
+ * filter, the load order, a setting), Cross chooses the focused widget and
+ * Circle backs out (the details to the list, then the window, asking about
+ * unsaved changes as its keys do). It starts on the mod list. 1 to close the
+ * window, as ModsWindow_Event. */
+int ModsWindow_Pad(uint16_t pressed);
 /* Import mod... (a phone's panel, which has no folder to copy a mod into):
  * `pick` opens the system's file picker and returns at once (0, or -1 with
  * the reason); `picked`, asked once per ModsWindow_Tick while it is open,

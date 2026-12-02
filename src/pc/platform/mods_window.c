@@ -11,6 +11,7 @@
  * A drag scrolls what it starts on (ModsWindow_Drag); a slider or a
  * scrollbar is held at once instead (ModsWindow_Grabs). */
 #include "mods_window.h"
+#include "button_layout.h"
 #include "text_edit.h"
 #include "../../types.h"
 #include "pc/compat/fs.h"
@@ -58,6 +59,15 @@ typedef struct {
     int lift;           /* with a finger: how far a long message raises the footer's top */
 } Layout;
 static int width, height, unit, selected, scroll, detail_scroll, tab, filter, focus, pending;
+/* The pad's own focus (ModsWindow_Pad, panel.h): the section L1/R1 steps
+ * through, the widget in it, the setting the settings have, and whether the
+ * pad drove the window last, which shows its ring and its hints. -1 section:
+ * the list, where the pad starts. */
+static int pad_section = -1, pad_widget, pad_option, pad_last;
+static int pad_rect(int widget, Rect *r);
+static void pad_outline(MenuCanvas *c, Rect r);
+static void pad_reveal_option(const Layout *l);
+static int window_event(const MenuEvent *e);
 /* touch: the finger's target in pixels (0 with a mouse). compact: touch, and
  * too small for the list beside the details, so `page` shows one of them
  * (0 the list, 1 the details). drag_rest: a drag's pixels short of a row. */
@@ -139,6 +149,9 @@ static const char *pad_names[] = {"Select", "L3", "R3", "Start", "Up",       "Ri
                                   "L2",     "R2", "L1", "R1",    "Triangle", "Circle", "Cross", "Square"};
 #define BAR (10 * unit)
 #define LINE (22 * unit)
+/* What the pad's buttons do, in the footer while the pad drives the panel
+ * (Panel_Pad, ModsWindow_Pad): the console has no keyboard to say it on. */
+#define PAD_HINT "A Choose · B Back · D-pad Move · L/R Section"
 /* The list's row pitch, and the settings' - value + buttons. */
 #define PITCH (touch ? max(58 * unit, touch + 2 * unit) : 58 * unit)
 #define CONTROL (touch ? max(28 * unit, touch) : 28 * unit)
@@ -430,6 +443,8 @@ void ModsWindow_Init(void)
         if (!Mods_Removed(i))
             selected = i; /* the first one the list shows */
     scroll = detail_scroll = tab = filter = focus = pending = 0;
+    pad_section = -1; /* the pad starts on the mod list */
+    pad_widget = pad_option = pad_last = 0;
     packs = pack_sel = pack_scroll = pack_ask = pack_form = pack_focus = 0;
     description_drag = 0;
     TextEdit_Move(&description_edit, 0, 0);
@@ -976,6 +991,8 @@ static void draw_touch(MenuCanvas *c, const Layout *l)
     fill(c, rect(0, footer - 4 * unit, width, 1), EDGE);
     if (*status)
         snprintf(line, sizeof(line), "%s", status);
+    else if (pad_last) /* the pad's keys, in place of the counts (panel.h) */
+        snprintf(line, sizeof(line), "%s", PAD_HINT);
     else
         counts_line(line, sizeof(line), room);
     if (l->apply.y + l->apply.h <= c->height) {
@@ -2903,12 +2920,15 @@ static int pack_locked_out(const Layout *l, const MenuEvent *e)
 void ModsWindow_Draw(MenuCanvas *c)
 {
     Layout l;
+    Rect r;
     char line[512];
     int extra;
     layout(&l);
     fill(c, rect(0, 0, c->width, c->height), BG);
     if (touch) {
         draw_touch(c, &l);
+        if (pad_last && pad_rect(pad_widget, &r))
+            pad_outline(c, r);
         return;
     }
     text(c, 20 * unit, 29 * unit, width - 40 * unit, packs ? "Modpacks" : "Mod library", TEXT);
@@ -2946,10 +2966,16 @@ void ModsWindow_Draw(MenuCanvas *c)
             room = max(0, (pack_form ? k.save.x : k.import.x) - 28 * unit);
         }
         if (packs) hint = pack_form ? "Arrows: select   Space: tick   Wheel: scroll" : "Wheel: scroll";
-        if (width_text(hint) > room)
-            hint = "Arrows: select   Tab: search   Wheel: scroll";
-        if (width_text(hint) > room)
-            hint = "Tab: search   Wheel: scroll";
+        if (pad_last && !packs) { /* the pad's keys, in place of the keyboard's */
+            hint = PAD_HINT;
+            if (width_text(hint) > room) hint = "A: choose  B: back  L/R: section";
+            if (width_text(hint) > room) hint = "A/B  L/R  D-pad";
+        } else {
+            if (width_text(hint) > room)
+                hint = "Arrows: select   Tab: search   Wheel: scroll";
+            if (width_text(hint) > room)
+                hint = "Tab: search   Wheel: scroll";
+        }
         if (packs && pack_form && export_job.running)
             export_bar(c, rect(20 * unit, l.close.y, max(0, room + 16 * unit), l.close.h));
         else if (packs && !pack_form && import_job.running)
@@ -2967,6 +2993,8 @@ void ModsWindow_Draw(MenuCanvas *c)
     }
     else
         button(c, l.apply, apply_label(), changed() || pending || folder_restart());
+    if (pad_last && pad_rect(pad_widget, &r))
+        pad_outline(c, r);
 }
 static int needs_restart(void)
 {
@@ -4246,7 +4274,370 @@ static int option_press(const Layout *l, int x, int y, int act)
     return 0;
 }
 int ModsWindow_TextFocus(void) { return packs ? pack_focus : focus; }
-int ModsWindow_Locate(int id, int *x, int *y)
+
+/* --- The pad's focus (ModsWindow_Pad, panel.h) ------------------------- *
+ * A controller moves in sections, L1 and R1 between them and the D-pad
+ * inside one. The list keeps the keyboard's selection (select_step) and its
+ * on/off switch is Left and Right; a setting moves its value with Left and
+ * Right, the load order and the filter the same; Cross presses the focused
+ * widget as a click at its middle would (the window's own actions, apply,
+ * the questions and the save and load included) and Circle is the Escape
+ * key's way back. The ring and the footer's hints show while the pad is what
+ * last drove the window; a pointer or a key puts them away. */
+enum {
+    PAD_WIDGET_NONE = 0, PAD_FILTER, PAD_HD, PAD_SAVE, PAD_LOAD, PAD_LIST, PAD_BACK, PAD_TOGGLE, PAD_ORDER,
+    PAD_TAB_ABOUT, PAD_TAB_SETTINGS, PAD_TAB_COMPAT, PAD_OPTION, PAD_MODSDIR, PAD_IMPORT, PAD_REMOVE, PAD_CLOSE,
+    PAD_APPLY
+};
+typedef struct {
+    const int *widgets;
+    int count;
+} PadSection;
+#define PAD_COUNT(widgets) ((int)(sizeof(widgets) / sizeof((widgets)[0])))
+static const int pad_bar_widgets[] = {PAD_FILTER, PAD_HD, PAD_SAVE, PAD_LOAD};
+static const int pad_list_widgets[] = {PAD_LIST};
+static const int pad_head_widgets[] = {PAD_BACK, PAD_TOGGLE, PAD_ORDER};
+static const int pad_tab_widgets[] = {PAD_TAB_ABOUT, PAD_TAB_SETTINGS, PAD_TAB_COMPAT};
+static const int pad_option_widgets[] = {PAD_OPTION};
+static const int pad_foot_list_widgets[] = {PAD_MODSDIR, PAD_IMPORT, PAD_REMOVE, PAD_CLOSE, PAD_APPLY};
+static const int pad_foot_details_widgets[] = {PAD_REMOVE, PAD_CLOSE, PAD_APPLY};
+/* The sections of the page shown: the list's page, the details' page, or,
+ * side by side as a tablet and a desktop show them, both. */
+static int pad_sections(const PadSection **out)
+{
+    static const PadSection list_page[] = {
+        {pad_bar_widgets, PAD_COUNT(pad_bar_widgets)},
+        {pad_list_widgets, PAD_COUNT(pad_list_widgets)},
+        {pad_foot_list_widgets, PAD_COUNT(pad_foot_list_widgets)}};
+    static const PadSection details_page[] = {
+        {pad_head_widgets, PAD_COUNT(pad_head_widgets)},
+        {pad_tab_widgets, PAD_COUNT(pad_tab_widgets)},
+        {pad_option_widgets, PAD_COUNT(pad_option_widgets)},
+        {pad_foot_details_widgets, PAD_COUNT(pad_foot_details_widgets)}};
+    static const PadSection together[] = {
+        {pad_bar_widgets, PAD_COUNT(pad_bar_widgets)},   {pad_list_widgets, PAD_COUNT(pad_list_widgets)},
+        {pad_head_widgets, PAD_COUNT(pad_head_widgets)}, {pad_tab_widgets, PAD_COUNT(pad_tab_widgets)},
+        {pad_option_widgets, PAD_COUNT(pad_option_widgets)}, {pad_foot_list_widgets, PAD_COUNT(pad_foot_list_widgets)}};
+    if (touch && compact) {
+        if (page == 0) {
+            *out = list_page;
+            return PAD_COUNT(list_page);
+        }
+        *out = details_page;
+        return PAD_COUNT(details_page);
+    }
+    *out = together;
+    return PAD_COUNT(together);
+}
+/* The widget's MODS_UI_* id: where its rect is (ModsWindow_LocateRect). */
+static int pad_id(int widget)
+{
+    switch (widget) {
+    case PAD_FILTER: return MODS_UI_FILTER;
+    case PAD_HD: return MODS_UI_HD;
+    case PAD_SAVE: return MODS_UI_SAVE;
+    case PAD_LOAD: return MODS_UI_LOAD;
+    case PAD_LIST: return MODS_UI_ROW_SELECTED;
+    case PAD_BACK: return MODS_UI_BACK;
+    case PAD_TOGGLE: return MODS_UI_TOGGLE;
+    case PAD_ORDER: return MODS_UI_ORDER;
+    case PAD_TAB_ABOUT: return MODS_UI_TAB;
+    case PAD_TAB_SETTINGS: return MODS_UI_TAB + 1;
+    case PAD_TAB_COMPAT: return MODS_UI_TAB + 2;
+    case PAD_OPTION: return MODS_UI_OPTION + pad_option * 4 + 1; /* the value */
+    case PAD_MODSDIR: return MODS_UI_MODSDIR;
+    case PAD_IMPORT: return MODS_UI_FOLDER;
+    case PAD_REMOVE: return MODS_UI_REMOVE;
+    case PAD_CLOSE: return MODS_UI_CLOSE;
+    case PAD_APPLY: return MODS_UI_APPLY;
+    }
+    return 0;
+}
+static int pad_rect(int widget, Rect *r)
+{
+    int id = pad_id(widget), x, y, w, h;
+    if (!id || !ModsWindow_LocateRect(id, &x, &y, &w, &h))
+        return 0;
+    *r = rect(x, y, w, h);
+    if (widget == PAD_ORDER) { /* the setting's one value: both buttons round it */
+        int x2, y2, w2, h2;
+        if (ModsWindow_LocateRect(MODS_UI_ORDER + 1, &x2, &y2, &w2, &h2) && y2 == y) {
+            r->w = x2 + w2 - x;
+            r->h = max(h, h2);
+        }
+    }
+    return 1;
+}
+static void pad_outline(MenuCanvas *c, Rect r)
+{
+    int t = 2 * unit;
+    fill(c, rect(r.x, r.y, r.w, t), BLUE);
+    fill(c, rect(r.x, r.y + r.h - t, r.w, t), BLUE);
+    fill(c, rect(r.x, r.y, t, r.h), BLUE);
+    fill(c, rect(r.x + r.w - t, r.y, t, r.h), BLUE);
+}
+/* Whether a section's widget is on the page now. The list and a setting are
+ * there while their section is, even if the one focused is scrolled out of
+ * view (the ring comes back when it is brought in). */
+static int pad_shows(int widget)
+{
+    Rect r;
+    if (widget == PAD_LIST)
+        return rows() > 0 && shown_count() > 0;
+    if (widget == PAD_OPTION)
+        return tab == 1 && selected >= 0 && counts[selected] > 0;
+    return pad_rect(widget, &r);
+}
+/* Brings the selected row into the list's view, as select_step does. */
+static void pad_reveal_row(void)
+{
+    int at = -1, n = shown_count();
+    if (!rows())
+        return;
+    for (int i = 0; i < n; i++)
+        if (shown(i) == selected)
+            at = i;
+    if (at < 0)
+        return;
+    if (at < scroll)
+        scroll = at;
+    if (at >= scroll + rows())
+        scroll = at - rows() + 1;
+}
+/* Keeps the focused section and widget on what the page shows now: after a
+ * page, a tab or a question, their widgets come and go. */
+static void pad_place(void)
+{
+    const PadSection *sections;
+    int count = pad_sections(&sections);
+    Layout l;
+    if (selected >= 0 && pad_option >= counts[selected])
+        pad_option = max(0, counts[selected] - 1);
+    layout(&l);
+    if (pad_section < 0) { /* the pad starts on the list */
+        for (int i = 0; i < count; i++)
+            for (int k = 0; k < sections[i].count; k++)
+                if (sections[i].widgets[k] == PAD_LIST) {
+                    pad_section = i;
+                    pad_widget = PAD_LIST;
+                    pad_reveal_row();
+                    return;
+                }
+        pad_section = 0;
+    }
+    if (pad_section >= count)
+        pad_section = count - 1;
+    for (int i = 0, at = pad_section; i < count; i++, at = (at + 1) % count) {
+        int first = PAD_WIDGET_NONE, keep = 0;
+        for (int k = 0; k < sections[at].count; k++) {
+            int widget = sections[at].widgets[k];
+            if (!pad_shows(widget))
+                continue;
+            if (first == PAD_WIDGET_NONE)
+                first = widget;
+            if (widget == pad_widget)
+                keep = 1;
+        }
+        if (first != PAD_WIDGET_NONE) {
+            pad_section = at;
+            if (!keep)
+                pad_widget = first;
+            if (pad_widget == PAD_LIST)
+                pad_reveal_row();
+            else if (pad_widget == PAD_OPTION)
+                pad_reveal_option(&l);
+            return;
+        }
+    }
+    pad_widget = PAD_WIDGET_NONE;
+}
+/* The next or previous widget of the section, skipping any it does not show. */
+static void pad_ring(const PadSection *s, int step)
+{
+    int at = -1;
+    for (int i = 0; i < s->count; i++)
+        if (s->widgets[i] == pad_widget)
+            at = i;
+    if (at < 0)
+        at = step > 0 ? -1 : 0;
+    for (int i = 0; i < s->count; i++) {
+        at = (at + step + s->count) % s->count;
+        if (pad_shows(s->widgets[at])) {
+            pad_widget = s->widgets[at];
+            return;
+        }
+    }
+}
+static void pad_order(int direction)
+{
+    if (selected < 0)
+        return;
+    if (direction > 0 && ranks[selected] < 100000)
+        ranks[selected]++;
+    if (direction < 0 && ranks[selected] > -100000)
+        ranks[selected]--;
+}
+/* Brings the focused setting into the details' view, as select_row does for
+ * a list's row. */
+static void pad_reveal_option(const Layout *l)
+{
+    int w = body_width(l), top = options_top() + 10 * unit, height = 0;
+    OptionBox o = {0};
+    if (selected < 0 || pad_option < 0 || pad_option >= counts[selected])
+        return;
+    for (int j = 0; j <= pad_option; j++) {
+        o = (OptionBox){0};
+        option(NULL, j, w, top, &o);
+        height = o.height;
+        if (j < pad_option)
+            top += 10 * unit + height;
+    }
+    if (top < 0)
+        detail_scroll += top;
+    else if (top + height > l->view.h)
+        detail_scroll += top + height - l->view.h;
+    detail_scroll = min(max(0, detail_scroll), detail_limit(l));
+}
+/* A press of the pad at x, y: the click the window would take there. */
+static int pad_click(int x, int y)
+{
+    MenuEvent e;
+    memset(&e, 0, sizeof(e));
+    e.type = MENU_EVENT_BUTTON_DOWN;
+    e.button = 1;
+    e.x = x;
+    e.y = y;
+    return window_event(&e);
+}
+static void pad_move(const Layout *l, int dx, int dy)
+{
+    const PadSection *sections;
+    int count = pad_sections(&sections);
+    const PadSection *s = pad_section >= 0 && pad_section < count ? &sections[pad_section] : NULL;
+    Rect r;
+    if (!s) {
+        pad_place();
+        return;
+    }
+    if (pad_widget == PAD_LIST) { /* the keyboard's selection, and its [x] */
+        if (selected < 0)
+            return;
+        if (dx)
+            wanted[selected] = dx > 0;
+        else
+            select_step(dy > 0 ? 1 : -1);
+        return;
+    }
+    if (!pad_rect(pad_widget, &r)) {
+        pad_place();
+        return;
+    }
+    if (pad_widget == PAD_OPTION) { /* one setting's value, or the next setting */
+        if (selected < 0 || pad_option >= counts[selected])
+            return;
+        if (dx) {
+            adjust(pad_option, dx);
+            pad_reveal_option(l);
+        } else if (counts[selected] > 1) {
+            pad_option = (pad_option + (dy > 0 ? 1 : -1) + counts[selected]) % counts[selected];
+            pad_reveal_option(l);
+        }
+        return;
+    }
+    if (dx && pad_widget == PAD_FILTER) {
+        filter = (filter + (dx > 0 ? 1 : 3)) % 4;
+        scroll = 0;
+        return;
+    }
+    if (dx && pad_widget == PAD_ORDER) {
+        pad_order(dx);
+        return;
+    }
+    pad_ring(s, dx ? dx : dy);
+}
+static int pad_activate(const Layout *l)
+{
+    Rect r;
+    int page_was = page, close;
+    if (!pad_rect(pad_widget, &r))
+        return 0;
+    switch (pad_widget) {
+    case PAD_LIST:
+        if (selected < 0)
+            return 0;
+        if (!touch || !compact) { /* side by side: the list's Enter, on and off */
+            wanted[selected] = !wanted[selected];
+            return 0;
+        }
+        break; /* a phone: the row opens the mod's page, as a tap does */
+    case PAD_ORDER:
+        pad_order(1);
+        return 0;
+    case PAD_OPTION:
+        if (selected >= 0 && pad_option < counts[selected]) {
+            adjust(pad_option, 1);
+            pad_reveal_option(l);
+        }
+        return 0;
+    }
+    close = pad_click(r.x + r.w / 2, r.y + r.h / 2);
+    if (!close && page != page_was) { /* the details, or back to the list */
+        pad_section = -1;
+        pad_widget = PAD_WIDGET_NONE;
+    }
+    return close;
+}
+int ModsWindow_Pad(uint16_t pressed)
+{
+    Layout l;
+    MenuEvent back;
+    const PadSection *sections = NULL;
+    int count = 0, closed = 0;
+    if (!pressed || packs || !(pressed & 0x6cf0u)) /* the Modpack tab types; R3 and L3 are not the panel's */
+        return 0;
+    layout(&l);
+    pad_last = 1;
+    focus = 0; /* the pad takes the window: no field is being typed in */
+    if (pending) { /* a question is up: its answers are the footer's */
+        count = pad_sections(&sections);
+        for (int i = 0; i < count; i++)
+            if (sections[i].widgets == pad_foot_list_widgets || sections[i].widgets == pad_foot_details_widgets)
+                pad_section = i;
+    }
+    pad_place();
+    if (pressed & BUTTON_LAYOUT_CIRCLE) { /* back, as Escape (it asks first) */
+        memset(&back, 0, sizeof(back));
+        back.type = MENU_EVENT_KEY_DOWN;
+        back.key = MENU_KEY_ESCAPE;
+        closed = window_event(&back);
+        if (!closed && touch && compact && page == 0) {
+            pad_section = -1;
+            pad_widget = PAD_WIDGET_NONE;
+        }
+        pad_place();
+        return closed;
+    }
+    if (pressed & (0x0400 | 0x0800)) { /* L1 and R1: the section before or after */
+        int step = pressed & 0x0800 ? 1 : -1;
+        count = pad_sections(&sections);
+        pad_section = (pad_section + step + count) % count;
+        pad_widget = PAD_WIDGET_NONE;
+        pad_place();
+        return 0;
+    }
+    if (pressed & BUTTON_LAYOUT_CROSS) {
+        closed = pad_activate(&l);
+        pad_place();
+        return closed;
+    }
+    {
+        int dx = pressed & 0x0020 ? 1 : pressed & 0x0080 ? -1 : 0;
+        int dy = pressed & 0x0040 ? 1 : pressed & 0x0010 ? -1 : 0;
+        pad_move(&l, dx, dy);
+    }
+    return 0;
+}
+int ModsWindow_LocateRect(int id, int *x, int *y, int *w, int *h)
 {
     Layout l;
     Rect r = none();
@@ -4277,8 +4668,10 @@ int ModsWindow_Locate(int id, int *x, int *y)
             int mod = shown(scroll + row), check = id == MODS_UI_CHECK_SELECTED || id == MODS_UI_CHECK_FIRST;
             if (mod < 0 || ((id == MODS_UI_ROW_SELECTED || id == MODS_UI_CHECK_SELECTED) && mod != selected))
                 continue;
+            /* A row's whole width, not a point at its middle: the centre is
+             * still the middle of the list, which Locate gives. */
             r = check ? rect(l.list.x, l.list.y + row * PITCH, touch ? max(40 * unit, touch) : 40 * unit, PITCH - 2 * unit)
-                      : rect(l.list.x + l.list.w / 2, l.list.y + row * PITCH, 1, PITCH - 2 * unit);
+                      : rect(l.list.x, l.list.y + row * PITCH, l.list.w, PITCH - 2 * unit);
             break;
         }
         break;
@@ -4300,8 +4693,19 @@ int ModsWindow_Locate(int id, int *x, int *y)
     }
     if (!r.w || !r.h)
         return 0;
-    *x = r.x + r.w / 2;
-    *y = r.y + r.h / 2;
+    *x = r.x;
+    *y = r.y;
+    *w = r.w;
+    *h = r.h;
+    return 1;
+}
+int ModsWindow_Locate(int id, int *x, int *y)
+{
+    int w, h;
+    if (!ModsWindow_LocateRect(id, x, y, &w, &h))
+        return 0;
+    *x += w / 2;
+    *y += h / 2;
     return 1;
 }
 /* A press here holds something that follows the finger (a slider, a
@@ -4361,7 +4765,9 @@ int ModsWindow_RequestClose(void)
 static int window_event(const MenuEvent *e);
 int ModsWindow_Event(const MenuEvent *e)
 {
-    int close = window_event(e);
+    int close;
+    pad_last = 0; /* the pointer or the keyboard drives it again: its ring and hints go */
+    close = window_event(e);
     if (close) pack_jobs_stop(); /* the window closes: its jobs end with it */
     return close;
 }

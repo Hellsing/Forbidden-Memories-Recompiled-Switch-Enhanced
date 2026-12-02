@@ -54,6 +54,13 @@ int Panel_Pointer(const MenuEvent *event, int finger);
  * it repeats and the modifiers held (1 Shift, 2 Ctrl/Alt/GUI). 1 when the
  * panel must be drawn again. */
 int Panel_Key(const MenuEvent *event, int control_key, int repeat, int modifiers);
+/* The controller's newly pressed buttons while the panel shows (a console
+ * has no pointer to reach it with), in the game's button layout: the caller
+ * applies ButtonLayout_Apply with View > Japanese buttons, as the bar does.
+ * L1 and R1 step between the panel's sections, the D-pad moves inside one,
+ * Cross chooses and Circle backs out or closes; R3 (the bar) and L3 (Turbo)
+ * stay inert. 1 when the panel must be drawn again. */
+int Panel_Pad(uint16_t pressed);
 /* Once per pump while shown: the Controls panel listens for a binding and
  * shows the pad live; the Mods panel takes an import's next step
  * (ModsWindow_Tick). 1 when the panel must be drawn again. */

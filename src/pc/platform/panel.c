@@ -1,5 +1,6 @@
 /* The Mods and Controls panels inside the game's window: see panel.h. */
 #include "panel.h"
+#include "button_layout.h"
 #include "controls_runtime.h"
 #include "controls_window.h"
 #include "mods_window.h"
@@ -84,6 +85,10 @@ int Panel_Open(int kind)
      * hotkey (Turbo, Pause, Exit, a state) acts behind it, and what is held
      * now does nothing until it is let go after the panel closes. */
     ControlsRuntime_Block(1);
+    /* The press that chose the menu item that opened the panel is not a
+     * press in it: the first widget would take it. The platform's pump
+     * drains too, for a press polled after this call in the same frame. */
+    (void)ControlsRuntime_TakePadPresses();
     if (kind == PANEL_MODS) {
         ModsWindow_Init();
         resize_module();
@@ -288,11 +293,46 @@ int Panel_Key(const MenuEvent *event, int control_key, int repeat, int modifiers
         return 0;
     if (repeat)
         return 0;
+    ControlsWindow_Pad(0); /* a key, not the pad: the keyboard's hints again */
     ControlsRuntime_Key(control_key, event->type == MENU_EVENT_KEY_DOWN);
     ControlsWindow_Key(control_key, event->type == MENU_EVENT_KEY_DOWN, repeat, modifiers);
     ControlsWindow_Tick();
     if (ControlsWindow_ShouldClose())
         Panel_Close();
+    return 1;
+}
+
+int Panel_Pad(uint16_t pressed)
+{
+    /* The D-pad, L1, R1, Circle and Cross; R3 (the bar) and L3 (Turbo) are
+     * not the panel's. */
+    if (!shown || !pressed || !(pressed & 0x6cf0u))
+        return 0;
+    if (shown == PANEL_MODS) {
+        if (ModsWindow_Pad(pressed))
+            Panel_Close();
+    } else {
+        static const struct {
+            uint16_t bit;
+            int key, modifiers;
+        } keys[] = {{0x0010, CTRL_KEY_ARROW_UP, 0},     {0x0040, CTRL_KEY_ARROW_DOWN, 0},
+                    {0x0080, CTRL_KEY_ARROW_LEFT, 0},   {0x0020, CTRL_KEY_ARROW_RIGHT, 0},
+                    {BUTTON_LAYOUT_CROSS, CTRL_KEY_ENTER, 0}, {BUTTON_LAYOUT_CIRCLE, CTRL_KEY_ESCAPE, 0},
+                    {0x0400, CTRL_KEY_TAB, MENU_MOD_SHIFT}, /* L1: the section before */
+                    {0x0800, CTRL_KEY_TAB, 0}};             /* R1: the one after */
+        ControlsWindow_Pad(1);
+        /* The Controls window is the keyboard's: a pad press is the key it
+         * stands for, down and up again, so its focus and questions answer
+         * as they do to a key. */
+        for (unsigned i = 0; i < sizeof(keys) / sizeof(*keys); i++)
+            if (pressed & keys[i].bit) {
+                ControlsWindow_Key(keys[i].key, 1, 0, keys[i].modifiers);
+                ControlsWindow_Key(keys[i].key, 0, 0, keys[i].modifiers);
+            }
+        ControlsWindow_Tick();
+        if (ControlsWindow_ShouldClose())
+            Panel_Close();
+    }
     return 1;
 }
 
