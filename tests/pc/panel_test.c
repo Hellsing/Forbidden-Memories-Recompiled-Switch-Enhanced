@@ -64,6 +64,9 @@ int Log_Enabled(LogChannel channel) { (void)channel; return 0; }
 int Log_Wanted(LogChannel channel) { (void)channel; return 0; }
 void Log_Printf(LogChannel channel, const char *format, ...) { (void)channel, (void)format; }
 
+/* The menu's finger target (panel.c's tap slop): a mouse, so none. */
+int Menu_TouchTarget(void) { return 0; }
+
 /* The runtime holds the pad; Panel_Open drains what it took. A press is put
  * there as controls_runtime_test.c puts one: a connected controller, its
  * South button (Cross) down, and an update. */
