@@ -334,6 +334,12 @@ class Game:
         "parted" (with "replay_frame", the frame it parted at: a replay playing against its recording)}."""
         return self._stopped(self.command("info"))
 
+    def checkpoints(self) -> dict[str, int]:
+        """A player's replay in play (replay_seek.h): {"checkpoints" (how many are kept), "unique" (the bytes of their
+        pages), "every" (VBlanks between two; 0 is off) and, with one kept, "newest" (its frame) and "vblank"}."""
+        fields = self.command("checkpoints").split()
+        return {fields[at]: int(fields[at + 1]) for at in range(0, len(fields) - 1, 2)}
+
     def mode(self) -> int:
         """The active main mode (MODE), without its flags."""
         return self.u8("D_8009B26C") & 0x1F

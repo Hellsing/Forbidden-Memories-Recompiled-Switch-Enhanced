@@ -21,6 +21,8 @@
  *                       once (state_pages.h): the reply tells its size
  *     loadmem SLOT      resume the state in memory slot SLOT, as load does
  *     info              frame, VBlank, mode, build id
+ *     checkpoints       a player's replay in play: how many checkpoints are kept (replay_seek.h), the bytes of
+ *                       their pages, and the newest one's frame and VBlank
  *     jump TARGET [OPPONENT [DECK]]
  *                       another screen through the debug menu (title_jump.h):
  *                       title, debug, duel, free_duel, build_deck, library,
@@ -77,7 +79,8 @@ typedef enum {
     CONTROL_RECORD,
     CONTROL_RECORD_BOOT,
     CONTROL_SAVEMEM,
-    CONTROL_LOADMEM
+    CONTROL_LOADMEM,
+    CONTROL_CHECKPOINTS
 } ControlKind;
 
 typedef struct {

@@ -166,7 +166,13 @@ NOT_LENT_TO_MODS = {"SoftGpu_VramRaw", "SoftGpu_SettleObserver", "SoftGpu_SetDef
                     "StateImage_Pages", "StatePages_UniqueBytes", "StatePages_OverheadBytes",
                     "StatePages_Images", "StatePages_Dropped", "StatePages_SetAllocator", "StatePages_AssembleInto",
                     "Memories_StateNoteGap", "Memories_NativeStateLastTimes",
-                    "Memories_StateMemoryOpen", "Memories_StateMemoryFailed", "Memories_StateGapRestart"}
+                    "Memories_StateMemoryOpen", "Memories_StateMemoryFailed", "Memories_StateGapRestart",
+                    # A replay's checkpoints (replay_seek.h): the recorder's alone, and LibDs_MovieStreaming, which
+                    # it asks libds.c whether a movie streams (state.h).
+                    "ReplaySeek_Configure", "ReplaySeek_Every", "ReplaySeek_Budget", "ReplaySeek_Due", "ReplaySeek_Add",
+                    "ReplaySeek_Count", "ReplaySeek_UniqueBytes", "ReplaySeek_Newest", "ReplaySeek_At",
+                    "ReplaySeek_Counts", "ReplaySeek_Report", "ReplaySeek_Free", "ReplaySeek_ThinPass", "ReplaySeek_Thin",
+                    "ReplaySeek_LeftOut", "LibDs_MovieStreaming"}
 MODULE_CONFIG = {"overworld": "overworld_before_coup"}
 GATED_MODULES = {"duel_effects", "credits"} | {name for name, _, _, _ in MODEL_MODULES}
 # The modules that have no retail ELF or function list in config/slus_01411.

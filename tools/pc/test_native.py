@@ -205,6 +205,12 @@ def main():
             [None],
         ),
         (
+            "replay-seek",
+            ["tests/pc/replay_seek_test.c", "src/pc/debug/replay_seek.c", "src/pc/guest/state_pages.c"],
+            [],
+            [None],
+        ),
+        (
             "core",
             [
                 "tests/pc/core_test.c",

@@ -4,6 +4,7 @@
 #include "control_net.h"
 #include "control_protocol.h"
 #include "recorder.h"
+#include "replay_seek.h"
 #include "pc/guest/image.h"
 #include "pc/guest/state.h"
 #include "pc/guest/state_pages.h"
@@ -527,6 +528,20 @@ static int handle(char *text)
     case CONTROL_LOADMEM:
         load_memory(command.count);
         return 0;
+    case CONTROL_CHECKPOINTS:
+        {
+            /* A player's replay in play (replay_seek.h): 0 and no newest when none is kept, or none is asked for. */
+            unsigned frame = 0, vblank = 0;
+            int newest = ReplaySeek_Newest(&frame, &vblank);
+            snprintf(reply, sizeof(reply), "ok checkpoints %lu unique %lu every %u", (unsigned long)ReplaySeek_Count(),
+                     (unsigned long)ReplaySeek_UniqueBytes(), ReplaySeek_Every());
+            if (newest) {
+                size_t used = strlen(reply);
+                snprintf(reply + used, sizeof(reply) - used, " newest %u vblank %u", frame, vblank);
+            }
+        }
+        send_line(reply);
+        return 0;
     case CONTROL_INFO:
         {
             unsigned parted_at = 0;
@@ -765,6 +780,7 @@ static int answerable_paused(const char *text)
     if (bad) return 1;
     switch (command.kind) {
     case CONTROL_INFO:
+    case CONTROL_CHECKPOINTS:
     case CONTROL_PEEK:
     case CONTROL_QUIT:
         return 1;
