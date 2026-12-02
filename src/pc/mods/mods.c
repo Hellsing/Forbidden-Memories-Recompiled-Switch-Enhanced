@@ -368,12 +368,13 @@ static FILE *host_open_asset(const MemoriesModHost *host, const char *relative)
 }
 
 /* What a replay needs to know of a mod's own folder (Mods_ReplayDataReadAt): for each file the mod opened for reading, what it
- * was then (modification time and size), the last time it was opened; for a file it looked for and did not find, that it was
- * not there (size -1: a mod that kept its defaults because it had no ini has read that, and an ini the player adds after is
- * a change). A file the mod opens for writing, "w", "a" or with a "+", is its own from then on (its record goes: a mod that
- * saves its config is not a mod whose file changed under it; a failed open of that kind changes nothing), and one it opened
- * and never wrote, is the one it read; a failed re-open of a file it read keeps what it read (the file has gone). Names are compared as the file system does (no case on Windows and macOS). Only the files
- * right in the folder are kept (the others are not copied); too many is an overflow. */
+ * was then (modification time and size), the last time it was opened and found; for a file it looked for and did not find,
+ * that it was not there (size -1: a mod that kept its defaults because it had no ini has read that, and an ini the player adds
+ * after is a change). A file the mod opens for writing, "w", "a" or with a "+", is its own from then on (its record goes: a
+ * mod that saves its config is not a mod whose file changed under it; a failed open of that kind changes nothing), and one it
+ * opened and never wrote, is the one it read; a failed re-open of a file it read keeps what it read (the file has gone).
+ * Names are compared as the file system does (no case on Windows and macOS). Only the files right in the folder are kept
+ * (the others are not copied); too many is an overflow. */
 #define DATA_READ_MAX 64
 
 static int same_data_name(const char *a, const char *b)

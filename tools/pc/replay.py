@@ -287,7 +287,7 @@ def plain_name(name: str) -> bool:
         return False
     if any(ord(c) < 0x20 or ord(c) == 0x7F or c in '/\\:<>"|?*' for c in name):
         return False
-    base = name.split(".", 1)[0].rstrip(" ").lower()
+    base = ascii_lower(name.split(".", 1)[0].rstrip(" "))
     if base in DATA_DEVICES:
         return False
     if len(base) == 4 and base[:3] in ("com", "lpt") and base[3] in "0123456789¹²³":
