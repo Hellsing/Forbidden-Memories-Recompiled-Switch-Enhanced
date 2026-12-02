@@ -84,7 +84,11 @@ static void press_cross(void)
     ControllerDevice *device = ControlsRuntime_Device(0);
     device->snapshot.buttons_down = 1u << (CTRL_BTN_SOUTH - 1);
     ControlsRuntime_Update();
-    assert(ControlsRuntime_Pad(0) == CTRL_DEST_CROSS);
+    /* While a panel shows the runtime holds the game's input back (its Block),
+     * so its pad state reads empty; the presses Panel_Open drains are still
+     * collected, which is what the pump offers the panel. */
+    if (!ControlsRuntime_Blocked())
+        assert(ControlsRuntime_Pad(0) == CTRL_DEST_CROSS);
 }
 /* The player lets go, and the pump takes what is left: the runtime's gate
  * clears once nothing is held. */
@@ -122,10 +126,15 @@ int main(void)
     assert(!Panel_Pad(CTRL_DEST_L3));
     assert(mods_pads == 0);
 
-    /* The next press is the panel's. */
+    /* The next press is the panel's, as the pump offers it (the runtime still
+     * collects it while the panel holds the game's input back). */
     release_pad();
     press_cross();
-    assert(Panel_Pad(CTRL_DEST_CROSS) == 1);
+    {
+        uint16_t presses = ControlsRuntime_TakePadPresses();
+        assert(presses == CTRL_DEST_CROSS);
+        assert(Panel_Pad(presses) == 1);
+    }
     assert(mods_pads == 1 && mods_pad_last == CTRL_DEST_CROSS);
     assert(Panel_Shown() == PANEL_MODS);
     assert(Panel_Tick() == 0 && mods_ticks == 1);
@@ -135,7 +144,7 @@ int main(void)
     mods_want_close = 1;
     release_pad();
     press_cross();
-    assert(Panel_Pad(CTRL_DEST_CROSS) == 1);
+    assert(Panel_Pad(ControlsRuntime_TakePadPresses()) == 1);
     assert(!Panel_Shown());
     mods_want_close = 0;
 
@@ -145,7 +154,7 @@ int main(void)
     assert(controls_inits == 1 && controls_pad_mode == -1);
     release_pad();
     press_cross();
-    assert(Panel_Pad(CTRL_DEST_CROSS) == 1);
+    assert(Panel_Pad(ControlsRuntime_TakePadPresses()) == 1);
     assert(controls_pad_mode == 1);
     assert(controls_keys == 2 && controls_last_key == CTRL_KEY_ENTER && controls_last_down == 0);
     assert(controls_ticks == 1 && controls_last_mods == 0);
