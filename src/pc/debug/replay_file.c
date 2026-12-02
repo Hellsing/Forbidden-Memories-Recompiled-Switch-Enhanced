@@ -12,13 +12,13 @@
 #include <limits.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <wchar.h>
-#include <wctype.h>
 #include <unistd.h> /* access, F_OK (compat/fs.h has it on Windows) */
 
 #define RECORDING_MAX (256ul << 20) /* about 50 hours of pad changes and frame hashes */
@@ -91,6 +91,9 @@ static int work_folder(const char *file, char *out, size_t size)
 #ifdef _WIN32
 __declspec(dllimport) unsigned long __stdcall GetFullPathNameW(const wchar_t *, unsigned long, wchar_t *, wchar_t **);
 __declspec(dllimport) unsigned long __stdcall GetLongPathNameW(const wchar_t *, wchar_t *, unsigned long);
+__declspec(dllimport) int __stdcall LCMapStringEx(const wchar_t *, unsigned long, const wchar_t *, int, wchar_t *, int, void *,
+                                                  void *, intptr_t);
+#define REPLAY_LCMAP_UPPERCASE 0x200u /* LCMAP_UPPERCASE */
 #endif
 #define CANON_MAX 1300
 
@@ -162,7 +165,11 @@ static int canonical_file(const char *path, char *out, size_t size)
         while (cut > 3 && full[cut - 1] != L'\\') cut--;
         if (cut > 3) cut--;
     }
-    for (i = 0; full[i]; i++) full[i] = (wchar_t)towlower(full[i] == L'\\' ? L'/' : full[i]);
+    /* One case, as the file system has it: NTFS folds every letter by a table of upper cases (an E with an
+     * acute accent is the small one), which the invariant upper case follows; towlower folds A-Z only. */
+    for (i = 0; full[i]; i++)
+        if (full[i] == L'\\') full[i] = L'/';
+    if (!LCMapStringEx(L"", REPLAY_LCMAP_UPPERCASE, full, -1, full, CANON_MAX, NULL, NULL, 0)) return -1;
     if (!(narrow = Memories_WideToUtf8(full))) return -1;
     length = (unsigned long)snprintf(work, sizeof(work), "%s", narrow);
     free(narrow);
