@@ -4,7 +4,7 @@
 custom firmware (Atmosphère). Bring your own disc image; no game data is included but the
 text of the European translations.
 
-This is an unofficial fork of [Yu-Gi-Oh! Forbidden Memories Recompiled](https://github.com/Unchiga/Yu-Gi-Oh-Forbidden-Memories-Recompiled), which rebuilt
+This is an unofficial fork of [Yu-Gi-Oh! Forbidden Memories Recompiled](https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled), which rebuilt
 the game from C that matches the original byte for byte and ported it to Windows, Linux,
 macOS and Android. This fork adds the Switch port only, and follows the upstream: each of its
 stable releases is released here for the Switch. Problems with the Switch build belong here,
@@ -46,7 +46,7 @@ To update, unpack the new release over the old one: saves are kept in `user/`.
 3D Monsters, AI Hard Mode, Hand Camera, Yamyi Mods and StarChip multiplier (off by default: 1x to 100x the StarChips a
 won duel adds to the save) are built into the `.nro`. Data mods
 go in `sdmc:/switch/yfm-redecomp/mods/` and work as on PC. For the HD pack, download
-`yfm-redecomp-hd-mod-<version>.zip` from the [upstream releases](https://github.com/Unchiga/Yu-Gi-Oh-Forbidden-Memories-Recompiled/releases), unpack its
+`yfm-redecomp-hd-mod-<version>.zip` from the [upstream releases](https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled/releases), unpack its
 `mods/assets-hd` there and pick **Internal 2x** or more. Other mods with code do not run on
 the Switch.
 
@@ -74,7 +74,7 @@ needs macOS on Apple Silicon and devkitPro (devkitA64, libnx, the Switch portlib
 toolchain, the memory layout and the packaging: [Nintendo Switch](notes/switch.md).
 
 The PC, macOS and Android builds, the matching decompilation and their docs are the
-upstream's and stay in this tree unchanged; see the [upstream README](https://github.com/Unchiga/Yu-Gi-Oh-Forbidden-Memories-Recompiled#readme) and
+upstream's and stay in this tree unchanged; see the [upstream README](https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled#readme) and
 [notes/](notes/).
 
 <details>
@@ -118,5 +118,5 @@ Report Switch problems in this fork's [issues](https://github.com/hitaloose/Yu-G
 
 The port (`src/pc/`, `tools/pc/`, `tests/pc/`, `mods/`, `examples/` and the build and play
 scripts) is [MIT](LICENSE): keep the copyright notice and please link back to the
-[upstream](https://github.com/Unchiga/Yu-Gi-Oh-Forbidden-Memories-Recompiled). The decompilation builds on [memories-decomp](https://github.com/krystalgamer/memories-decomp)
+[upstream](https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled). The decompilation builds on [memories-decomp](https://github.com/krystalgamer/memories-decomp)
 by its authors. Yu-Gi-Oh! and Forbidden Memories belong to Konami.

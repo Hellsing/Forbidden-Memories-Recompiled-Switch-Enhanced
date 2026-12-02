@@ -208,10 +208,10 @@ a `vX.Y.Z-switch.N` tag's run also drafts a release with these files.
 ### Fork releases
 
 This repository is a fork of
-[Unchiga/Yu-Gi-Oh-Forbidden-Memories-Recompiled](https://github.com/Unchiga/Yu-Gi-Oh-Forbidden-Memories-Recompiled)
-for the Switch alone. `master` is the upstream plus the Switch port, kept up
-by merges (never a rebase), so a merge only has to resolve what changed
-since the last one.
+[krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled](https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled)
+(the upstream was named Unchiga/ before its rename), for the Switch alone.
+`master` is the upstream plus the Switch port, kept up by merges (never a
+rebase), so a merge only has to resolve what changed since the last one.
 
 - **Tags**: `vX.Y.Z-switch.N`, the upstream release `vX.Y.Z` and the Switch
   build of it, `.1` first. Each is a full release, not a pre-release.

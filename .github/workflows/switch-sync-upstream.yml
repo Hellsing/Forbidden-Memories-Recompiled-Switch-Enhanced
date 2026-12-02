@@ -30,7 +30,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  UPSTREAM: Unchiga/Yu-Gi-Oh-Forbidden-Memories-Recompiled
+  # The upstream repository was renamed from Unchiga/ to krystalgamer/ (GitHub
+  # still redirects); use the current name so the sync never depends on it.
+  UPSTREAM: krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled
 
 jobs:
   sync:

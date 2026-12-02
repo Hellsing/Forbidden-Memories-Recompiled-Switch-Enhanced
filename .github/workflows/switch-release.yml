@@ -109,7 +109,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.build.outputs.tag }}
-          UPSTREAM: Unchiga/Yu-Gi-Oh-Forbidden-Memories-Recompiled
+          UPSTREAM: krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled
         run: |
           base="${RELEASE_TAG%-switch.*}"
           cat > notes.md <<EOF
