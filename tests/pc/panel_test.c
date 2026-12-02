@@ -90,11 +90,13 @@ static void press_cross(void)
     if (!ControlsRuntime_Blocked())
         assert(ControlsRuntime_Pad(0) == CTRL_DEST_CROSS);
 }
-/* The player lets go, and the pump takes what is left: the runtime's gate
- * clears once nothing is held. */
+/* The player lets go, and the pump takes what is left: two updates, because a
+ * key let go between them is one update's tap, and the runtime's gate opens
+ * on the neutral one after it. */
 static void release_pad(void)
 {
     ControlsRuntime_Device(0)->snapshot.buttons_down = 0;
+    ControlsRuntime_Update();
     ControlsRuntime_Update();
     ControlsRuntime_TakePadPresses();
 }
