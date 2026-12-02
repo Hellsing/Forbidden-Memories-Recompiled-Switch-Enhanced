@@ -97,6 +97,22 @@ jobs:
           echo "DEVKITPRO=/opt/devkitpro" >> "$GITHUB_ENV"
       - name: Build the Switch homebrew without a disc
         run: MEMORIES_VERSION="$PACKAGE_VERSION" python tools/pc/build.py --target switch
+      - name: Keep the logs of a failed build
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: switch-build-logs
+          path: tmp/pc/switch/logs
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Show why the build failed
+        if: failure()
+        run: |
+          find tmp/pc/switch/logs -name '*.log' -size +0c 2>/dev/null | sort | while read -r log; do
+            echo "::group::$log"
+            tail -n 40 "$log"
+            echo "::endgroup::"
+          done
       - name: Package the .nro and the SD card archive
         run: python tools/pc/package_switch.py --version "$PACKAGE_VERSION"
       - name: Upload the Switch homebrew
