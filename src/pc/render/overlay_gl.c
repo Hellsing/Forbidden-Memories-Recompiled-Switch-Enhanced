@@ -6,7 +6,9 @@
  * on without looking at them. */
 #include "overlay_gl.h"
 #include "pc/mods/mods.h"
-#if defined(__APPLE__) || defined(__ANDROID__) || defined(SDL_PLATFORM_ANDROID)
+/* Desktop GL only: macOS, Android and the Switch keep the mods' overlays on
+ * the canvas (sdl.c's CPU path), as they did before this file existed. */
+#if defined(__APPLE__) || defined(__ANDROID__) || defined(SDL_PLATFORM_ANDROID) || defined(__SWITCH__)
 
 const struct ModsOverlaySink *OverlayGl_Sink(void) { return NULL; }
 void OverlayGl_Draw(int win_w, int win_h, int output_w, int output_h)
