@@ -118,6 +118,22 @@ jobs:
             sudo /opt/devkitpro/pacman/bin/pacman -S --noconfirm --needed switch-dev switch-sdl2 switch-mesa switch-freetype switch-libpng switch-zlib switch-harfbuzz
           fi
           echo "DEVKITPRO=/opt/devkitpro" >> "$GITHUB_ENV"
+      - name: Portable tests (ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          # The native port's own tests, which no workflow else runs on this
+          # fork (upstream's are disabled). Before the Switch build, so a
+          # failure names the tests rather than the cross build. The game's own
+          # units and the mod loader build 32-bit (gcc -m32) and the mod
+          # lifecycle test links a 32-bit -lpng for the pictures a mod reads;
+          # the disabled pc-build.yml installed the same for them.
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake libpng-dev libpng-dev:i386 \
+            zlib1g-dev:i386 gcc-multilib lld
+          cmake -S . -B tmp/pc/cmake-test -DBUILD_TESTING=ON
+          cmake --build tmp/pc/cmake-test -j 4
+          ctest --test-dir tmp/pc/cmake-test --output-on-failure
       - name: Build the Switch homebrew without a disc
         run: MEMORIES_VERSION="$PACKAGE_VERSION" python tools/pc/build.py --target switch
       - name: Keep the logs of a failed build

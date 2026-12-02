@@ -1593,6 +1593,82 @@ static void folder_access_case(void)
     ModsWindow_SetFolderPicker(NULL, NULL);
     test_touch = 0;
 }
+/* The pad drives the panel (panel.h, ModsWindow_Pad) at the size and unit a
+ * Switch's handheld screen gives it (compact: two pages). It starts on the
+ * mod list; Cross opens the mod's page, R1 steps its sections, Left changes
+ * the setting, the footer's Apply stages and then applies it, and Circle
+ * backs out to the list and then closes. R3 (the bar) is not the panel's, and
+ * the footer says what the pad's buttons do until a pointer drives it again.
+ * The keyboard's own way through the window is what the rest of this test
+ * checks, and is unchanged. */
+static void test_pad_navigation(void)
+{
+    enum { PAD_RIGHT = 0x0020, PAD_DOWN = 0x0040, PAD_LEFT = 0x0080, PAD_L1 = 0x0400,
+           PAD_R1 = 0x0800, PAD_CIRCLE = 0x2000, PAD_CROSS = 0x4000, PAD_R3 = 0x0004 };
+    int x, y, w, h, sx, sy, sw, sh, before = restarts, value = Mods_OptionValue(0, 0);
+    assert(value > 0); /* the test above left mod00's Speed above its minimum */
+    ModsWindow_SetImport(NULL, NULL, NULL);
+    ModsWindow_SetFolderPicker(NULL, NULL);
+    HdPack_SetNet(NULL);
+    test_touch = 48;
+    test_scale = 2;
+    ModsWindow_Init();
+    ModsWindow_Resize(1280, 720); /* the Switch's handheld panel: compact */
+    draw(1280, 720);
+    assert(!ModsWindow_Locate(MODS_UI_BACK, &x, &y)); /* the list's page */
+    /* Only mod00: the first row, whatever order the folders were read in. */
+    click(30, 40); /* the search field */
+    input(MENU_EVENT_TEXT, 0, 0, MENU_KEY_OTHER, "mod00");
+    /* It starts on the list: Down is the list's selection, not its top
+     * bar's. */
+    assert(ModsWindow_Pad(PAD_DOWN) == 0);
+    assert(ModsWindow_LocateRect(MODS_UI_ROW_SELECTED, &x, &y, &w, &h));
+    assert(ModsWindow_LocateRect(MODS_UI_ROW_FIRST, &sx, &sy, &sw, &sh));
+    assert(x == sx && y == sy && w == sw && h == sh);
+    /* Locate still gives that rect's middle. */
+    assert(ModsWindow_Locate(MODS_UI_ROW_SELECTED, &sx, &sy));
+    assert(sx == x + w / 2 && sy == y + h / 2);
+    /* The footer says what the pad's buttons do while the pad drives it; a
+     * pointer puts the counts back. */
+    assert(strstr(on_screen(1280, 720), "L/R Section"));
+    input(MENU_EVENT_MOTION, 5, 5, MENU_KEY_OTHER, NULL);
+    assert(!strstr(on_screen(1280, 720), "L/R Section"));
+    /* L1 is the section before the list (its top bar): the filter is the
+     * first widget there, and Left and Right change it. */
+    assert(ModsWindow_Pad(PAD_L1) == 0);
+    assert(ModsWindow_Pad(PAD_RIGHT) == 0);
+    assert(strstr(on_screen(1280, 720), "Enabled")); /* the filter's name */
+    assert(ModsWindow_Pad(PAD_LEFT) == 0);
+    assert(strstr(on_screen(1280, 720), "All mods"));
+    assert(ModsWindow_Pad(PAD_R1) == 0); /* back to the list */
+    /* Cross opens the selected mod's page. */
+    assert(ModsWindow_Pad(PAD_CROSS) == 0);
+    assert(ModsWindow_Locate(MODS_UI_BACK, &x, &y) && !ModsWindow_Locate(MODS_UI_ROW_FIRST, &sx, &sy));
+    /* R3 is not the panel's: nothing opens, closes or moves. */
+    assert(ModsWindow_Pad(PAD_R3) == 0 && ModsWindow_Locate(MODS_UI_BACK, &x, &y));
+    /* Its tabs: R1 to them, Down from About to Settings, Cross chooses. */
+    assert(ModsWindow_Pad(PAD_R1) == 0);
+    assert(ModsWindow_Pad(PAD_DOWN) == 0);
+    assert(ModsWindow_Pad(PAD_CROSS) == 0);
+    assert(ModsWindow_Locate(MODS_UI_TAB + 1, &x, &y) && ModsWindow_Locate(MODS_UI_DEFAULTS, &x, &y));
+    /* Its settings: Left is the value (mod00's Speed, above its minimum),
+     * R1 the footer. */
+    assert(ModsWindow_Pad(PAD_R1) == 0);
+    assert(ModsWindow_Pad(PAD_LEFT) == 0);
+    assert(ModsWindow_Pad(PAD_R1) == 0);
+    assert(ModsWindow_Pad(PAD_DOWN) == 0); /* Close, then Apply changes */
+    assert(ModsWindow_Pad(PAD_CROSS) == 0);
+    assert(strstr(on_screen(1280, 720), "restarts the game") && restarts == before);
+    assert(ModsWindow_Pad(PAD_CROSS) == 0); /* Apply & restart */
+    assert(restarts == before + 1 && Mods_OptionValue(0, 0) == value - 1);
+    /* Circle backs out to the list, then closes the window. */
+    assert(ModsWindow_Pad(PAD_CIRCLE) == 0);
+    assert(ModsWindow_Locate(MODS_UI_ROW_FIRST, &sx, &sy) && !ModsWindow_Locate(MODS_UI_BACK, &x, &y));
+    assert(ModsWindow_Pad(PAD_CIRCLE) == 1);
+    test_touch = 0;
+    test_scale = 1;
+    ModsWindow_Resize(1600, 900);
+}
 static int folder_main(void)
 {
     char path[1024];
@@ -2211,6 +2287,7 @@ int main(int argc, char **argv)
     test_import_opened();
     test_remove();
     test_hd_pack();
+    test_pad_navigation();
     ModsWindow_Init();
     {
         /* The Details tab calls a mod with only "libraries" a code mod, as

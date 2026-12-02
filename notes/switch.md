@@ -44,6 +44,16 @@ buttons. Every game button is rebindable in **Game > Controls**; R3, L3, L
 and R as above are the Switch build's defaults (`src/pc/platform/sdl.c`,
 `src/pc/platform/controls.c`).
 
+While **Game > Mods** or **Game > Controls** is open, the controller drives
+that panel inside the window: **A** chooses (where the game confirms: the
+east button with **View > Japanese buttons** on, the bottom one with it off),
+**B** backs out and then closes, asking about unsaved changes first, the
+**D-pad** moves within the current section, and **L** / **R** step between
+the sections (the filter bar, the list, a mod's header, tabs and settings,
+the footer). The panel's hint line says so while the pad is what last drove
+it; a touch still taps and drags as on a phone. **R3** and **L3** do nothing
+there (the bar and Turbo stay out of a panel).
+
 Save states are in **File > Save state / Load state**, with **File > State
 slot** choosing the slot. A state is tied to the exact `.nro` that made it
 (its GNU build ID): a state from another build is refused.

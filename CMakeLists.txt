@@ -1147,6 +1147,20 @@ if(BUILD_TESTING)
         endif()
         add_test(NAME pc_controls_${part} COMMAND memories_controls_${part}_test)
     endforeach()
+    # The panel inside the game's window (src/pc/platform/panel.c) and the pad:
+    # opening the panel takes the press that chose it, R3 and L3 stay inert,
+    # and Panel_Pad drives the two windows through their own paths (stand-ins
+    # here: what each does with a press is its test). The controls runtime is
+    # the real one, which holds the press it drained.
+    add_executable(memories_panel_test tests/pc/panel_test.c src/pc/platform/panel.c
+        src/pc/platform/controls.c src/pc/platform/controls_config.c src/pc/platform/controls_runtime.c
+        src/pc/platform/paths.c ${memories_platform_support})
+    target_include_directories(memories_panel_test PRIVATE src tests/pc)
+    target_link_libraries(memories_panel_test PRIVATE Threads::Threads)
+    if(NOT MSVC)
+        target_compile_options(memories_panel_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_panel COMMAND memories_panel_test)
     # Texture pack manifests: the entries a mod's settings switch on and off.
     add_executable(memories_texture_pack_test tests/pc/texture_pack_test.c src/pc/render/texture_pack.c
         src/pc/mods/json.c src/pc/platform/paths.c ${memories_platform_support})

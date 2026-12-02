@@ -684,6 +684,10 @@ void HERE(Platform_OpenControls)(void)
  * desktop too, for testing. The game is paused while one shows (its picture
  * is covered and the panel has the input) and goes on at its speed after. */
 static int panel_paused, panel_clock_rate, panel_typing;
+/* open_panel showed a panel in this pump: the pad press that chose it (the
+ * gamepad is polled after the event that opened it) is not a press in it,
+ * so the pump drops that frame's pad presses before routing them. */
+static int panel_opened;
 static int panel_overlay(void)
 {
 #ifdef ONE_SCREEN
@@ -729,6 +733,7 @@ static void open_panel(int kind)
     }
 #endif
     if (!Panel_Open(kind)) return;
+    panel_opened = 1; /* the press that chose it, polled later this pump, is not the panel's */
     if (kind == PANEL_CONTROLS) controls_sync_keys();
     layout_panel();
     if (!panel_paused) {
@@ -798,6 +803,7 @@ static void open_with(void)
     if (Menu_NoticeShown() || Menu_IsOpen() || shown == PANEL_CONTROLS || ModsWindow_ImportBusy(shown == PANEL_MODS))
         return;
     if (shown != PANEL_MODS) open_panel(PANEL_MODS);
+    panel_opened = 0; /* nothing chose it: the player's next press is the panel's */
     if (Panel_Shown() != PANEL_MODS) return;
     taken = Platform_TakeOpenedMod(why, sizeof(why));
     if (!ModsWindow_ImportOpened(taken ? NULL : why)) Platform_DropOpenedMod();
@@ -2790,7 +2796,18 @@ static void pump(void)
     ControlsRuntime_Hold(Menu_NoticeShown() || (bar_pad && !Panel_Shown()));
     {
         uint16_t presses = ControlsRuntime_TakePadPresses() | TouchPad_TakePresses();
+        if (panel_opened) { /* the press that opened the panel is not one in it */
+            panel_opened = 0;
+            presses = 0;
+        }
         if (Menu_NoticePad(presses, &quit)) menu_dirty = 1;
+        else if (Panel_Shown()) {
+            /* The pad drives the panel inside the window (Panel_Pad): a
+             * console has no pointer to reach Mods or Controls with. Its
+             * buttons are read in the game's layout, as the bar's are. */
+            if (Panel_Pad(ButtonLayout_Apply(presses, 0, Settings_Get(SET_JP_BUTTONS)))) menu_dirty = 1;
+            if (!Panel_Shown()) panel_after(0); /* the pad closed it: the game goes on */
+        }
 #ifdef SDL_PLATFORM_SWITCH
         else if (bar_pad_presses(presses)) menu_dirty = 1;
 #endif

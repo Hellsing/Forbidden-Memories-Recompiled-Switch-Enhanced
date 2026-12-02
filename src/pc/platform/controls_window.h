@@ -37,6 +37,9 @@ void ControlsWindow_Draw(MenuCanvas *canvas);
 int ControlsWindow_Locate(int id, int *x, int *y);
 void ControlsWindow_Event(const MenuEvent *event);
 void ControlsWindow_Key(int key, int down, int repeat, int modifiers);
+/* The panel's controller drove the window (1), or its pointer and keyboard
+ * did (0): the hint line says how the pad moves, as its keys do. */
+void ControlsWindow_Pad(int on);
 void ControlsWindow_Tick(void);
 void ControlsWindow_RequestClose(void);
 void ControlsWindow_FocusLost(void);

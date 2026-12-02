@@ -100,6 +100,7 @@ static struct {
         popup_scroll, popup_max, width, height;
     int host_scroll, host_scroll_max, host_lines_shown, pointer_x, pointer_y; /* the Game list's view */
     int count, mods, selected_device, draw_scale, say;
+    int pad; /* the panel's controller drove it last (ControlsWindow_Pad): its hints show */
     int click_id, click_x, click_y;
     uint64_t click_time;
     /* With a finger: the page's scroll, its most, and the view it shows
@@ -507,6 +508,9 @@ void ControlsWindow_FocusLost(void)
         cancel_capture();
     ControlsRuntime_ResetKeys();
 }
+/* The panel's controller drove the window (1), or its pointer and keyboard
+ * did (0): the hint line says how the pad moves instead of the keyboard's. */
+void ControlsWindow_Pad(int on) { ui.pad = on != 0; }
 static void start_capture(void)
 {
     ui.click_id = 0;
@@ -722,6 +726,7 @@ static int hit_at(int x, int y)
 void ControlsWindow_Event(const MenuEvent *e)
 {
     int sc = ui.draw_scale ? ui.draw_scale : 1;
+    ui.pad = 0; /* the pointer is back: the keyboard's hints return */
     if (e->type == MENU_EVENT_LEAVE) {
         ui.hover = 0;
         return;
@@ -1522,6 +1527,8 @@ static void draw_touch(MenuCanvas *c, ControllerDevice *d, uint64_t rows)
     } else if (ui.status[0])
         text_clip(PAD, ui.view_bottom + message_h / 2, ui.status, inner,
                   ui.say == SAY_WARN ? warn : ui.say == SAY_DONE ? good : ui.say == SAY_BUSY ? accent : dim);
+    else if (ui.pad) /* the panel's controller drove it: how the pad moves */
+        text_clip(PAD, ui.view_bottom + message_h / 2, "A Choose · B Back · D-pad Move · L/R Section", inner, faint);
     else {
         const ControlSource *src = &Controls_Row(profile(0), ui.row)[ui.slot];
         snprintf(line, sizeof(line), "%s / %s%s: %s", action_group(ui.row), Controls_RowName(ui.row),
@@ -1710,7 +1717,9 @@ void ControlsWindow_Draw(MenuCanvas *c)
         snprintf(line, sizeof(line), "%s - click to select it, double-click to rebind it.",
                  Controls_Actions[ui.hover - DIAGRAM].name);
         hint = line;
-    } else if (ui.row == CTRL_ROW_EXIT)
+    } else if (ui.pad) /* the panel's controller drove it: how the pad moves */
+        hint = "A Choose · B Back · D-pad Move · L/R Section";
+    else if (ui.row == CTRL_ROW_EXIT)
         hint = ui.tab ? "Double-click a binding, or select one and press Enter, to change it. Delete clears it."
                       : "Esc always quits; bind a key or button here to quit with it too.";
     else
