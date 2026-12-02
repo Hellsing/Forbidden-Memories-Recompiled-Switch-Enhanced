@@ -92,8 +92,15 @@ jobs:
           sudo apt-get install -y --no-install-recommends pkg-config zlib1g-dev libzstd-dev libxml2-dev
           wget -q -U dkp-apt -O "$RUNNER_TEMP/install-devkitpro-pacman" https://apt.devkitpro.org/install-devkitpro-pacman
           chmod +x "$RUNNER_TEMP/install-devkitpro-pacman"
-          sudo "$RUNNER_TEMP/install-devkitpro-pacman"
-          sudo /opt/devkitpro/pacman/bin/pacman -Sy --noconfirm --needed switch-dev switch-sdl2 switch-mesa switch-freetype switch-libpng switch-zlib switch-harfbuzz
+          # The package's post-install sync has answered 403 from
+          # pkg.devkitpro.org on a runner; keep the unpacked pacman and retry.
+          sudo "$RUNNER_TEMP/install-devkitpro-pacman" || sudo dpkg --configure -a || true
+          for attempt in 1 2 3 4 5; do
+            if sudo /opt/devkitpro/pacman/bin/pacman -Sy --noconfirm; then break; fi
+            if [ "$attempt" = 5 ]; then exit 1; fi
+            sleep $((attempt * 15))
+          done
+          sudo /opt/devkitpro/pacman/bin/pacman -S --noconfirm --needed switch-dev switch-sdl2 switch-mesa switch-freetype switch-libpng switch-zlib switch-harfbuzz
           echo "DEVKITPRO=/opt/devkitpro" >> "$GITHUB_ENV"
       - name: Build the Switch homebrew without a disc
         run: MEMORIES_VERSION="$PACKAGE_VERSION" python tools/pc/build.py --target switch
@@ -108,11 +115,13 @@ jobs:
       - name: Show why the build failed
         if: failure()
         run: |
-          find tmp/pc/switch/logs -name '*.log' -size +0c 2>/dev/null | sort | while read -r log; do
-            echo "::group::$log"
-            tail -n 40 "$log"
-            echo "::endgroup::"
-          done
+          if [ -d tmp/pc/switch/logs ]; then
+            find tmp/pc/switch/logs -name '*.log' -size +0c | sort | while read -r log; do
+              echo "::group::$log"
+              tail -n 40 "$log"
+              echo "::endgroup::"
+            done
+          fi
       - name: Package the .nro and the SD card archive
         run: python tools/pc/package_switch.py --version "$PACKAGE_VERSION"
       - name: Upload the Switch homebrew
