@@ -86,6 +86,7 @@ static int executable(NativeEntry *entry)
         }
     }
     return -1;
+}
 #elif !defined(__APPLE__)
 /* ELF (Android's libgame.so): the loaded object holding this function, its
  * load span and its GNU build ID in place of the Mach-O UUID. */
