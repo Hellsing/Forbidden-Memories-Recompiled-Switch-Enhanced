@@ -32,8 +32,11 @@ jobs:
   # the SD card's root. Built on macOS, where the pinned LLVM and the guest IR
   # pass come from, with devkitPro's devkitA64, libnx and portlibs for linking.
   build:
-    name: package (switch, macos-15)
-    runs-on: macos-15
+    # macos-15 queued without ever assigning a runner on 2026-12-02 (runs #1
+    # and #3 ended "cancelled" with no steps after ~15 minutes), so ask for
+    # the current arm64 image instead. Both are Apple Silicon under the ADR.
+    name: package (switch, macos-26)
+    runs-on: macos-26
     timeout-minutes: 90
     outputs:
       tag: ${{ steps.version.outputs.tag }}
