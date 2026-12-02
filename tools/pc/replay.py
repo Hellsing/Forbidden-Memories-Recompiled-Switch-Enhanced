@@ -624,6 +624,10 @@ def record(arguments) -> int:
     return 0
 
 
+MEMORY_HELP = ("a scripted replay's saves and loads go through the game's memory (savemem and loadmem), "
+               "not state files: the state-load replays' hashes must be the same")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                      formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
@@ -650,12 +654,14 @@ def main() -> int:
     playing.add_argument("--env", action="append", default=[], metavar="KEY=VALUE",
                          help="a variable for the game (MEMORIES_TRACE...); repeat for more")
     playing.add_argument("--keep", action="store_true", help="keep the play's folder (its log) when it passes")
+    playing.add_argument("--memory", action="store_true", help=MEMORY_HELP)
     running = commands.add_parser("run", help="every replay in a folder, checked")
     running.add_argument("folder", type=Path, nargs="?", default=REPLAYS)
     running.add_argument("--executable", type=Path)
     running.add_argument("--timeout", type=float, default=900)
     running.add_argument("--env", action="append", default=[], metavar="KEY=VALUE",
                          help="a variable for every replay's game (MEMORIES_X64_HIGH_HEAP=1...); repeat for more")
+    running.add_argument("--memory", action="store_true", help=MEMORY_HELP)
     arguments = parser.parse_args()
     executable = Path(arguments.executable or os.environ.get("YFM_EXECUTABLE") or yfm_control.EXECUTABLE).resolve()
     if arguments.command == "record":
@@ -665,6 +671,7 @@ def main() -> int:
     if bad:
         (playing if arguments.command == "play" else running).error(f"--env takes KEY=VALUE, not {bad[0]!r}")
     more_env = dict(item.split("=", 1) for item in arguments.env)
+    yfm_control.MEMORY_STATES = arguments.memory
     if arguments.command == "play":
         return 0 if play(arguments.replay, executable, arguments.check, arguments.update, arguments.timeout,
                          more_env, arguments.keep) else 1

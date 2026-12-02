@@ -6,6 +6,7 @@
 #include "recorder.h"
 #include "pc/guest/image.h"
 #include "pc/guest/state.h"
+#include "pc/guest/state_pages.h"
 #include "symbols.h"
 #include "pc/platform/platform.h"
 #include "pc/platform/title_jump.h"
@@ -17,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* The scratchpad through the port's view (image.h): something else may
  * hold the retail 0x1F800000 (an Android app's Java heap). */
@@ -337,6 +339,88 @@ int Control_Apply(char *text)
     return -1;
 }
 
+/* The states `savemem` keeps (state.h, state_pages.h): one store, so that a
+ * slot shares what it can with the one saved before it. */
+static StatePages *memory_pages;
+static StateImage *memory_slots[CONTROL_MEMORY_SLOTS];
+static StateImage *memory_last;           /* the slot saved last, which the next shares with */
+static MemoriesStateImage memory_saving;  /* where a state is serialized to, then cut into pages */
+static MemoriesStateImage memory_loading; /* where a slot is put together to load */
+
+static unsigned long long microseconds(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (unsigned long long)now.tv_sec * 1000000ull + (unsigned long long)now.tv_nsec / 1000u;
+}
+
+/* `savemem SLOT`: the reply's numbers are what a seek is sized from (replays.md). */
+static void save_memory(unsigned slot)
+{
+    unsigned long long began;
+    unsigned serialize_us, add_us;
+    size_t pages, shared, before;
+    StateImage *image;
+    int result;
+    if (!memory_pages && !(memory_pages = StatePages_Create())) {
+        send_error("out of memory");
+        return;
+    }
+    result = Memories_StateSaveToMemory(&memory_saving);
+    if (result == -2) {
+        send_error("not at a state point (this VSync was called from native code); step and try again");
+        return;
+    }
+    if (result) {
+        send_error("the state was not saved (out of memory, or the reason is in the log)");
+        return;
+    }
+    Memories_StateLastTimes(&serialize_us, NULL, NULL);
+    before = StatePages_UniqueBytes(memory_pages);
+    began = microseconds();
+    image = StatePages_Add(memory_pages, memory_saving.data, memory_saving.size, memory_last);
+    add_us = (unsigned)(microseconds() - began);
+    if (!image) {
+        send_error("out of memory: the state is dropped, the slot is as it was");
+        return;
+    }
+    StateImage_Pages(image, &pages, &shared);
+    snprintf(reply, sizeof(reply), "ok slot %u bytes %lu pages %lu shared %lu new %lu unique %lu serialize_us %u add_us %u",
+             slot, (unsigned long)memory_saving.size, (unsigned long)pages, (unsigned long)shared,
+             (unsigned long)(StatePages_UniqueBytes(memory_pages) - before),
+             (unsigned long)StatePages_UniqueBytes(memory_pages), serialize_us, add_us);
+    if (memory_slots[slot]) StatePages_Release(memory_pages, memory_slots[slot]);
+    memory_slots[slot] = memory_last = image;
+    send_line(reply);
+}
+
+/* `loadmem SLOT`: as `load`; does not return when the state loads. */
+static void load_memory(unsigned slot)
+{
+    char error[160];
+    const size_t size = StateImage_Size(memory_slots[slot]);
+    if (!memory_slots[slot]) {
+        snprintf(error, sizeof(error), "memory slot %u is empty", slot);
+        send_error(error);
+        return;
+    }
+    memory_loading.size = StatePages_AssembleInto(memory_slots[slot], &memory_loading.data, &memory_loading.capacity);
+    if (!memory_loading.size && size) {
+        send_error("out of memory");
+        return;
+    }
+    memory_last = memory_slots[slot]; /* the game that goes on from here is this one's: the next save shares with it */
+    Recorder_HostAction("A control client's load");
+    owed = 1;
+    Platform_ControlHold(0);
+    if (Memories_StateLoadFromMemory(&memory_loading, error, sizeof(error)) == -2) {
+        snprintf(error, sizeof(error), "not at a state point (this VSync was called from native code); step and try again");
+    }
+    Platform_ControlHold(1);
+    owed = 0;
+    send_error(error);
+}
+
 /* One command. 1 when the game is to run (step, quit), 0 to read the next. */
 static int handle(char *text)
 {
@@ -434,6 +518,12 @@ static int handle(char *text)
         Platform_ControlHold(1);
         owed = 0;
         send_error(error);
+        return 0;
+    case CONTROL_SAVEMEM:
+        save_memory(command.count);
+        return 0;
+    case CONTROL_LOADMEM:
+        load_memory(command.count);
         return 0;
     case CONTROL_INFO:
         {

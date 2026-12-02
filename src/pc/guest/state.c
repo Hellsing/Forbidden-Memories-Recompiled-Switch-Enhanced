@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "state.h"
 #include "state_io.h"
+#include "state_gap.h"
 #include "state_requests.h"
 #include "state_subsystems.h"
 #include "state_remap.h"
@@ -33,6 +34,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "pc/compat/mman.h"
 #include <sys/stat.h>
 #include <unistd.h>
@@ -360,6 +362,25 @@ static size_t pending_size;
 
 int Memories_LastStateSlot(void) { return last_loaded_slot; }
 
+/* What a state costs (Memories_StateLastTimes): the serializer's time, a
+ * load's checks, and its apply. */
+static uint64_t load_began;
+static unsigned serialize_time, checks_time, apply_time;
+
+static uint64_t now_us(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t)now.tv_sec * 1000000u + (uint64_t)now.tv_nsec / 1000u;
+}
+
+void Memories_StateLastTimes(unsigned *serialize_us, unsigned *checks_us, unsigned *apply_us)
+{
+    if (serialize_us) *serialize_us = serialize_time;
+    if (checks_us) *checks_us = checks_time;
+    if (apply_us) *apply_us = apply_time;
+}
+
 void Memories_StateRequest(int what, int slot)
 {
     Memories_StateQueue(&requests, what, slot);
@@ -521,6 +542,7 @@ static void apply(void)
     size_t size;
     char tag[32];
     unsigned i;
+    const uint64_t began = now_us();
     refusal = NULL; /* accepted: Memories_StateLoadHere's buffer is on the stack being replaced */
     hold_signals(1);
     Spu_Hold(1);
@@ -596,6 +618,8 @@ static void apply(void)
     }
     fprintf(stderr, "memories-pc: state loaded\n");
     const int value = LibEtc_StateResumed(); /* the fields VSync(0) reports, as for the game that saved it */
+    apply_time = (unsigned)(now_us() - began);
+    LOG(LOG_STATE, "state applied in %u us (its checks %u us)", apply_time, checks_time);
     hold_signals(0);
 #ifdef ASM_CONTEXT_SWITCH
     set_stack_bounds(game_bounds);
@@ -822,15 +846,12 @@ done:
     return result;
 }
 
+static int load_image(uint8_t *image, size_t length, const char *path);
+
 static int load(const char *path)
 {
-    MemoriesState state = {1, NULL, NULL, 0};
-    MemoriesStateEntry entry;
     FILE *file = fopen(path, "rb");
-    const uint8_t *chunk;
     uint8_t *image;
-    uint32_t header[2];
-    size_t size;
     long length;
     char why[256];
     tower_refused = 0;
@@ -858,9 +879,24 @@ static int load(const char *path)
         return -1;
     }
     fclose(file);
+    return load_image(image, (size_t)length, path);
+}
+
+/* The checks of a load, and the switch to apply(): `image` (malloc'd, `length`
+ * bytes, with its "YFMSTATE" magic) is the loaded file's, or a copy of a state
+ * in memory; it is owned from here (freed when refused, by apply() when
+ * taken). `path` names it in what is told. */
+static int load_image(uint8_t *image, size_t length, const char *path)
+{
+    MemoriesState state = {1, NULL, NULL, 0};
+    MemoriesStateEntry entry;
+    const uint8_t *chunk;
+    uint32_t header[2];
+    size_t size;
+    load_began = now_us();
     memcpy(header, image + 8, 8);
     state.image = image;
-    state.image_size = (size_t)length;
+    state.image_size = length;
     chunk = Memories_StateFindChunk(&state, "entry", &size);
     if (header[0] < VERSION) {
         refuse("%s was made by an older version of the game; save states don't carry over across this update "
@@ -917,7 +953,7 @@ static int load(const char *path)
         free(image);
         return -1;
     }
-    if (header[1] != build_id && relocate(image, (size_t)length, header[1]) != 0) {
+    if (header[1] != build_id && relocate(image, length, header[1]) != 0) {
         refuse("%s was saved by another build and was not loaded", path);
         free(image);
         return -1;
@@ -931,7 +967,8 @@ static int load(const char *path)
         return -1;
     }
     pending_image = image;
-    pending_size = (size_t)length;
+    pending_size = length;
+    checks_time = now_us() - load_began;
     /* Leave the game stack; the service context applies the state. */
 #ifdef ASM_CONTEXT_SWITCH
     leave_game_stack();
@@ -964,7 +1001,9 @@ static void load_requested(const char *path, int slot)
 void Memories_StatePoint(unsigned presented_frames)
 {
     static const MemoriesStateActions actions = {save, load_requested};
-    if (from_game_code()) Memories_StateProcess(&requests, presented_frames, &actions);
+    if (!from_game_code()) return;
+    Memories_StateNoteGap(*(const volatile uint8_t *)(uintptr_t)(MEMORIES_GUEST_RAM + 0x9B26Cu)); /* D_8009B26C */
+    Memories_StateProcess(&requests, presented_frames, &actions);
 }
 
 /* The control channel (src/pc/debug/control.c), from the end of VSync(0),
@@ -983,6 +1022,60 @@ int Memories_StateLoadHere(const char *path, char *why, size_t why_size)
     refusal = why;
     refusal_size = why_size;
     result = load(path); /* returns only when it refused */
+    refusal = NULL;
+    if (!result) {
+        snprintf(why, why_size, "the state was not loaded");
+        result = -1;
+    }
+    return result;
+}
+
+int Memories_StateSaveToMemory(MemoriesStateImage *out)
+{
+    MemoriesStateMemory sink;
+    uint64_t began;
+    if (!out) return -1;
+    if (!from_game_code()) return -2;
+    Memories_StateMemoryOpen(&sink, out->data, out->capacity);
+    began = now_us();
+    serialize(&sink.state);
+    serialize_time = (unsigned)(now_us() - began);
+    out->data = sink.buffer; /* grown, or kept */
+    out->capacity = sink.capacity;
+    if (sink.failed) {
+        out->size = 0;
+        fprintf(stderr, "memories-pc: state in memory: out of memory at %lu bytes; not saved\n",
+                (unsigned long)sink.used);
+        errno = ENOMEM;
+        return -1;
+    }
+    out->size = sink.used;
+    LOG(LOG_STATE, "state to memory: %lu bytes in %u us", (unsigned long)out->size, serialize_time);
+    return 0;
+}
+
+int Memories_StateLoadFromMemory(const MemoriesStateImage *in, char *why, size_t why_size)
+{
+    uint8_t *image;
+    int result;
+    if (!in || !in->data) return -1;
+    if (!from_game_code()) return -2;
+    snprintf(why, why_size, "the state was not loaded (the reason is in the log)");
+    refusal = why;
+    refusal_size = why_size;
+    if (in->size < 16 || memcmp(in->data, "YFMSTATE", 8)) {
+        refuse("the state in memory is not a save state");
+        refusal = NULL;
+        return -1;
+    }
+    image = malloc(in->size);
+    if (!image) {
+        refuse("the state in memory could not be loaded: out of memory");
+        refusal = NULL;
+        return -1;
+    }
+    memcpy(image, in->data, in->size);
+    result = load_image(image, in->size, "the state in memory"); /* returns only when it refused */
     refusal = NULL;
     if (!result) {
         snprintf(why, why_size, "the state was not loaded");

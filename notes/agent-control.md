@@ -111,6 +111,7 @@ build with the old combination; the eight smoke cases unchanged.
 | `hash` | the VRAM hash of the last presented frame |
 | `peek ADDR LEN` / `poke ADDR HEX` | guest memory; ADDR may be `@NAME[+OFF]`, a game variable by name (see below) |
 | `save PATH` / `load PATH` | a save state |
+| `savemem SLOT` / `loadmem SLOT` | a save state in the game's memory, slot 0 to 7 (below) |
 | `info` | frame, VBlank, mode, build id |
 | `wheel N` | turn the mouse wheel N notches (decimal, signed, positive away from the player), once, for `host->wheel` |
 | `key N` | type a key for `host->text_key`, once: N the decimal ASCII code (32 to 126), 8 Backspace, 13 Enter or 27 Escape |
@@ -306,6 +307,27 @@ build with the old combination; the eight smoke cases unchanged.
     carry the random seed (chunk `rng`, which this check found missing), a
     pack bought from a state twice, loaded in place, deals the same cards.
     A state saved during the opening movie did not resume pixel-exact.
+  - `savemem SLOT`; `loadmem SLOT`: the same state, kept in the game's memory
+    (eight slots, 0 to 7) and not in a file: nothing is written to disk, no
+    "state saved" line, and a tower mod's ban on save states is not asked (a
+    state in memory is never the player's: no hotkey reaches it). Only at a
+    state point, like `save` (`err not at a state point ...`). `loadmem`
+    resumes and answers as `load` does; an empty slot is `err memory slot N is
+    empty`. The images of the slots share what did not change (state_pages.h):
+    each is cut into 4 KiB pages per chunk and a page equal to the one at the
+    same place of the image saved before it (or loaded last: the game goes on
+    from that one) is kept once. `savemem` answers `ok slot S bytes B pages P
+    shared H new N unique U serialize_us A add_us C`: B the image's raw size,
+    P its pages and H how many of those were shared, N the bytes it added to
+    the store and U all of the store's, A the time the state took to write and
+    C the time to cut it into pages. A save that runs out of memory is `err`,
+    the slot as it was, with a line on stderr. How long a load's checks and its
+    apply took is in the log with `MEMORIES_TRACE=state` (`state applied in N
+    us`), as are the places where the game went half a second or more of
+    VBlanks without one (`state point gap`). `replay.py play` and `run` take
+    `--memory`: a scripted replay's `save` and `load` go through these two
+    (a name a slot), so that `state-load-cpu`, `-rng` and `-mips-stack` check the
+    memory path with the same hashes.
   - `info`: `ok frame F vblank V mode M build B jumps J clock C replay R` (M the raw
     mode byte `D_8009B26C`, B the build id in hex, J the jumps taken so far,
     step 6, C `virtual` or `real`, the clock running, and R, last, `none`, `playing`

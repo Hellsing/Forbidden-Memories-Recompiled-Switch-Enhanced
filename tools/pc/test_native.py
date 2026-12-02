@@ -199,6 +199,12 @@ def main():
             [None],
         ),
         (
+            "state-pages",
+            ["tests/pc/state_pages_test.c", "src/pc/guest/state_pages.c"],
+            [],
+            [None],
+        ),
+        (
             "core",
             [
                 "tests/pc/core_test.c",

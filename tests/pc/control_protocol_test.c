@@ -56,6 +56,14 @@ static void commands(void)
     CHECK(parse("save /tmp/x.state", &c) == 0 && c.kind == CONTROL_SAVE && !strcmp(c.path, "/tmp/x.state"));
     CHECK(parse("load x.state\r", &c) == 0 && c.kind == CONTROL_LOAD && !strcmp(c.path, "x.state"));
     CHECK(parse("load   ", &c) == -1 && strstr(error, "usage: load"));
+    CHECK(parse("savemem 0", &c) == 0 && c.kind == CONTROL_SAVEMEM && c.count == 0);
+    CHECK(parse("loadmem 7\r", &c) == 0 && c.kind == CONTROL_LOADMEM && c.count == 7);
+    CHECK(parse("savemem   3  ", &c) == 0 && c.kind == CONTROL_SAVEMEM && c.count == 3);
+    CHECK(parse("savemem 8", &c) == -1 && strstr(error, "usage: savemem SLOT") && strstr(error, "0 to 7"));
+    CHECK(parse("loadmem", &c) == -1 && strstr(error, "usage: loadmem"));
+    CHECK(parse("loadmem x", &c) == -1 && parse("loadmem -1", &c) == -1 && parse("savemem 1 2", &c) == -1);
+    CHECK(parse("savemem 4294967297", &c) == -1 && parse("savemem 1.5", &c) == -1);
+    CHECK(parse("savemem 0x2", &c) == 0 && c.count == 2); /* decimal numbers may be given as 0x too */
     CHECK(parse("record D:/a b/r.yfmreplay", &c) == 0 && c.kind == CONTROL_RECORD && !strcmp(c.path, "D:/a b/r.yfmreplay"));
     CHECK(parse("record stop", &c) == 0 && c.kind == CONTROL_RECORD && !c.path);
     CHECK(parse("record", &c) == -1 && strstr(error, "usage: record"));

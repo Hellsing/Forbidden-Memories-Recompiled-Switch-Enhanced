@@ -16,6 +16,10 @@
  *                       game's small data is not its retail address
  *     save PATH         a save state
  *     load PATH         resume a save state
+ *     savemem SLOT      a save state into memory slot SLOT (0 to 7, decimal), where
+ *                       the pages it shares with the one saved before are kept
+ *                       once (state_pages.h): the reply tells its size
+ *     loadmem SLOT      resume the state in memory slot SLOT, as load does
  *     info              frame, VBlank, mode, build id
  *     jump TARGET [OPPONENT [DECK]]
  *                       another screen through the debug menu (title_jump.h):
@@ -53,6 +57,7 @@
 
 #define CONTROL_LINE_MAX 65536u   /* the longest command, its newline excluded */
 #define CONTROL_DATA_MAX 16384u   /* the most bytes one peek or poke moves */
+#define CONTROL_MEMORY_SLOTS 8u   /* the states savemem and loadmem keep */
 
 typedef enum {
     CONTROL_STEP,
@@ -70,12 +75,14 @@ typedef enum {
     CONTROL_WHEEL,
     CONTROL_KEY,
     CONTROL_RECORD,
-    CONTROL_RECORD_BOOT
+    CONTROL_RECORD_BOOT,
+    CONTROL_SAVEMEM,
+    CONTROL_LOADMEM
 } ControlKind;
 
 typedef struct {
     ControlKind kind;
-    uint32_t count;   /* step: VBlanks */
+    uint32_t count;   /* step: VBlanks; savemem, loadmem: the slot */
     int pad;          /* pad: 0 for pad 1, 1 for pad 2 */
     uint16_t bits;    /* pad */
     uint32_t address; /* peek, poke: as given (normalised by ControlProtocol_GuestRange) */
