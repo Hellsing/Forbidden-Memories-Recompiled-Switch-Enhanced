@@ -47,7 +47,7 @@ Requirements:
 
 ## 2. Build
 
-On macOS Apple Silicon with devkitPro, or via the `macos-15` workflow:
+On macOS Apple Silicon with devkitPro, or via the `macos-26` tag workflow:
 
 ```sh
 export MEMORIES_VERSION=vX.Y.Z-switch.N

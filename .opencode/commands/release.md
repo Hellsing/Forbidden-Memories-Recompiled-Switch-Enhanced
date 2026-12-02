@@ -8,7 +8,7 @@ Use the `switch-release` skill for version `$ARGUMENTS` (for example
 1. Validate the version against the tag format and the upstream base. Check for
    an existing tag; never reuse or move one.
 2. Run preflight, rules, unit tests, and the diff review.
-3. Build and package on macOS Apple Silicon or let the `macos-15` workflow do it.
+3. Build and package on macOS Apple Silicon or let the `macos-26` tag workflow do it.
    Record the build ID and SHA-256.
 4. Inspect the ZIP: no disc, save, user file or `tmp/` content; paths relative;
    `.nro` matches the standalone artifact.

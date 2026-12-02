@@ -48,7 +48,7 @@ locally. The build itself needs no disc.
 | --- | --- |
 | Docs, rules, agent tooling | `python tools/agent/rules_check.py` + unit tests |
 | Native port C | Portable CMake tests (see `AGENTS.md` §4) + CI |
-| Switch platform C | `macos-15` CI build + console smoke |
+| Switch platform C | Switch CI build (`ubuntu-24.04` PR, `macos-26` tag) + console smoke |
 | Matching/decomp | `make match` to the retail SHA-256 |
 | Release | Full checklist in `docs/agent/rules/50-release.md` |
 
@@ -64,7 +64,7 @@ fix(switch): keep the menu bar out of the guest button mask
 
 Why: R3 toggled the bar but the game still received the press.
 How: consume the toggle before the guest input mapping.
-Verify: macos-15 build + console smoke (firmware 19.0.1, Atmosphère 1.8.0)
+Verify: switch CI build + console smoke (firmware 19.0.1, Atmosphère 1.8.0)
 ```
 
 Merge commits from upstream keep their generated message.

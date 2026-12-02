@@ -25,14 +25,19 @@ Four environments, four authorities:
 | Environment | Authority |
 | --- | --- |
 | Windows workstation | Analysis, docs, Python tooling, static review, git |
-| `macos-15` GitHub runner | Authoritative Switch build and package |
+| `macos-26` GitHub runner | Authoritative Switch release build and package |
 | Switch 1 + Atmosphère | Acceptance: boot, memory, input, rendering, saves, performance |
 | `ubuntu-24.04` runner | Rules, portable native tests, upstream matching build |
 
 Rules:
 
-1. A Switch build is claimed only from `macos-15` or a local Apple Silicon
-   machine with the documented toolchain.
+1. A release build is claimed only from macOS Apple Silicon — the `macos-26`
+   tag job, or a local machine with the documented toolchain. While GitHub's
+   hosted macOS pool returns no runner (on 2026-12-02 it cancelled every macOS
+   job with zero steps after the 15-minute acquisition timeout), branch and
+   pull-request runs build the same tree on `ubuntu-24.04` with the same
+   pinned LLVM 21 and devkitA64. That build verifies the tree; it is not a
+   release build.
 2. Console acceptance is a separate, mandatory gate for a release.
 3. `evidence-verify` reports each environment separately; an unrun phase is
    `NOT PERFORMED`.

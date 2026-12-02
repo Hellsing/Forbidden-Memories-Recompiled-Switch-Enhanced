@@ -27,7 +27,7 @@ and Android; this fork adds and maintains the Switch port and releases it.
 
 **What ships.** `yfm-redecomp-<version>-switch.nro` and
 `yfm-redecomp-<version>-switch.zip`, with SHA-256 files, built from a tag on
-`macos-15` and drafted as a GitHub release.
+`macos-26` and drafted as a GitHub release.
 
 **What never ships.** Retail disc data, BIOS files, encryption keys, memory-card
 images, or any user save. The player supplies their own legally obtained disc.
@@ -108,9 +108,9 @@ There are four environments. They are not interchangeable.
 | Environment | Can do | Cannot do | Authority |
 | --- | --- | --- | --- |
 | Windows workstation (this checkout) | Docs, rules, Python tooling, static review, git work | Authoritative Switch build, console run | Analysis only |
-| `macos-15` GitHub runner | Pinned LLVM 21 + guest IR pass, devkitA64/libnx, package `.nro`/ZIP | Real console behavior | Build authority |
+| `macos-26` GitHub runner | Pinned LLVM 21 + guest IR pass, devkitA64/libnx, package `.nro`/ZIP (tag builds) | Real console behavior | Release-build authority |
 | Switch 1 + Atmosphère | Boot, memory layout, input, rendering, saves, performance | Reproducible clean build | Acceptance authority |
-| `ubuntu-24.04` runner | Rules checks, portable CMake tests | Switch package; upstream matching workflows are disabled on this fork | Regression authority for portable tests |
+| `ubuntu-24.04` runner | Rules checks, portable CMake tests; the Switch verification build for branches and PRs (same pinned LLVM 21 + devkitA64) | A release build; upstream matching workflows are disabled on this fork | Regression authority for portable tests and for the tree |
 
 ### Commands
 
@@ -142,9 +142,9 @@ rest `NOT PERFORMED`, and writes a JSON report under `.ecc/reports/`.
 | --- | --- |
 | Docs / rules only | `rules_check.py` passes; links resolve; no build claim |
 | `tools/agent/**` | Unit tests pass; `rules_check.py` passes |
-| Switch platform C | `macos-15` build passes; console smoke or a named owner + issue for the missing console run |
+| Switch platform C | Switch verification build passes (`ubuntu-24.04` for a PR, `macos-26` for a tag); console smoke or a named owner + issue for the missing console run |
 | Native port C | Relevant `tests/pc/` target passes; CI build passes |
-| Upstream merge | Clean merge, `macos-15` build, console smoke, new `-switch.N` tag |
+| Upstream merge | Clean merge, `macos-26` tag build, console smoke, new `-switch.N` tag |
 | Release | Console acceptance, SHA-256, draft release notes, upgrade-over-old test |
 | Matching/decomp | Clean `make match` reaches the retail SHA-256 on the upstream tree or a local private-disc run; this fork's matching workflows are disabled |
 
@@ -254,7 +254,7 @@ Conflict protocol:
 6. Abort rather than guess: `git merge --abort`, then open an issue listing the
    conflicting files.
 
-After a successful merge: build on `macos-15`, smoke on console, tag
+After a successful merge: build on `macos-26`, smoke on console, tag
 `vX.Y.Z-switch.1`, push the tag, test the draft, publish. A Switch-only fix gets
 the next `N` (`vX.Y.Z-switch.N+1`).
 
