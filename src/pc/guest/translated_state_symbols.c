@@ -34,7 +34,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__SWITCH__)
 #include <dlfcn.h>
 #endif
 
@@ -161,7 +161,7 @@ static const TableSymbol *unique(const Table *table, const char *name)
 
 uintptr_t Memories_NativeImageBase(void)
 {
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__SWITCH__)
     static const char anchor = 0;   /* a data address: no function pointer cast (ISO C) */
     Dl_info info;
     if (dladdr(&anchor, &info) && info.dli_fbase) return (uintptr_t)info.dli_fbase;

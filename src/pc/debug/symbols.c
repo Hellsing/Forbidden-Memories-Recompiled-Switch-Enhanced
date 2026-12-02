@@ -1,4 +1,6 @@
-#ifndef _WIN32
+/* The Switch has no dynamic linker to ask (dladdr is glibc/macOS only): the
+ * module name is empty there, as on Windows. */
+#if !defined(_WIN32) && !defined(__SWITCH__)
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE /* dladdr's Dl_info, on glibc */
 #endif
@@ -202,7 +204,7 @@ int Symbols_Add(const SymbolsEntry *entries, size_t count)
     return 0;
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__SWITCH__)
 int Symbols_Module(uintptr_t address, char *name, size_t size, uintptr_t *offset)
 {
     (void)address, (void)name, (void)size, (void)offset;
