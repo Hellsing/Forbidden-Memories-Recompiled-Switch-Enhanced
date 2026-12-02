@@ -13,6 +13,7 @@ static size_t budget_bytes;               /* 0: the default (default_budget) */
 
 static StatePages *store;
 static ReplayCheckpoint *list;
+static unsigned char *alive;              /* the thinning's flags, as long as the list: no allocation when memory has run out */
 static size_t count, room;
 static int have_last;                     /* a checkpoint was kept, or left out, at last_index */
 static unsigned last_index;
@@ -140,9 +141,8 @@ static void store_drop(void *context, size_t slot)
 static size_t thin_store(size_t limit)
 {
     static const ReplaySeekThinOps ops = {store_unique, store_drop};
-    unsigned char *alive;
     size_t dropped, slot, kept = 0;
-    if (count < 3 || !(alive = malloc(count))) return 0;
+    if (count < 3 || !alive) return 0;
     memset(alive, 1, count);
     dropped = ReplaySeek_Thin(alive, count, limit, &ops, NULL);
     for (slot = 0; slot < count; slot++) {
@@ -152,8 +152,22 @@ static size_t thin_store(size_t limit)
     }
     count = kept;
     thinned += (unsigned)dropped;
-    free(alive);
     return dropped;
+}
+
+/* Room in the list (and its flags) for one more. 0 when it cannot grow. */
+static int grow_list(void)
+{
+    const size_t wanted = room ? room * 2 : 64;
+    ReplayCheckpoint *grown;
+    unsigned char *flags;
+    if (count < room) return 1;
+    if (!(grown = realloc(list, wanted * sizeof(*list)))) return 0;
+    list = grown;
+    if (!(flags = realloc(alive, wanted))) return 0;   /* the list is longer, the room is not yet: tried again next time */
+    alive = flags;
+    room = wanted;
+    return 1;
 }
 
 static void note_time(unsigned time_us)
@@ -180,8 +194,8 @@ void ReplaySeek_LeftOut(const ReplayCheckpointInfo *info, const char *why)
     have_last = 1;
     last_index = info->index;
     skipped++;
-    fprintf(stderr, "memories-pc: replay: the checkpoint at VBlank %u frame %u was left out: %s (%lu kept, %lu unique bytes)\n",
-            info->index, info->frame, why, (unsigned long)count, (unsigned long)ReplaySeek_UniqueBytes());
+    fprintf(stderr, "memories-pc: replay: the checkpoint at VBlank %u frame %u was left out: %s (%llu kept, %llu unique bytes)\n",
+            info->index, info->frame, why, (unsigned long long)count, (unsigned long long)ReplaySeek_UniqueBytes());
 }
 
 int ReplaySeek_Add(const uint8_t *data, size_t size, const ReplayCheckpointInfo *info, const ReplayCursors *cursors)
@@ -191,21 +205,11 @@ int ReplaySeek_Add(const uint8_t *data, size_t size, const ReplayCheckpointInfo 
     have_last = 1;     /* kept or left out, the next is due `every` VBlanks on */
     last_index = info->index;
     if (!store) store = StatePages_Create();
-    if (store) {
+    /* Room in the list first: when it cannot grow, thinning to half makes some, as it does for the pages below. */
+    if (store && (grow_list() || thin_store(StatePages_UniqueBytes(store) / 2))) {
         image = StatePages_Add(store, data, size, count ? list[count - 1].image : NULL);
         if (!image && thin_store(StatePages_UniqueBytes(store) / 2)) {
             image = StatePages_Add(store, data, size, count ? list[count - 1].image : NULL);
-        }
-    }
-    if (image && count == room) {
-        size_t wanted = room ? room * 2 : 64;
-        ReplayCheckpoint *grown = realloc(list, wanted * sizeof(*list));
-        if (!grown) {
-            StatePages_Release(store, image);
-            image = NULL;
-        } else {
-            list = grown;
-            room = wanted;
         }
     }
     if (!image) {
@@ -222,8 +226,9 @@ int ReplaySeek_Add(const uint8_t *data, size_t size, const ReplayCheckpointInfo 
         thin_store(ReplaySeek_Budget());
         if (StatePages_UniqueBytes(store) > ReplaySeek_Budget() && !over_told) {
             over_told = 1;
-            fprintf(stderr, "memories-pc: replay: the checkpoints hold %lu bytes, over their budget of %lu: the first and the "
-                            "newest are kept\n", (unsigned long)StatePages_UniqueBytes(store), (unsigned long)ReplaySeek_Budget());
+            fprintf(stderr, "memories-pc: replay: the checkpoints hold %llu bytes, over their budget of %llu: %s\n",
+                    (unsigned long long)StatePages_UniqueBytes(store), (unsigned long long)ReplaySeek_Budget(),
+                    count < 2 ? "the only one is kept" : "the first and the newest are kept");
         }
     }
     list[count - 1].info.time_us += (unsigned)(microseconds() - began);
@@ -267,9 +272,9 @@ void ReplaySeek_Report(void)
         median = times[times_count / 2];
         longest = times[times_count - 1];
     }
-    fprintf(stderr, "memories-pc: replay: checkpoints: %lu kept of %u taken (%u thinned, %u left out), the first at VBlank %u and the "
+    fprintf(stderr, "memories-pc: replay: checkpoints: %llu kept of %u taken (%u thinned, %u left out), the first at VBlank %u and the "
                     "newest at VBlank %u, %.1f MiB unique of %.0f MiB, every %u VBlanks; on the game's thread %.2f ms median, "
-                    "%.2f ms longest\n", (unsigned long)count, taken, thinned, skipped, count ? list[0].info.index : 0u,
+                    "%.2f ms longest\n", (unsigned long long)count, taken, thinned, skipped, count ? list[0].info.index : 0u,
             count ? list[count - 1].info.index : 0u, (double)ReplaySeek_UniqueBytes() / MIB, (double)ReplaySeek_Budget() / MIB,
             every, median / 1000.0, longest / 1000.0);
 }
@@ -280,9 +285,11 @@ void ReplaySeek_Free(void)
     for (slot = 0; slot < count; slot++) StatePages_Release(store, list[slot].image);
     StatePages_Destroy(store);
     free(list);
+    free(alive);
     free(times);
     store = NULL;
     list = NULL;
+    alive = NULL;
     times = NULL;
     count = room = times_count = times_room = 0;
     have_last = over_told = reported = 0;

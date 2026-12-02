@@ -514,6 +514,7 @@ void DeckMenu_HostClose(void)
 
 int DeckMenu_Active(void) { return menu.view != VIEW_CLOSED; }
 int DeckMenu_HoldsPads(void) { return menu.view != VIEW_CLOSED || holding; }
+int DeckMenu_Pending(void) { return requested; }
 
 void DeckMenu_Request(void)
 {

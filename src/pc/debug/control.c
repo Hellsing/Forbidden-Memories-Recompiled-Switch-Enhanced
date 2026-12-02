@@ -533,8 +533,8 @@ static int handle(char *text)
             /* A player's replay in play (replay_seek.h): 0 and no newest when none is kept, or none is asked for. */
             unsigned frame = 0, vblank = 0;
             int newest = ReplaySeek_Newest(&frame, &vblank);
-            snprintf(reply, sizeof(reply), "ok checkpoints %lu unique %lu every %u", (unsigned long)ReplaySeek_Count(),
-                     (unsigned long)ReplaySeek_UniqueBytes(), ReplaySeek_Every());
+            snprintf(reply, sizeof(reply), "ok checkpoints %llu unique %llu every %u", (unsigned long long)ReplaySeek_Count(),
+                     (unsigned long long)ReplaySeek_UniqueBytes(), ReplaySeek_Every());
             if (newest) {
                 size_t used = strlen(reply);
                 snprintf(reply + used, sizeof(reply) - used, " newest %u vblank %u", frame, vblank);

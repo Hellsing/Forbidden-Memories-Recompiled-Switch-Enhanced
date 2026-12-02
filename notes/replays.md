@@ -716,7 +716,11 @@ section as they come.
 - **Not** taken:
   - while the STR movie streams (`LibDs_MovieStreaming`, libds's `st_active`): a state saved during the opening movie did not resume
     pixel for pixel (agent-control.md);
-  - while the deck slot list is up (`DeckMenu_HoldsPads`): a host screen whose state is only partly in a state;
+  - while the deck slot list is up (`DeckMenu_HoldsPads`): a host screen whose state is only partly in a state; nor while an `A`
+    line has asked for it and it has not opened yet (`DeckMenu_Pending`): a state does not keep the request, so the list of a
+    play put back there would never open;
+  - when the state cannot be saved at all (not for want of memory: a build with no state, such as macOS arm64 without the
+    translated backend): said once, and no more are tried that play;
   - when this VSync was called from native code (`Memories_StateSaveToMemory` is -2);
   - in a play from boot, until the game's mode byte (`D_8009B26C`) is not 0, which it is not until the logos and the movie are over
     (about frame 600). A play from a start state has no logos to wait out.
@@ -755,7 +759,7 @@ this is lent to a mod (`NOT_LENT_TO_MODS`).
 out), the first at VBlank A and the newest at VBlank B, U MiB unique of M MiB, every E VBlanks; on the game's thread X ms median, Y ms
 longest`. `MEMORIES_TRACE=state` adds one line for each (`replay checkpoint N: VBlank I frame F mode M, ...`). The control channel's
 `checkpoints` says how many are kept, their bytes and the newest one's frame (agent-control.md). When the play stops (its end, a
-host action that ended it, the game's exit) they are freed, with the buffer they were serialized in. A play that starts again starts a new
+host action that ended it, a restart of the game, its exit) they are freed, with the buffer they were serialized in. A play that starts again starts a new
 store. (The jump will keep them at a windowed end, where the replay is over and the game waits, so that a jump back finds them.)
 
 **Why a play with checkpoints and no seek must not change.** The serializer holds the SPU and tells every mod its `SAVE/BEFORE` event: a mod
@@ -781,8 +785,6 @@ frames, which is 5.4 minutes of game time, the campaign's opening and its first 
 
 The first checkpoint of a play from boot is at frame 823 (the mode byte is 0 until then), and never in the movie. Checkpoints cost
 about 0.3 % of the game's time at one a second, and 0.03 % at one every ten.
-
-## Which kind to share
 
 ## Which kind to share
 

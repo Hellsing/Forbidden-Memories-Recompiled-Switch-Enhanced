@@ -194,6 +194,25 @@ static int add(unsigned index, uint8_t seed, size_t size)
     return result;
 }
 
+/* Every kept checkpoint under VBlank `below` comes back whole: added as add(60 * i, i + 1, size). The refcounts of
+ * the pages they share survived what was dropped. */
+static void kept_whole(unsigned below, size_t size)
+{
+    size_t i;
+    for (i = 0; i < ReplaySeek_Count(); i++) {
+        const ReplayCheckpoint *checkpoint = ReplaySeek_At(i);
+        Builder expected;
+        uint8_t *out;
+        if (checkpoint->info.index >= below) continue;
+        expected = make(size, (uint8_t)(checkpoint->info.index / 60 + 1));
+        out = malloc(expected.used + 8);
+        assert(out && StatePages_Assemble(checkpoint->image, out, expected.used) == expected.used);
+        assert(!memcmp(out, expected.data, expected.used));
+        free(out);
+        free(expected.data);
+    }
+}
+
 static void the_store(void)
 {
     unsigned taken, thinned, skipped, frame, index, i;
@@ -266,6 +285,7 @@ static void the_store(void)
     assert(taken == 4 && skipped == 1);
     assert(ReplaySeek_Count() + thinned == 4 && ReplaySeek_At(0)->info.index == 0 && ReplaySeek_At(ReplaySeek_Count() - 1)->info.index == 180);
     assert(ReplaySeek_UniqueBytes() <= before);
+    kept_whole(240, 100000);
     assert(!ReplaySeek_Due(240) && ReplaySeek_Due(300));   /* the next is `every` on from the one left out */
     assert(add(300, 60, 100000) == 0 && ReplaySeek_Newest(&frame, &index) && index == 300);
     assert(ReplaySeek_At(ReplaySeek_Count() - 1)->info.index == 300);
@@ -282,6 +302,7 @@ static void the_store(void)
     ReplaySeek_Counts(&taken, &thinned, &skipped);
     assert(taken == 7 && skipped == 0 && thinned > 0 && ReplaySeek_Count() == taken - thinned);
     assert(ReplaySeek_At(0)->info.index == 0 && ReplaySeek_At(ReplaySeek_Count() - 1)->info.index == 360);
+    kept_whole(360, 100000);
     ReplaySeek_Free();
     assert(live == 0);   /* the allocator saw every block go */
     StatePages_SetAllocator(NULL, NULL);

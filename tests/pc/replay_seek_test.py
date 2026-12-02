@@ -170,7 +170,8 @@ def the_control_channel(work: Path, file: Path) -> None:
     for every, wanted in ((60, True), (0, False)):
         tag = f"channel-{every}"
         game = yfm_control.Game(EXE, out=work / tag, env={"MEMORIES_PLAY": str(file), "MEMORIES_USER_DIR": str(work / f"{tag}-user"),
-                                                          "MEMORIES_REPLAY_CHECKPOINT_EVERY": str(every), "SDL_AUDIODRIVER": "dummy"},
+                                                          "MEMORIES_REPLAY_CHECKPOINT_EVERY": str(every), "SDL_AUDIODRIVER": "dummy",
+                                                          "MEMORIES_REPLAY_CHECKPOINT_MB": ""},   # the default, not one inherited
                                 settings={"mod.3d-monsters": 0, "mod.hand-camera": 0})
         try:
             before = game.checkpoints()   # at the start, before the recorder has read its variables or any point has passed
@@ -212,6 +213,28 @@ def a_plain_play_takes_none(work: Path, file: Path) -> None:
     print("replay_seek_test: a plain recording takes no checkpoint")
 
 
+def the_deck_slot_list(work: Path) -> None:
+    """A checkpoint at every point (EVERY=1) of a replay whose `A ... deck-slots` line opens the list: none is taken at the
+    line's point, where the list is asked for and not open yet (DeckMenu_Pending: a state does not keep the request), nor
+    while it is up, and the play is as recorded. player_replay_test makes the file (and checks it without checkpoints)."""
+    player.deck_slots_are_in_the_replay(work)
+    file = work / "decks.yfmreplay"
+    actions = [line for line in player.whole_replay(file) if line.startswith("A ")]
+    assert len(actions) == 1, actions
+    asked = int(actions[0].split()[2])
+    result = play(work, "decks-1", file, 1)
+    frames = [frame for _, _, frame, _ in result.points]
+    assert frames and asked not in frames, f"a checkpoint was taken at the deck slot list's request, frame {asked}"
+    before = [frame for frame in frames if frame < asked]
+    after = [frame for frame in frames if frame > asked]
+    assert before and after, f"no checkpoint around frame {asked}: {frames[:4]} ... {frames[-4:]}"
+    # Every point but the list's takes one: the gap is the request and the list (answered with five presses, 30 frames apart).
+    assert after[0] - before[-1] > 60, f"checkpoints were taken while the list was up: {before[-3:]} {after[:3]}"
+    assert all(b - a <= 10 for a, b in zip(before, before[1:])), f"points before the list were skipped: {before[-8:]}"
+    print(f"replay_seek_test: at every point, none from the deck slot list's request (frame {asked}) to frame {after[0]}, "
+          f"{result.taken} taken, as recorded")
+
+
 def the_budget(work: Path, file: Path, unlimited: Play) -> None:
     """MEMORIES_REPLAY_CHECKPOINT_MB=16: the first and the newest stay, the bytes hold, the play is as recorded. When
     16 MiB are never reached (the pages are 97 to 99 % shared) a tighter budget says the same, and the test says so."""
@@ -220,7 +243,7 @@ def the_budget(work: Path, file: Path, unlimited: Play) -> None:
     if not result.thinned:
         print(f"replay_seek_test: {mb} MiB was never reached ({unlimited.unique:.1f} MiB unique over {unlimited.taken} checkpoints): "
               "a tighter budget")
-        mb = max(9, int(unlimited.unique) - 2)
+        mb = max(1, int(unlimited.unique) // 2)
         result = play(work, f"budget-{mb}", file, 60, mb)
     assert result.thinned > 0, f"nothing was thinned at {mb} MiB: {result.summary}"
     assert result.budget == mb and result.kept == result.taken - result.thinned and result.kept >= 2, result.summary
@@ -253,6 +276,7 @@ def main() -> int:
         here = player.record_at_run_time(work)
         longest = gate(work, "from here", here, False)
         the_budget(work, here, longest)
+        the_deck_slot_list(work)
         # Each code mod's own set, recorded from boot (see the module's note: the fixtures hold C lines).
         for fixture in sorted(FIXTURES.glob("mod-*")):
             assert (fixture / "recording.txt").read_text(encoding="utf-8").count("\nC ") >= 1, \

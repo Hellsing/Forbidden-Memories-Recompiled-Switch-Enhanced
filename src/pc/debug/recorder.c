@@ -21,6 +21,7 @@
 #include "pc/compat/signal.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <errno.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -1477,7 +1478,10 @@ static void check_begin(void)
     }
     check_capacity = 8192;
     check_line = malloc(check_capacity);
-    check_file = check_line ? fopen(play_recording, "r") : NULL;
+    /* Binary: a checkpoint keeps this cursor's ftell for a seek to come back to, and the Windows C runtime's ftell on a
+     * text stream counts a CR for every LF, which a file written on Linux or Android does not have. header_line drops the
+     * CR of a CRLF file itself. */
+    check_file = check_line ? fopen(play_recording, "rb") : NULL;
     if (!check_file) {
         fprintf(stderr, "memories-pc: replay: the frame hashes are not compared: %s could not be read again\n", play_recording);
         free(check_line);
@@ -1612,6 +1616,7 @@ int Recorder_ReplayState(unsigned *frame)
 static MemoriesStateImage checkpoint_state;   /* each is serialized here, then cut into pages: the buffer is the state's, a static of this unit */
 static int checkpoints_from_state;            /* the play began at a start state: no logos to wait out */
 static int checkpoint_mode_seen;              /* from boot: the game left the logos and the movie (the mode byte is not 0) */
+static int checkpoints_cannot;                /* the state cannot be saved here at all (not for want of memory): none this play */
 static int checkpoints_exit_hooked;
 static int settings_told;
 
@@ -1672,7 +1677,8 @@ static void fill_cursors(ReplayCursors *cursors)
  *  - this VSync was called from native code (-2: a state means nothing there);
  *  - an STR movie streams (LibDs_MovieStreaming: its frames are in the libds chunk, but a state taken during the
  *    opening movie did not resume pixel for pixel);
- *  - the deck slot list is up (a screen of the host's, whose state is only partly in a state);
+ *  - the deck slot list is up (a screen of the host's, whose state is only partly in a state), or asked for and not
+ *    open yet (an A line's request: a state does not keep it, so a load of one taken then would never open it);
  *  - a play from boot is still in the logos and the movie (the mode byte is 0), which no resume was tried in. A
  *    play that began at a start state has none of that to wait out.
  * A play that has parted keeps taking them: a checkpoint is this play's state, matching the file or not. */
@@ -1682,14 +1688,16 @@ static void take_checkpoint(unsigned index, unsigned frame)
     ReplayCursors cursors;
     struct timespec began, serialized;
     size_t unique_before;
-    int result;
-    if (!ReplaySeek_Due(index) || LibDs_MovieStreaming() || DeckMenu_HoldsPads()) return;
+    int result, error;
+    if (checkpoints_cannot || !ReplaySeek_Due(index) || LibDs_MovieStreaming() || DeckMenu_HoldsPads() || DeckMenu_Pending()) return;
     if (!checkpoints_from_state && !checkpoint_mode_seen) {
         if (!D_8009B26C) return;
         checkpoint_mode_seen = 1;
     }
     clock_gettime(CLOCK_MONOTONIC, &began);
+    errno = 0;
     result = Memories_StateSaveToMemory(&checkpoint_state);
+    error = errno;
     if (result == -2) return;
     clock_gettime(CLOCK_MONOTONIC, &serialized);
     memset(&info, 0, sizeof(info));
@@ -1698,16 +1706,24 @@ static void take_checkpoint(unsigned index, unsigned frame)
     info.presented = Memories_PresentedFrames();
     info.mode = D_8009B26C;
     info.time_us = elapsed_us(&began, &serialized);
-    if (result) {
+    if (result && error == ENOMEM) {
         ReplaySeek_LeftOut(&info, "the state could not be serialized (out of memory)");
+        return;
+    }
+    if (result) {
+        /* Not memory: a build whose state cannot be saved (macOS arm64 without the translated backend) or a failure that
+         * would come back at every one. Said once, and no more are tried this play. */
+        checkpoints_cannot = 1;
+        fprintf(stderr, "memories-pc: replay: no checkpoints this play: the state could not be saved at VBlank %u (%s)\n", index,
+                error ? strerror(error) : "no reason given");
         return;
     }
     fill_cursors(&cursors);
     unique_before = ReplaySeek_UniqueBytes();
     if (ReplaySeek_Add(checkpoint_state.data, checkpoint_state.size, &info, &cursors)) return;
-    LOG(LOG_STATE, "replay checkpoint %lu: VBlank %u frame %u mode %02x, %lu bytes unique in all (%+ld), %u us on the game's thread",
-        (unsigned long)ReplaySeek_Count(), index, frame, info.mode, (unsigned long)ReplaySeek_UniqueBytes(),
-        (long)ReplaySeek_UniqueBytes() - (long)unique_before, ReplaySeek_At(ReplaySeek_Count() - 1)->info.time_us);
+    LOG(LOG_STATE, "replay checkpoint %llu: VBlank %u frame %u mode %02x, %llu bytes unique in all (%+lld), %u us on the game's thread",
+        (unsigned long long)ReplaySeek_Count(), index, frame, info.mode, (unsigned long long)ReplaySeek_UniqueBytes(),
+        (long long)ReplaySeek_UniqueBytes() - (long long)unique_before, ReplaySeek_At(ReplaySeek_Count() - 1)->info.time_us);
 }
 
 /* The play stops: what the checkpoints came to is said once, and `release` frees them with the buffer they were
@@ -1719,6 +1735,7 @@ static void checkpoints_stop(int release)
     if (!release) return;
     ReplaySeek_Free();
     Memories_StateImageFree(&checkpoint_state);
+    checkpoint_mode_seen = checkpoints_cannot = 0;
 }
 
 static void checkpoints_at_exit(void) { checkpoints_stop(1); }
@@ -2226,6 +2243,7 @@ void Recorder_HostAction(const char *what)
 
 void Recorder_BeforeRestart(void)
 {
+    checkpoints_stop(1); /* the restart skips atexit: the summary is said here, and the store goes with the play */
     check_end(); /* the cursor on replays/.playing/recording.txt: the next play removes that folder, which Windows refuses while open */
     if (recording) Recorder_Stop();
     Recorder_FinishPacking(); /* the restart ends this process, threads and all */
