@@ -719,8 +719,9 @@ section as they come.
   - while the deck slot list is up (`DeckMenu_HoldsPads`): a host screen whose state is only partly in a state; nor while an `A`
     line has asked for it and it has not opened yet (`DeckMenu_Pending`): a state does not keep the request, so the list of a
     play put back there would never open;
-  - when the state cannot be saved at all (not for want of memory: a build with no state, such as macOS arm64 without the
-    translated backend): said once, and no more are tried that play;
+  - after the save has failed three times in a row (a build with no state, such as macOS arm64 without the translated
+    backend, or memory that does not come back): each one is left out with a line, then one more line, and no more are
+    tried that play;
   - when this VSync was called from native code (`Memories_StateSaveToMemory` is -2);
   - in a play from boot, until the game's mode byte (`D_8009B26C`) is not 0, which it is not until the logos and the movie are over
     (about frame 600). A play from a start state has no logos to wait out.

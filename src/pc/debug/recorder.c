@@ -1616,7 +1616,9 @@ int Recorder_ReplayState(unsigned *frame)
 static MemoriesStateImage checkpoint_state;   /* each is serialized here, then cut into pages: the buffer is the state's, a static of this unit */
 static int checkpoints_from_state;            /* the play began at a start state: no logos to wait out */
 static int checkpoint_mode_seen;              /* from boot: the game left the logos and the movie (the mode byte is not 0) */
-static int checkpoints_cannot;                /* the state cannot be saved here at all (not for want of memory): none this play */
+static int checkpoints_cannot;                /* the state could not be saved CHECKPOINT_TRIES times in a row: none this play */
+static int checkpoint_failures;               /* saves that failed in a row */
+#define CHECKPOINT_TRIES 3
 static int checkpoints_exit_hooked;
 static int settings_told;
 
@@ -1706,18 +1708,22 @@ static void take_checkpoint(unsigned index, unsigned frame)
     info.presented = Memories_PresentedFrames();
     info.mode = D_8009B26C;
     info.time_us = elapsed_us(&began, &serialized);
-    if (result && error == ENOMEM) {
-        ReplaySeek_LeftOut(&info, "the state could not be serialized (out of memory)");
-        return;
-    }
     if (result) {
-        /* Not memory: a build whose state cannot be saved (macOS arm64 without the translated backend) or a failure that
-         * would come back at every one. Said once, and no more are tried this play. */
-        checkpoints_cannot = 1;
-        fprintf(stderr, "memories-pc: replay: no checkpoints this play: the state could not be saved at VBlank %u (%s)\n", index,
-                error ? strerror(error) : "no reason given");
+        /* Left out, and the next is due `every` VBlanks on. A save that keeps failing (a build whose state cannot be
+         * saved, such as macOS arm64 without the translated backend, or memory that does not come back) turns them off
+         * for the play after a few, said once, rather than a line at every interval. errno says why, when the backend
+         * set it: only a hint, since a failed sink can leave an older one. */
+        char why[160];
+        snprintf(why, sizeof(why), "the state could not be serialized (%s)", error ? strerror(error) : "no reason given");
+        ReplaySeek_LeftOut(&info, why);
+        if (++checkpoint_failures >= CHECKPOINT_TRIES) {
+            checkpoints_cannot = 1;
+            fprintf(stderr, "memories-pc: replay: no more checkpoints this play: the state could not be saved %d times in a row\n",
+                    CHECKPOINT_TRIES);
+        }
         return;
     }
+    checkpoint_failures = 0;
     fill_cursors(&cursors);
     unique_before = ReplaySeek_UniqueBytes();
     if (ReplaySeek_Add(checkpoint_state.data, checkpoint_state.size, &info, &cursors)) return;
@@ -1735,7 +1741,7 @@ static void checkpoints_stop(int release)
     if (!release) return;
     ReplaySeek_Free();
     Memories_StateImageFree(&checkpoint_state);
-    checkpoint_mode_seen = checkpoints_cannot = 0;
+    checkpoint_mode_seen = checkpoints_cannot = checkpoint_failures = 0;
 }
 
 static void checkpoints_at_exit(void) { checkpoints_stop(1); }

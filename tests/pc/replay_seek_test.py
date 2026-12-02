@@ -11,8 +11,10 @@ What this holds, and no seek is in it (the seek is a later change):
      - one replay recorded from boot per code mod of tests/pc/replays/mod-*, with that fixture's mods and options on.
        The fixtures themselves are not played: they were recorded from a script (`C 1 1 jump duel ...`), and a player's
        replay never holds a C line (it is refused), so each mod's set is recorded again from boot with the pads of the
-       first duel (names_presses): the serializer holds the SPU and tells the mod its SAVE event at every checkpoint,
-       which is what the control is for, and the mod is on for the whole play.
+       first duel played on to a battle (gameplay_inputs.animated_battle_inputs: a spell, the CPU's summon and attack,
+       a summon and an attack of the player's, about 20,000 frames): the serializer holds the SPU and tells the mod its
+       SAVE event at every checkpoint, which is what the control is for, and the mod is on for the whole play, with
+       checkpoints taken in the duel.
      The same file with no variable, and with EVERY=0, takes none and ends as recorded too.
   2. What a checkpoint does and does not wait for: from boot the first is taken after the logos and the movie (mode byte
      not 0), they are VBlanks apart as asked, and never in the opening movie.
@@ -38,6 +40,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import player_replay_test as player  # noqa: E402  (its helpers: recording, running and checking replays)
 import yfm_control  # noqa: E402  (player put tools/pc on the path)
+from gameplay_inputs import animated_battle_inputs  # noqa: E402
 
 ROOT, EXE, SKIP = player.ROOT, player.EXE, player.SKIP
 FIXTURES = ROOT / "tests/pc/replays"
@@ -47,6 +50,7 @@ SUMMARY = re.compile(r"replay: checkpoints: (\d+) kept of (\d+) taken \((\d+) th
 TAKEN = re.compile(r"replay checkpoint (\d+): VBlank (\d+) frame (\d+) mode ([0-9a-f]{2}),")
 CHECKED = player.CHECKED
 DUEL = 3
+BATTLE_FRAMES = 20500   # animated_battle_inputs' last press is at frame 20,006
 
 
 class Play:
@@ -282,12 +286,15 @@ def main() -> int:
             assert (fixture / "recording.txt").read_text(encoding="utf-8").count("\nC ") >= 1, \
                 f"{fixture.name} no longer has a C line: play the fixture itself, packed with replay.py's packer"
             settings = {**player.SHIPPED_OFF, **mod_settings(fixture)}
-            file = player.record_from_boot_item(work, f"ck-{fixture.name}", settings, presses=player.names_presses(),
-                                                frames=player.NAMES_FRAMES)
+            file = player.record_from_boot_item(work, f"ck-{fixture.name}", settings, presses=animated_battle_inputs(),
+                                                frames=BATTLE_FRAMES)
             wanted = sorted(json.loads((fixture / "replay.json").read_text(encoding="utf-8"))["header"]["mods"])
             recorded = sorted(player.facts(player.recording_lines(file), "mods").get("mods", "").split())
             assert recorded == wanted, f"{fixture.name}: the replay was recorded with the mods {recorded}, the fixture's are {wanted}"
             on = gate(work, fixture.name, file, True)
+            in_duel = sum(1 for _, _, _, mode in on.points if mode & 0x1F == DUEL)
+            assert in_duel >= 100 and on.frames > BATTLE_FRAMES - 600, \
+                f"{fixture.name}: {in_duel} checkpoints in the duel over {on.frames} frames: the play did not reach the battle"
             # The mods were on in the play too, with the fixture's options (the replay turns them on for the viewer).
             played = player.facts(on.played, "mods", "mod-settings")
             assert sorted(played["mods"].split()) == wanted, f"{fixture.name}: the play ran with {played['mods']}, not {wanted}"
