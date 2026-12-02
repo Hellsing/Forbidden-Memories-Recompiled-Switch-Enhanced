@@ -364,7 +364,10 @@ int HERE(Platform_OpenFolder)(const char *path)
 }
 int HERE(Platform_OpenUrl)(const char *url) { return SDL_OpenURL(url) ? 0 : -1; }
 
-#ifndef SDL_PLATFORM_ANDROID
+/* Android and the Switch have no file dialog (the Switch has no window
+ * manager): the folder, modpack and replay pickers are left out, and the
+ * #else branches below no-op. */
+#if !defined(SDL_PLATFORM_ANDROID) && !defined(SDL_PLATFORM_SWITCH)
 /* The Mods window's Mods folder... (mods_window.c, ModsWindow_SetFolderPicker):
  * the system's folder dialog. It answers on a thread of its own, and the
  * window asks for the answer once per pump, so the game and the window go on
@@ -473,7 +476,7 @@ static int picked_zip(char *path, size_t size, char *why, size_t why_size)
     return 1;
 }
 #endif
-#ifndef SDL_PLATFORM_ANDROID
+#if !defined(SDL_PLATFORM_ANDROID) && !defined(SDL_PLATFORM_SWITCH)
 /* File > Play replay... (menu.c): the system's file dialog, from the
  * user folder's replays/, answered on its own thread as the zip one is. */
 static struct {
@@ -550,7 +553,7 @@ void HERE(Platform_OpenMods)(void)
 {
     sigset_t previous;
     ModsWindow_SetClipboard(mods_read_clipboard, mods_write_clipboard);
-#ifndef SDL_PLATFORM_ANDROID
+#if !defined(SDL_PLATFORM_ANDROID) && !defined(SDL_PLATFORM_SWITCH)
     ModsWindow_SetFolderPicker(pick_folder, picked_folder);
     ModsWindow_SetModpackPicker(pick_zip, picked_zip);
 #endif

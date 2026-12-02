@@ -137,6 +137,8 @@ static int translate(const SDL_Event *in, Shim_Event *out)
         out->wheel.which = in->wheel.which;
         out->wheel.x = in->wheel.preciseX;
         out->wheel.y = in->wheel.preciseY;
+        out->wheel.integer_x = in->wheel.x;
+        out->wheel.integer_y = in->wheel.y;
         out->wheel.direction = in->wheel.direction;
         out->wheel.mouse_x = (float)in->wheel.mouseX;
         out->wheel.mouse_y = (float)in->wheel.mouseY;
@@ -306,6 +308,7 @@ bool Shim_SetWindowFullscreenMode(SDL_Window *window, const Shim_DisplayMode *mo
     return 1;
 }
 bool Shim_SetWindowIcon(SDL_Window *window, SDL_Surface *icon) { (void)window; (void)icon; return 1; }
+bool Shim_SetWindowRelativeMouseMode(SDL_Window *window, bool relative) { (void)window; (void)relative; return 1; }
 bool Shim_RaiseWindow(SDL_Window *window) { (void)window; return 1; }
 
 bool Shim_GetWindowSafeArea(SDL_Window *window, SDL_Rect *rect)

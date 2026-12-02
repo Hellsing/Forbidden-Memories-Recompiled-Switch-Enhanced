@@ -1,0 +1,21 @@
+---
+description: Prepare and publish a Switch release
+---
+
+Use the `switch-release` skill for version `$ARGUMENTS` (for example
+`v0.3.0-switch.3`).
+
+1. Validate the version against the tag format and the upstream base. Check for
+   an existing tag; never reuse or move one.
+2. Run preflight, rules, unit tests, and the diff review.
+3. Build and package on macOS Apple Silicon or let the `macos-26` tag workflow do it.
+   Record the build ID and SHA-256.
+4. Inspect the ZIP: no disc, save, user file or `tmp/` content; paths relative;
+   `.nro` matches the standalone artifact.
+5. Tag and push only with explicit confirmation. Let CI create the draft.
+6. Console acceptance is mandatory before publishing. If it was not run, stop
+   and say so.
+7. After publishing, verify the public assets and checksums, then report the
+   release URL and what was tested on hardware.
+
+Do not publish a draft, move a tag, or claim a console test that did not happen.

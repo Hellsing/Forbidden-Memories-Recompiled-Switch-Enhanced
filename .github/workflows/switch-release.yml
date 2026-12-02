@@ -29,11 +29,18 @@ concurrency:
 
 jobs:
   # tools/pc/package_switch.py: the .nro on its own, and a ZIP to unpack onto
-  # the SD card's root. Built on macOS, where the pinned LLVM and the guest IR
-  # pass come from, with devkitPro's devkitA64, libnx and portlibs for linking.
+  # the SD card's root. The pinned LLVM 21 and the guest IR pass come from the
+  # host's toolchain (macos_toolchain.json, linux_toolchain.json), with
+  # devkitPro's devkitA64, libnx and portlibs for linking.
+  #
+  # A tag builds on macOS, the release authority (ADR 0002). A branch or pull
+  # request builds the same tree on ubuntu-24.04: GitHub's hosted macOS pool
+  # returned no runner at all on 2026-12-02 (jobs cancelled with zero steps
+  # after the 15-minute acquisition timeout, macos-15 and macos-26 alike), and
+  # Linux is the pool that is reliably available.
   build:
-    name: package (switch, macos-15)
-    runs-on: macos-15
+    name: package (switch)
+    runs-on: ${{ (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) && 'macos-26' || 'ubuntu-24.04' }}
     timeout-minutes: 90
     outputs:
       tag: ${{ steps.version.outputs.tag }}
@@ -66,18 +73,72 @@ jobs:
         with:
           path: |
             tmp/pc/llvm-macos
+            tmp/pc/llvm-linux
             tmp/pc/tools/macos
             tmp/pc/macos-deps
-          key: macos-arm64-llvm21.1.8-${{ hashFiles('tools/pc/macos_toolchain.json', 'tools/pc/macos_deps.py', 'tools/pc/dependency_archives.py', 'tools/pc/fetch_tools.py') }}
+          key: llvm21.1.8-${{ runner.os }}-${{ hashFiles('tools/pc/macos_toolchain.json', 'tools/pc/linux_toolchain.json', 'tools/pc/macos_deps.py', 'tools/pc/dependency_archives.py', 'tools/pc/fetch_tools.py') }}
+      - name: Prepare the devkitPro cache folder
+        if: runner.os == 'Linux'
+        run: sudo mkdir -p /opt/devkitpro && sudo chown "$USER" /opt/devkitpro
+      - uses: actions/cache@v4
+        if: runner.os == 'Linux'
+        with:
+          path: /opt/devkitpro
+          key: devkitpro-switch-v1
       - name: devkitPro (devkitA64, libnx, Switch portlibs)
+        if: runner.os == 'macOS'
         run: |
           curl -fsSL -o "$RUNNER_TEMP/devkitpro-pacman.pkg" https://github.com/devkitPro/pacman/releases/latest/download/devkitpro-pacman-installer.pkg
           sudo installer -pkg "$RUNNER_TEMP/devkitpro-pacman.pkg" -target /
           sudo /opt/devkitpro/pacman/bin/pacman -Sy --noconfirm --needed switch-dev switch-sdl2 switch-mesa switch-freetype switch-libpng switch-zlib switch-harfbuzz
           command -v pkg-config || brew install pkgconf
           echo "DEVKITPRO=/opt/devkitpro" >> "$GITHUB_ENV"
+      - name: devkitPro and LLVM's system libraries (devkitA64, libnx, portlibs)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config zlib1g-dev libzstd-dev libxml2-dev
+          if [ -f /opt/devkitpro/libnx/switch.specs ]; then
+            echo "devkitPro restored from cache"
+          else
+            wget -q -U dkp-apt -O "$RUNNER_TEMP/install-devkitpro-pacman" https://apt.devkitpro.org/install-devkitpro-pacman
+            chmod +x "$RUNNER_TEMP/install-devkitpro-pacman"
+            # The package's post-install sync has answered 403 from
+            # pkg.devkitpro.org on a runner; keep the unpacked pacman and retry.
+            sudo "$RUNNER_TEMP/install-devkitpro-pacman" || sudo dpkg --configure -a || true
+            # Cloudflare on that host rejects a generic User-Agent; devkitPro
+            # recommends wget with dkp-pacman (curl is patchy there).
+            sudo sed -i 's|^\[options\]|[options]\nXferCommand = /usr/bin/wget -U "dkp-pacman" --passive-ftp -c -O %o %u|' \
+              /opt/devkitpro/pacman/etc/pacman.conf
+            for attempt in 1 2 3 4 5 6 7 8; do
+              if sudo /opt/devkitpro/pacman/bin/pacman -Sy --noconfirm; then break; fi
+              if [ "$attempt" = 8 ]; then exit 1; fi
+              sleep 30
+            done
+            sudo /opt/devkitpro/pacman/bin/pacman -S --noconfirm --needed switch-dev switch-sdl2 switch-mesa switch-freetype switch-libpng switch-zlib switch-harfbuzz
+          fi
+          echo "DEVKITPRO=/opt/devkitpro" >> "$GITHUB_ENV"
       - name: Build the Switch homebrew without a disc
         run: MEMORIES_VERSION="$PACKAGE_VERSION" python tools/pc/build.py --target switch
+      - name: Keep the logs of a failed build
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: switch-build-logs
+          path: tmp/pc/switch/logs
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Show why the build failed
+        if: failure()
+        run: |
+          if [ -d tmp/pc/switch/logs ]; then
+            files=$(grep -l -i 'error' tmp/pc/switch/logs/*.log 2>/dev/null || true)
+            for log in $files; do
+              echo "::group::$log"
+              tail -n 40 "$log"
+              echo "::endgroup::"
+            done
+          fi
       - name: Package the .nro and the SD card archive
         run: python tools/pc/package_switch.py --version "$PACKAGE_VERSION"
       - name: Upload the Switch homebrew

@@ -107,6 +107,7 @@ typedef struct {
     SHIM_EVENT_HEADER;
     Uint32 which;
     float x, y;
+    Sint32 integer_x, integer_y;   /* whole notches, as SDL3's event */
     Uint32 direction;
     float mouse_x, mouse_y;
 } Shim_MouseWheelEvent;
@@ -168,6 +169,7 @@ bool Shim_SetWindowBordered(SDL_Window *window, bool bordered);
 bool Shim_SetWindowFullscreen(SDL_Window *window, bool fullscreen);
 bool Shim_SetWindowFullscreenMode(SDL_Window *window, const Shim_DisplayMode *mode);
 bool Shim_SetWindowIcon(SDL_Window *window, SDL_Surface *icon);
+bool Shim_SetWindowRelativeMouseMode(SDL_Window *window, bool relative);
 bool Shim_RaiseWindow(SDL_Window *window);
 bool Shim_GetWindowSafeArea(SDL_Window *window, SDL_Rect *rect);
 Shim_PropertiesID Shim_GetWindowProperties(SDL_Window *window);

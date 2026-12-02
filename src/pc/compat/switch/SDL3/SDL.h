@@ -58,6 +58,16 @@
 #define SDL_EVENT_FINGER_MOTION SHIM_EVENT_FINGER_MOTION
 #define SDL_EVENT_FINGER_CANCELED SHIM_EVENT_FINGER_CANCELED
 #define SDL_EVENT_RENDER_DEVICE_RESET SHIM_EVENT_RENDER_DEVICE_RESET
+#define SDL_EVENT_TEXT_EDITING SHIM_EVENT_TEXT_EDITING
+#define SDL_EVENT_GAMEPAD_AXIS_MOTION SHIM_EVENT_GAMEPAD_AXIS_MOTION
+#define SDL_EVENT_GAMEPAD_BUTTON_UP SHIM_EVENT_GAMEPAD_BUTTON_UP
+/* Raw joystick events are SDL2's own, not the shim's. */
+#define SDL_EVENT_JOYSTICK_AXIS_MOTION SDL_JOYAXISMOTION
+#define SDL_EVENT_JOYSTICK_BUTTON_UP SDL_JOYBUTTONUP
+/* No touchpad or sensor events on the Switch: an empty SDL_FlushEvents range
+ * (min > max), as there is nothing to flush. */
+#define SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN 0x7F0
+#define SDL_EVENT_GAMEPAD_SENSOR_UPDATE 0x7EF
 
 #define SDL_PollEvent Shim_PollEvent
 #define SDL_PushEvent Shim_PushEvent
@@ -89,6 +99,7 @@
 #define SDL_SetWindowFullscreen Shim_SetWindowFullscreen
 #define SDL_SetWindowFullscreenMode Shim_SetWindowFullscreenMode
 #define SDL_SetWindowIcon Shim_SetWindowIcon
+#define SDL_SetWindowRelativeMouseMode Shim_SetWindowRelativeMouseMode
 #define SDL_RaiseWindow Shim_RaiseWindow
 #define SDL_GetWindowSafeArea Shim_GetWindowSafeArea
 #define SDL_GetWindowProperties Shim_GetWindowProperties
@@ -211,9 +222,17 @@
 #define SDL_KMOD_ALT KMOD_ALT
 #define SDL_KMOD_LALT KMOD_LALT
 #define SDL_KMOD_GUI KMOD_GUI
+#define SDLK_A SDLK_a
+#define SDLK_C SDLK_c
+#define SDLK_D SDLK_d
+#define SDLK_E SDLK_e
+#define SDLK_F SDLK_f
 #define SDLK_M SDLK_m
 #define SDLK_P SDLK_p
+#define SDLK_Q SDLK_q
 #define SDLK_S SDLK_s
+#define SDLK_V SDLK_v
+#define SDLK_W SDLK_w
 #define SDLK_X SDLK_x
 #define SDL_SCANCODE_COUNT SDL_NUM_SCANCODES
 #define SDL_GetKeyboardState(count) ((const bool *)(SDL_GetKeyboardState)(count))
@@ -222,6 +241,7 @@
 
 /* --- the rest ----------------------------------------------------------------- */
 #define SDL_SetAtomicInt SDL_AtomicSet
+#define SDL_AddAtomicInt SDL_AtomicAdd
 #define SDL_GetAtomicInt SDL_AtomicGet
 #define SDL_ShowSimpleMessageBox Shim_ShowSimpleMessageBox
 #define SDL_ShowMessageBox Shim_ShowMessageBox
