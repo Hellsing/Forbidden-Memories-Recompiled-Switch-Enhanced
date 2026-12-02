@@ -165,7 +165,8 @@ NOT_LENT_TO_MODS = {"SoftGpu_VramRaw", "SoftGpu_SettleObserver", "SoftGpu_SetDef
                     "StatePages_Add", "StatePages_Release", "StatePages_Assemble", "StateImage_Size",
                     "StateImage_Pages", "StatePages_UniqueBytes", "StatePages_OverheadBytes",
                     "StatePages_Images", "StatePages_Dropped", "StatePages_SetAllocator", "StatePages_AssembleInto",
-                    "Memories_StateNoteGap", "Memories_NativeStateLastTimes"}
+                    "Memories_StateNoteGap", "Memories_NativeStateLastTimes",
+                    "Memories_StateMemoryOpen", "Memories_StateMemoryFailed", "Memories_StateGapRestart"}
 MODULE_CONFIG = {"overworld": "overworld_before_coup"}
 GATED_MODULES = {"duel_effects", "credits"} | {name for name, _, _, _ in MODEL_MODULES}
 # The modules that have no retail ELF or function list in config/slus_01411.

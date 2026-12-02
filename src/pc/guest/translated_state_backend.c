@@ -445,7 +445,10 @@ refused:
 int Memories_NativeStateLoadFromMemory(const MemoriesStateImage *in, char *why, size_t size)
 {
     uint8_t *image;
-    if (!in || !in->data) return -1;
+    if (!in || !in->data) {
+        if (why && size) snprintf(why, size, "there is no state in memory to load");
+        return -1;
+    }
     if (!boundary()) return -2;
     image = in->size >= 16 ? malloc(in->size) : NULL;
     if (!image) {
@@ -454,7 +457,7 @@ int Memories_NativeStateLoadFromMemory(const MemoriesStateImage *in, char *why, 
     }
     memcpy(image, in->data, in->size);
     Memories_NativeSymbolsClear();
-    return load_image(image, in->size, "the state in memory", 0, why, size);
+    return load_image(image, in->size, "the state in memory", -1, why, size);
 }
 /* The checks and the switch to apply(). `image` (malloc'd) is owned from here:
  * freed when refused, by apply() when taken. `path` only names it. */
@@ -555,8 +558,9 @@ static int load_image(uint8_t *image, size_t length, const char *path, int slot,
         fprintf(stderr, "memories-pc: ARM64 state from another build: carried over by its symbol table\n");
     }
     pending_image = image;
+    Memories_StateGapRestart();
     pending_size = state.image_size;
-    if (slot) last_slot = slot;
+    if (slot >= 0) last_slot = slot; /* a file's (0 for one that is no slot's), not a state in memory's */
     checks_time = (unsigned)(now_us() - load_began);
     fprintf(stderr, "memories-pc: ARM64 state loading: %s\n", path);
     Memories_Arm64Restore(&service, 2);

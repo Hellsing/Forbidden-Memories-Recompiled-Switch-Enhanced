@@ -399,6 +399,7 @@ static void load_memory(unsigned slot)
 {
     char error[160];
     const size_t size = StateImage_Size(memory_slots[slot]);
+    StateImage *const before = memory_last;
     if (!memory_slots[slot]) {
         snprintf(error, sizeof(error), "memory slot %u is empty", slot);
         send_error(error);
@@ -418,6 +419,7 @@ static void load_memory(unsigned slot)
     }
     Platform_ControlHold(1);
     owed = 0;
+    memory_last = before; /* refused: the game goes on from the state it was in */
     send_error(error);
 }
 

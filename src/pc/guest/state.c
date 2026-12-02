@@ -967,6 +967,7 @@ static int load_image(uint8_t *image, size_t length, const char *path)
         return -1;
     }
     pending_image = image;
+    Memories_StateGapRestart();
     pending_size = length;
     checks_time = now_us() - load_began;
     /* Leave the game stack; the service context applies the state. */
@@ -1058,7 +1059,10 @@ int Memories_StateLoadFromMemory(const MemoriesStateImage *in, char *why, size_t
 {
     uint8_t *image;
     int result;
-    if (!in || !in->data) return -1;
+    if (!in || !in->data) {
+        if (why && why_size) snprintf(why, why_size, "there is no state in memory to load");
+        return -1;
+    }
     if (!from_game_code()) return -2;
     snprintf(why, why_size, "the state was not loaded (the reason is in the log)");
     refusal = why;

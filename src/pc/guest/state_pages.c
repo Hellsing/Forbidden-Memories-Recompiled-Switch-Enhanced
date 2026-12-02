@@ -189,7 +189,7 @@ size_t StatePages_Assemble(const StateImage *image, uint8_t *out, size_t capacit
 {
     size_t at = 0, i, j;
     if (!image || (image->size && !out) || capacity < image->size) return 0;
-    memcpy(out, image->head, image->head_size);
+    if (image->head_size) memcpy(out, image->head, image->head_size);
     at = image->head_size;
     for (i = 0; i < image->chunk_count; i++) {
         const Chunk *chunk = &image->chunks[i];

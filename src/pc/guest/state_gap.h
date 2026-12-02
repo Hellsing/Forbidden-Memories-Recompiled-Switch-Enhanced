@@ -7,4 +7,8 @@
  * may have to run from the checkpoint before it, whatever the interval
  * between checkpoints (notes/pc-build.md, "States in memory"). */
 void Memories_StateNoteGap(unsigned mode);
+/* A state is being loaded: the next state point is the state's, and the
+ * VBlanks between it and the one before the load are no gap (a seek forward
+ * would otherwise be the longest). */
+void Memories_StateGapRestart(void);
 #endif

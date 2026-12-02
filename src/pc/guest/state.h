@@ -46,8 +46,12 @@ int Memories_StateLoading(const MemoriesState *state);
 
 /* A whole state in memory (the sink of Memories_StateSaveToMemory, the source
  * of Memories_StateLoadFromMemory): the bytes a state file holds. The holder
- * owns `data` (malloc'd); an image passed to a save again keeps its buffer,
- * which saves the allocation of the next one. */
+ * owns `data`, but only the save, StatePages_AssembleInto and
+ * Memories_StateImageFree allocate, grow or free it: on arm64 those units use
+ * the host's heap and every other one the guest's, so a buffer from another
+ * malloc, or one passed to another free, would be the wrong heap's. An image
+ * passed to a save again keeps its buffer, which saves the allocation of the
+ * next one. */
 typedef struct MemoriesStateImage {
     uint8_t *data;
     size_t size;     /* the state's bytes */

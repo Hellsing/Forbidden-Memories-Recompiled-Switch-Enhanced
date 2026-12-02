@@ -151,11 +151,12 @@ int main(void)
             Memories_StateImageFree(NULL);
         }
         {
-            /* a growth the system cannot give: half the address space */
+            /* a write whose end is past the address space: refused before any allocation (a real
+             * one of half the address space would abort under AddressSanitizer, CI's sanitizers job) */
             MemoriesStateMemory small;
             Memories_StateMemoryOpen(&small, NULL, 0);
             Memories_StateWrite(&small.state, zero, 4);
-            Memories_StateWrite(&small.state, zero, SIZE_MAX / 2);
+            Memories_StateWrite(&small.state, zero, SIZE_MAX - 2);
             assert(small.failed && small.used == 4);
             free(small.buffer);
         }
