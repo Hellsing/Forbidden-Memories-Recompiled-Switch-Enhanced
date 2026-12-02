@@ -77,6 +77,14 @@ jobs:
             tmp/pc/tools/macos
             tmp/pc/macos-deps
           key: llvm21.1.8-${{ runner.os }}-${{ hashFiles('tools/pc/macos_toolchain.json', 'tools/pc/linux_toolchain.json', 'tools/pc/macos_deps.py', 'tools/pc/dependency_archives.py', 'tools/pc/fetch_tools.py') }}
+      - name: Prepare the devkitPro cache folder
+        if: runner.os == 'Linux'
+        run: sudo mkdir -p /opt/devkitpro && sudo chown "$USER" /opt/devkitpro
+      - uses: actions/cache@v4
+        if: runner.os == 'Linux'
+        with:
+          path: /opt/devkitpro
+          key: devkitpro-switch-v1
       - name: devkitPro (devkitA64, libnx, Switch portlibs)
         if: runner.os == 'macOS'
         run: |
@@ -90,21 +98,25 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config zlib1g-dev libzstd-dev libxml2-dev
-          wget -q -U dkp-apt -O "$RUNNER_TEMP/install-devkitpro-pacman" https://apt.devkitpro.org/install-devkitpro-pacman
-          chmod +x "$RUNNER_TEMP/install-devkitpro-pacman"
-          # The package's post-install sync has answered 403 from
-          # pkg.devkitpro.org on a runner; keep the unpacked pacman and retry.
-          sudo "$RUNNER_TEMP/install-devkitpro-pacman" || sudo dpkg --configure -a || true
-          # Cloudflare on that host rejects a generic User-Agent, so fetch
-          # the databases with the one the apt repository accepts.
-          sudo sed -i 's|^\[options\]|[options]\nXferCommand = /usr/bin/curl -L -f -A dkp-apt -o %o %u|' \
-            /opt/devkitpro/pacman/etc/pacman.conf
-          for attempt in 1 2 3 4 5 6 7 8; do
-            if sudo /opt/devkitpro/pacman/bin/pacman -Sy --noconfirm; then break; fi
-            if [ "$attempt" = 8 ]; then exit 1; fi
-            sleep 30
-          done
-          sudo /opt/devkitpro/pacman/bin/pacman -S --noconfirm --needed switch-dev switch-sdl2 switch-mesa switch-freetype switch-libpng switch-zlib switch-harfbuzz
+          if [ -f /opt/devkitpro/libnx/switch.specs ]; then
+            echo "devkitPro restored from cache"
+          else
+            wget -q -U dkp-apt -O "$RUNNER_TEMP/install-devkitpro-pacman" https://apt.devkitpro.org/install-devkitpro-pacman
+            chmod +x "$RUNNER_TEMP/install-devkitpro-pacman"
+            # The package's post-install sync has answered 403 from
+            # pkg.devkitpro.org on a runner; keep the unpacked pacman and retry.
+            sudo "$RUNNER_TEMP/install-devkitpro-pacman" || sudo dpkg --configure -a || true
+            # Cloudflare on that host rejects a generic User-Agent, so fetch
+            # the databases with the one the apt repository accepts.
+            sudo sed -i 's|^\[options\]|[options]\nXferCommand = /usr/bin/curl -L -f -A dkp-apt -o %o %u|' \
+              /opt/devkitpro/pacman/etc/pacman.conf
+            for attempt in 1 2 3 4 5 6 7 8; do
+              if sudo /opt/devkitpro/pacman/bin/pacman -Sy --noconfirm; then break; fi
+              if [ "$attempt" = 8 ]; then exit 1; fi
+              sleep 30
+            done
+            sudo /opt/devkitpro/pacman/bin/pacman -S --noconfirm --needed switch-dev switch-sdl2 switch-mesa switch-freetype switch-libpng switch-zlib switch-harfbuzz
+          fi
           echo "DEVKITPRO=/opt/devkitpro" >> "$GITHUB_ENV"
       - name: Build the Switch homebrew without a disc
         run: MEMORIES_VERSION="$PACKAGE_VERSION" python tools/pc/build.py --target switch
