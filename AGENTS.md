@@ -110,7 +110,7 @@ There are four environments. They are not interchangeable.
 | Windows workstation (this checkout) | Docs, rules, Python tooling, static review, git work | Authoritative Switch build, console run | Analysis only |
 | `macos-15` GitHub runner | Pinned LLVM 21 + guest IR pass, devkitA64/libnx, package `.nro`/ZIP | Real console behavior | Build authority |
 | Switch 1 + Atmosphère | Boot, memory layout, input, rendering, saves, performance | Reproducible clean build | Acceptance authority |
-| `ubuntu-24.04` runner | Rules checks, portable CMake tests, upstream matching build | Switch package | Regression authority |
+| `ubuntu-24.04` runner | Rules checks, portable CMake tests | Switch package; upstream matching workflows are disabled on this fork | Regression authority for portable tests |
 
 ### Commands
 
@@ -146,7 +146,7 @@ rest `NOT PERFORMED`, and writes a JSON report under `.ecc/reports/`.
 | Native port C | Relevant `tests/pc/` target passes; CI build passes |
 | Upstream merge | Clean merge, `macos-15` build, console smoke, new `-switch.N` tag |
 | Release | Console acceptance, SHA-256, draft release notes, upgrade-over-old test |
-| Matching/decomp | Clean `make match` reaches the retail SHA-256; no generated edits |
+| Matching/decomp | Clean `make match` reaches the retail SHA-256 on the upstream tree or a local private-disc run; this fork's matching workflows are disabled |
 
 Never write "tested" or "works" without naming the environment and the command.
 Never turn a missing check into a pass.

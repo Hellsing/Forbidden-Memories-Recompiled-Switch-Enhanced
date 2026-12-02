@@ -8,7 +8,12 @@ claim must name one.
 | Windows workstation | Rules, docs, Python tooling, static review, git state | Switch build, console behavior |
 | `macos-15` GitHub runner | Pinned LLVM 21 + guest IR pass, devkitA64/libnx, `.nro` and ZIP | Real hardware behavior |
 | Switch 1 + Atmosphère | Boot, memory layout, input, rendering, saves, performance | Clean reproducible build |
-| `ubuntu-24.04` runner | Rules, portable CMake tests, upstream matching build | Switch package |
+| `ubuntu-24.04` runner | Rules, portable CMake tests | Switch package; matching CI is disabled here |
+
+Upstream's `matching-build.yml`, `pc-build.yml`, `overlay-build.yml`,
+`metadata.yml` and `pc-release.yml` are disabled on this fork. A change to
+matching code is upstream work: verify it in the upstream tree or with a local
+private-disc `make match`, and say which one you used.
 
 ## Commands by phase
 
@@ -26,6 +31,10 @@ python -m unittest discover -s tools/agent/tests
 cmake -S . -B tmp/pc/cmake-test -DBUILD_TESTING=ON
 cmake --build tmp/pc/cmake-test
 ctest --test-dir tmp/pc/cmake-test --output-on-failure
+
+# Native smoke gate, with the retail disc and the pinned 32-bit toolchain.
+# This is the upstream tree's gate, not a Switch gate.
+make check-pc
 
 # 4. Switch build (macOS Apple Silicon)
 MEMORIES_VERSION=vX.Y.Z-switch.N python3 tools/pc/build.py --target switch
