@@ -171,12 +171,15 @@ int main(void)
     assert(Panel_Shown() == PANEL_CONTROLS);
 
     /* A key puts the keyboard's hints back (ControlsWindow_Pad(0)); the pad
-     * sets them again. */
+     * sets them again. The key is let go as the pump's key-up would, so the
+     * runtime is neutral and its gate can open after the panel closes. */
     {
         MenuEvent key = {0};
         key.type = MENU_EVENT_KEY_DOWN;
         Panel_Key(&key, CTRL_KEY_TAB, 0, 0);
         assert(controls_pad_mode == 0);
+        key.type = MENU_EVENT_KEY_UP;
+        Panel_Key(&key, CTRL_KEY_TAB, 0, 0);
         assert(Panel_Pad(CTRL_DEST_R1) == 1);
         assert(controls_pad_mode == 1);
     }
