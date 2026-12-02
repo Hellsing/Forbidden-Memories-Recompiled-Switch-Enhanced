@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
 ROOT = Path(__file__).resolve().parents[2]
-UPSTREAM_URL = "https://github.com/Unchiga/Yu-Gi-Oh-Forbidden-Memories-Recompiled.git"
+UPSTREAM_URL = "https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled.git"
 
 CONFIG: Dict[str, str] = {
     "core.hooksPath": ".githooks",

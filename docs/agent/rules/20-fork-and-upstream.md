@@ -7,8 +7,8 @@
 
 | Remote | URL | Role |
 | --- | --- | --- |
-| `origin` | `hitaloose/Yu-Gi-Oh-Forbidden-Memories-Recompiled` | This fork; push here |
-| `upstream` | `Unchiga/Yu-Gi-Oh-Forbidden-Memories-Recompiled` | Read-only; fetch tags |
+| `origin` | `Hellsing/Yu-Gi-Oh-Forbidden-Memories-Recompiled` | This fork; push here |
+| `upstream` | `krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled` | Read-only; fetch tags |
 
 Translate the notes' commands accordingly:
 

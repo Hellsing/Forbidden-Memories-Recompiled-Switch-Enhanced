@@ -163,15 +163,17 @@ def run(args: argparse.Namespace) -> int:
         report.add("PASS", "clone config", "skipped in CI")
         build_ready, build_detail = False, "CI checkout is not a macOS build host"
     else:
+        # GitHub resolves the fork's and the upstream's old names, but the
+        # clone is configured with the current ones (74ea457fb, 4b3c50a43).
         check_remote(
             report,
             "origin",
-            "hitaloose/Yu-Gi-Oh-Forbidden-Memories-Recompiled",
+            "Hellsing/Yu-Gi-Oh-Forbidden-Memories-Recompiled",
         )
         check_remote(
             report,
             "upstream",
-            "Unchiga/Yu-Gi-Oh-Forbidden-Memories-Recompiled",
+            "krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled",
         )
         check_config(report)
         build_ready, build_detail = check_platform(report)

@@ -111,7 +111,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         by_base.setdefault(switch.version, []).append(switch)
 
     released = sorted(by_base.get(latest.version, []), key=lambda item: item.build)
-    print("Upstream (Unchiga): latest stable %s" % latest.tag)
+    print("Upstream (krystalgamer): latest stable %s" % latest.tag)
     if released:
         print("Fork: %s (base %s)" % (released[-1].tag, latest.tag))
         print("Status: UP TO DATE for the latest upstream release")

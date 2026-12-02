@@ -460,7 +460,9 @@ def check_workflows(report: Report) -> None:
         text = sync.read_text(encoding="utf-8", errors="ignore")
         if "merge.ours.driver true" not in text:
             problems.append("switch-sync-upstream.yml does not set merge.ours.driver")
-        if "UPSTREAM: Unchiga/" not in text:
+        # The upstream was renamed from Unchiga/ to krystalgamer/; the
+        # workflow names the current repository (74ea457fb).
+        if "UPSTREAM: krystalgamer/" not in text:
             problems.append("switch-sync-upstream.yml does not point at the upstream")
 
     release = workflow_dir / "switch-release.yml"
