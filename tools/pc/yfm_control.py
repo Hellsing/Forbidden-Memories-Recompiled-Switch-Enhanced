@@ -59,6 +59,10 @@ else:
 # Variables every game this client starts gets, before a Game's own env:
 # replay.py play/run --env sets them for a scripted replay's games.
 EXTRA_ENV: dict[str, str] = {}
+# Game.save and Game.load keep the state in the game's memory (savemem and
+# loadmem, eight slots, one a name) instead of a file: replay.py play/run
+# --memory sets it, to run a scenario's saves and loads through that path.
+MEMORY_STATES = False
 ADDRESSES = layout.path("config/pc/guest_addresses.txt")
 
 # PS1 digital pad bits, active high (src/pc/platform/platform.h, Platform_Pad).
@@ -710,8 +714,23 @@ class Game:
     def u32(self, where: int | str, offset: int = 0) -> int:
         return struct.unpack("<I", self.peek(where, 4, offset))[0]
 
+    def memory_slot(self, path: Path | str) -> int:
+        """The memory slot (0 to 7) a state's name keeps it in, in memory mode."""
+        slots = self.__dict__.setdefault("_memory_slots", {})
+        name = str(path)
+        if name not in slots:
+            if len(slots) >= 8:
+                raise ControlError(f"memory states: more than 8 names ({name!r} after {', '.join(slots)})")
+            slots[name] = len(slots)
+        return slots[name]
+
     def save(self, path: Path | str) -> Path:
-        """A save state, here (relative paths go in the run's folder)."""
+        """A save state, here (relative paths go in the run's folder). In
+        memory mode (MEMORY_STATES) it is kept in the game's memory, in the slot
+        the name has."""
+        if MEMORY_STATES:
+            self.command(f"savemem {self.memory_slot(path)}")
+            return self.out / path
         path = self.out / path
         path.parent.mkdir(parents=True, exist_ok=True)
         self.command(f"save {path}")
@@ -719,6 +738,8 @@ class Game:
 
     def load(self, path: Path | str) -> dict[str, int]:
         """Resume a save state; the game stops again one frame into it."""
+        if MEMORY_STATES:
+            return self._stopped(self.command(f"loadmem {self.memory_slot(path)}"))
         return self._stopped(self.command(f"load {self.out / path}"))
 
     # The game's state, as data.

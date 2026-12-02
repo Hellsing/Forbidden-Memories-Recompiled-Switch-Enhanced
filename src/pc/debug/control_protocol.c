@@ -161,6 +161,12 @@ int ControlProtocol_Parse(char *line, ControlCommand *command, uint8_t *data, ch
             snprintf(error, error_size, "usage: %s PATH", name);
             return -1;
         }
+    } else if (!strcmp(name, "savemem") || !strcmp(name, "loadmem")) {
+        command->kind = name[0] == 's' ? CONTROL_SAVEMEM : CONTROL_LOADMEM;
+        if (number(word(&cursor), 0, &command->count) || command->count >= CONTROL_MEMORY_SLOTS || !at_end(&cursor)) {
+            snprintf(error, error_size, "usage: %s SLOT (SLOT is decimal, 0 to %u)", name, CONTROL_MEMORY_SLOTS - 1);
+            return -1;
+        }
     } else if (!strcmp(name, "record")) {
         command->kind = CONTROL_RECORD;
         command->path = rest(&cursor);

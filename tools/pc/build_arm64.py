@@ -59,6 +59,12 @@ HOST_HEAP_UNITS = {
     "src/pc/mods/json.c",
     "src/pc/mods/overlap.c",
     "src/pc/cards/fusion_table.c",
+    # States kept in memory (a replay's checkpoints): the sink a state is
+    # written into and the pages cut from it. They are the player's own copies
+    # of what a state holds, and a block of the guest heap would be in every
+    # state itself.
+    "src/pc/guest/state_io.c",
+    "src/pc/guest/state_pages.c",
 }
 
 

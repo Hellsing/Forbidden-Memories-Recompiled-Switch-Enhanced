@@ -215,6 +215,7 @@ if(BUILD_TESTING)
     add_executable(memories_entry_layout_test tests/pc/entry_layout_test.c src/pc/text/entry_layout.c)
     add_executable(memories_state_remap_test tests/pc/state_remap_test.c src/pc/guest/state_remap.c)
     add_executable(memories_state_io_test tests/pc/state_io_test.c src/pc/guest/state_io.c)
+    add_executable(memories_state_pages_test tests/pc/state_pages_test.c src/pc/guest/state_pages.c)
     add_executable(memories_translated_state_symbols_test tests/pc/translated_state_symbols_test.c
                    src/pc/guest/translated_state_symbols.c)
     add_executable(memories_control_protocol_test tests/pc/control_protocol_test.c src/pc/debug/control_protocol.c)
@@ -228,7 +229,7 @@ if(BUILD_TESTING)
         target_link_libraries(memories_symbols_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
     foreach(target memories_deck_shop_test memories_entry_layout_test memories_state_remap_test
-            memories_state_io_test memories_control_protocol_test memories_control_net_test memories_symbols_test
+            memories_state_io_test memories_state_pages_test memories_control_protocol_test memories_control_net_test memories_symbols_test
             memories_translated_state_symbols_test memories_dead_stack_test)
         target_include_directories(${target} PRIVATE src)
         if(NOT MSVC)
@@ -243,6 +244,7 @@ if(BUILD_TESTING)
     add_test(NAME pc_entry_layout COMMAND memories_entry_layout_test)
     add_test(NAME pc_state_remap COMMAND memories_state_remap_test)
     add_test(NAME pc_state_io COMMAND memories_state_io_test)
+    add_test(NAME pc_state_pages COMMAND memories_state_pages_test)
     # Save states across translated builds: carried right or refused.
     add_test(NAME pc_translated_state_symbols COMMAND memories_translated_state_symbols_test)
     add_test(NAME pc_control_protocol COMMAND memories_control_protocol_test)

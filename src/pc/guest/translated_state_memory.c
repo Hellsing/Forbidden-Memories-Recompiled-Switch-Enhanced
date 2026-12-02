@@ -76,7 +76,7 @@ int Memories_NativeMemorySave(MemoriesState *state)
     saved[count - 1] = (SavedRegion){(uintptr_t)GuestRuntime_Memory(), sizeof(MemoriesMemory), REGIONS_FORMAT, 0x80000000u, 0};
     Memories_StateChunk(state, "arm64-regions", fields, field_count);
     free(fields); free(saved);
-    return ferror(state->file) ? -1 : 0;
+    return (state->file ? ferror(state->file) != 0 : Memories_StateMemoryFailed(state)) ? -1 : 0;
 }
 void Memories_NativeMemoryFree(MemoriesNativeMemoryState *pending)
 {

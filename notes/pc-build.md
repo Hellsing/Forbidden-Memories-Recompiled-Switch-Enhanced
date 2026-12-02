@@ -1712,6 +1712,52 @@ stays in settings.h, retired, so mods keep their setting numbers; a
 `rewind=` line left in `settings.txt` does nothing (it is kept in the file as
 an unknown line). `serialize` still writes the stack chunk last.
 
+### States in memory (replay seek, #523 part 3)
+
+A replay's seek (notes/replays.md) takes save states into memory, not files:
+`Memories_StateSaveToMemory` and `Memories_StateLoadFromMemory` (state.h)
+run the same `serialize` and `apply` as `save` and `load`, with the same
+checks, through a memory sink in `Memories_StateWrite` (state_io.c). Only at
+a state point (-2 otherwise), and a tower mod's ban is not asked: no hotkey
+reaches these. `state_pages.c` cuts each image into 4 KiB pages per chunk;
+a page equal to the one at the same place of the image before is kept once
+(refcounted), and an image is put back together into one buffer to load. An
+allocation that fails drops that image and says so; nothing crashes. The
+control channel's `savemem` and `loadmem` (notes/agent-control.md) are the
+way in for agents and tests.
+
+Measured on 2026-12-02 (i7-8700K, headless, below-normal priority; medians
+of 8 saves and 9 loads; the places reached with `yfm_control`):
+
+| | title | map | duel | 3D battle |
+|---|---|---|---|---|
+| serialize, i686 / x64 (ms) | 0.88 / 0.75 | 1.42 / 0.67 | 1.29 / 0.64 | 1.08 / 0.75 |
+| apply with its checks, i686 / x64 (ms) | 1.69 / 1.14 | 2.36 / 1.18 | 2.56 / 1.05 | 1.73 / 1.13 |
+| cut into pages, i686 / x64 (ms) | 2.57 / 0.92 | 3.58 / 0.86 | 2.87 / 0.81 | 2.65 / 0.97 |
+| pages unchanged after 5 s / 10 s | 83% / 83% | 98% / 99% | 98% / 97% | 90% / 90% |
+| new bytes after 10 s | 1.34 MB | 43 KB | 186 KB | 740 KB |
+| uncapped fps, i686 / x64 | 3057 / 3351 | 344 / 416 | 821 / 900 | 814 / 922 |
+
+- **Size:** 8,001,033 bytes raw on Windows i686 (1,985 pages) and
+  8,009,153 on x64 (1,987 pages); the title's image is 32 bytes longer.
+  The A22 (arm64) is not measured yet: that comes with the Android PR.
+- **Gaps between state points:** the longest is 5 VBlanks, in the opening
+  (VBlank 623). Measured by stepping one VBlank at a time and saving at each
+  stop (opening 900 stops, deck build screen 500, duel 900, animated 3D
+  battle 900: 5, 1, 1 and 2 VBlanks at most) and with `MEMORIES_TRACE=state`
+  over the full-duel, first-duel, build-deck-add, credits, dark-hole and
+  menus replays (5 at most). A seek runs at most that far past a checkpoint
+  before it can stop; the checkpoint interval, not the gaps, sizes it.
+- **Memory, 32-bit:** with the x64-data-mods fixture's mods in a duel the
+  game holds 147 MB private. Eight images saved one after another took
+  8.4 MB (the first 8.03 MB, then 50-58 KB each): 174 MB private after a
+  load, with 1,270 MB as the largest free block of the address space. A
+  128 MiB budget, extrapolated, puts it near 300 MB: it fits.
+- **What it means for a seek:** a checkpoint costs about 3.5-5 ms on the
+  game's thread on i686 (serialize and cut) and under 2 ms on x64; one every
+  10 s of play is under 0.1% of the time. Sharing pays: on the map and in a
+  duel a checkpoint 10 s on adds 40-190 KB, not 8 MB.
+
 ### Cheats
 
 **Game > Cheats** (`src/pc/debug/cheats.c`). Every row is off, or at the

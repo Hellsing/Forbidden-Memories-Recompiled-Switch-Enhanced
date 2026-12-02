@@ -158,7 +158,15 @@ NOT_LENT_TO_MODS = {"SoftGpu_VramRaw", "SoftGpu_SettleObserver", "SoftGpu_SetDef
                     "ReplayFile_SnapshotModData", "ReplayFile_DropModDataSnapshots", "ReplayFile_AddModData",
                     "ReplayFile_ModDataLine", "ReplayFile_ModDataWord", "ReplayFile_ModDataStatus",
                     "ReplayFile_UnpackModData", "Mods_ReplayDataOptOut", "Mods_ReplayDataReadCount", "Mods_ReplayDataReadAt",
-                    "Mods_ReplayDataReadOverflow", "Mods_ReplayDataNoteOpen", "Mods_ReplayDataHook"}
+                    "Mods_ReplayDataReadOverflow", "Mods_ReplayDataNoteOpen", "Mods_ReplayDataHook",
+                    "Memories_StateSaveToMemory", "Memories_StateLoadFromMemory", "Memories_StateImageFree",
+                    "Memories_StateLastTimes", "Memories_NativeStateSaveToMemory",
+                    "Memories_NativeStateLoadFromMemory", "StatePages_Create", "StatePages_Destroy",
+                    "StatePages_Add", "StatePages_Release", "StatePages_Assemble", "StateImage_Size",
+                    "StateImage_Pages", "StatePages_UniqueBytes", "StatePages_OverheadBytes",
+                    "StatePages_Images", "StatePages_Dropped", "StatePages_SetAllocator", "StatePages_AssembleInto",
+                    "Memories_StateNoteGap", "Memories_NativeStateLastTimes",
+                    "Memories_StateMemoryOpen", "Memories_StateMemoryFailed", "Memories_StateGapRestart"}
 MODULE_CONFIG = {"overworld": "overworld_before_coup"}
 GATED_MODULES = {"duel_effects", "credits"} | {name for name, _, _, _ in MODEL_MODULES}
 # The modules that have no retail ELF or function list in config/slus_01411.
