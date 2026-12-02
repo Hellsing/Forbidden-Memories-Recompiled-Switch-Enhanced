@@ -66,6 +66,10 @@ Blocked by:    macOS build + console smoke
   reason.
 - A skipped test is `NOT PERFORMED`, never `PASS`.
 - If the diff includes generated or retail files, stop and remove them.
+- Verification ends in a commit. After the report, commit the intended changes
+  with `Why/How/Verify` and confirm `git status --short` is empty; an
+  uncommitted handover is incomplete unless the user asked for a review-only
+  diff or a no-commit checkpoint.
 - After an upstream merge, phases 4 and 5 are mandatory before tagging.
 - After a release, verify the published assets, not the local `dist/`.
 

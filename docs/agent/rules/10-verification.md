@@ -66,6 +66,20 @@ Rules:
 - A warning is an accepted risk or a failure; it is never a pass.
 - Do not run a destructive or environment-inappropriate command to fill a row.
 
+## Done means committed
+
+Verification is not the handover. After the checks pass, commit the intended
+change with its evidence (`AGENTS.md` §5.5), then confirm:
+
+```sh
+git status --short     # empty
+git log -1 --oneline   # the commit you name in the report
+```
+
+An uncommitted handover is incomplete unless the user explicitly asked for a
+review-only diff or a no-commit checkpoint; say which. A `NOT PERFORMED` phase
+is recorded in the commit body, not hidden by skipping the commit.
+
 ## Definition of done by change type
 
 | Change | Must pass | Must state |

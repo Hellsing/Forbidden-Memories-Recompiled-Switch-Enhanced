@@ -220,6 +220,13 @@ Types: `feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `perf`, `ci`,
 One logical change per commit. Checkpoint commits are allowed while iterating;
 squash only after the evidence is copied into the PR body or final commit.
 
+**Done means committed.** A task that changes the tree is not finished until
+the intended change is committed on the working branch and `git status --short`
+is empty. Report the commit hash. Leave work uncommitted only when the user
+explicitly asked for a review, a diff, or a checkpoint without a commit; say so
+in the final message. A missing check does not block the commit: record
+`Verify: NOT PERFORMED + owner` and keep the gap visible.
+
 ---
 
 ## 6. Upstream sync
