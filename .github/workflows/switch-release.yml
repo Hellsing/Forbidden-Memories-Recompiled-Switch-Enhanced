@@ -95,10 +95,14 @@ jobs:
           # The package's post-install sync has answered 403 from
           # pkg.devkitpro.org on a runner; keep the unpacked pacman and retry.
           sudo "$RUNNER_TEMP/install-devkitpro-pacman" || sudo dpkg --configure -a || true
-          for attempt in 1 2 3 4 5; do
+          # Cloudflare on that host rejects a generic User-Agent, so fetch
+          # the databases with the one the apt repository accepts.
+          sudo sed -i 's|^\[options\]|[options]\nXferCommand = /usr/bin/curl -L -f -A dkp-apt -o %o %u|' \
+            /opt/devkitpro/pacman/etc/pacman.conf
+          for attempt in 1 2 3 4 5 6 7 8; do
             if sudo /opt/devkitpro/pacman/bin/pacman -Sy --noconfirm; then break; fi
-            if [ "$attempt" = 5 ]; then exit 1; fi
-            sleep $((attempt * 15))
+            if [ "$attempt" = 8 ]; then exit 1; fi
+            sleep 30
           done
           sudo /opt/devkitpro/pacman/bin/pacman -S --noconfirm --needed switch-dev switch-sdl2 switch-mesa switch-freetype switch-libpng switch-zlib switch-harfbuzz
           echo "DEVKITPRO=/opt/devkitpro" >> "$GITHUB_ENV"
