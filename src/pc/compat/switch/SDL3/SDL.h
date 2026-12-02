@@ -211,9 +211,17 @@
 #define SDL_KMOD_ALT KMOD_ALT
 #define SDL_KMOD_LALT KMOD_LALT
 #define SDL_KMOD_GUI KMOD_GUI
+#define SDLK_A SDLK_a
+#define SDLK_C SDLK_c
+#define SDLK_D SDLK_d
+#define SDLK_E SDLK_e
+#define SDLK_F SDLK_f
 #define SDLK_M SDLK_m
 #define SDLK_P SDLK_p
+#define SDLK_Q SDLK_q
 #define SDLK_S SDLK_s
+#define SDLK_V SDLK_v
+#define SDLK_W SDLK_w
 #define SDLK_X SDLK_x
 #define SDL_SCANCODE_COUNT SDL_NUM_SCANCODES
 #define SDL_GetKeyboardState(count) ((const bool *)(SDL_GetKeyboardState)(count))

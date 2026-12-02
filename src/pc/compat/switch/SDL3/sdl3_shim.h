@@ -107,6 +107,7 @@ typedef struct {
     SHIM_EVENT_HEADER;
     Uint32 which;
     float x, y;
+    Sint32 integer_x, integer_y;   /* whole notches, as SDL3's event */
     Uint32 direction;
     float mouse_x, mouse_y;
 } Shim_MouseWheelEvent;
