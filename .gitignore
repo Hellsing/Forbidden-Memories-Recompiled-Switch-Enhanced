@@ -24,3 +24,6 @@
 # Tool-generated language caches
 **/__pycache__/
 *.py[cod]
+
+# Agent verification reports and scratch state (tools/agent, docs/agent)
+/.ecc/

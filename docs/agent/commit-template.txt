@@ -1,0 +1,11 @@
+# <type>(<scope>): <imperative summary, <= 72 chars>
+#
+# Why: the problem, invariant, or user-visible symptom.
+# How: the approach, only if it is not obvious from the diff.
+# Verify: the exact command and result, or "NOT PERFORMED" plus the owner.
+#
+# Types: feat fix refactor docs test chore perf ci build revert
+# Scopes: switch, pc, mods, agent, repo, release, ci, docs, upstream
+#
+# Rules: one logical change; no retail data; no secrets; no generated files.
+# Fork history is merge-only: do not amend or force-push master.

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "permissions": [
+    { "action": "read", "resource": "game/*", "effect": "ask" },
+    { "action": "read", "resource": "*SLUS_014.11*", "effect": "ask" },
+    { "action": "read", "resource": "*.srm", "effect": "deny" },
+    { "action": "read", "resource": "*.mcr", "effect": "deny" },
+    { "action": "read", "resource": "*.mcd", "effect": "deny" },
+    { "action": "read", "resource": "*.mcs", "effect": "deny" },
+    { "action": "read", "resource": "*.psv", "effect": "deny" },
+    { "action": "read", "resource": "*.gme", "effect": "deny" },
+    { "action": "read", "resource": ".env", "effect": "ask" },
+    { "action": "read", "resource": ".env.*", "effect": "ask" },
+    { "action": "edit", "resource": "game/*", "effect": "deny" },
+    { "action": "edit", "resource": ".git/*", "effect": "deny" },
+    { "action": "shell", "resource": "git push --force*", "effect": "deny" },
+    { "action": "shell", "resource": "git push -f*", "effect": "deny" },
+    { "action": "shell", "resource": "git push upstream*", "effect": "deny" },
+    { "action": "shell", "resource": "git remote set-url upstream*", "effect": "deny" },
+    { "action": "shell", "resource": "git filter-branch*", "effect": "deny" },
+    { "action": "shell", "resource": "git filter-repo*", "effect": "deny" },
+    { "action": "shell", "resource": "git reset --hard*", "effect": "ask" },
+    { "action": "shell", "resource": "git clean -fdx*", "effect": "ask" },
+    { "action": "shell", "resource": "rm -rf /*", "effect": "deny" },
+    { "action": "shell", "resource": "rm -rf ~*", "effect": "deny" }
+  ]
+}

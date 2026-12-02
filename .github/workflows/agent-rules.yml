@@ -1,0 +1,50 @@
+name: Agent rules
+
+# Fork-owned guardrail: repository invariants that must hold on every PR and
+# every push to master. It does not build the Switch binary; switch-release.yml
+# owns that. See docs/agent/README.md.
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+    tags: ['v*-switch.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-rules-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rules:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Preflight (CI)
+        run: python tools/agent/preflight.py --ci
+
+      - name: Repository rules
+        run: python tools/agent/rules_check.py --ci
+
+      - name: Agent tooling tests
+        run: python -m unittest discover -s tools/agent/tests -v
+
+      - name: Python syntax
+        run: python -m compileall -q tools/agent
+
+      - name: Workflow permissions summary
+        run: |
+          echo "Active fork workflows:"
+          ls .github/workflows | grep -E '^(switch-|agent-rules)' || true

@@ -1,0 +1,39 @@
+#!/bin/sh
+# Fork policy: upstream is read-only, and no non-fast-forward branch pushes.
+# Override a legitimate rewrite of a private branch with ALLOW_NON_FF=1.
+set -u
+
+remote="${1:-}"
+
+if [ "$remote" = "upstream" ]; then
+    echo "pre-push: 'upstream' is read-only in this fork." >&2
+    echo "Fetch from it, merge into master, and push to origin." >&2
+    exit 1
+fi
+
+zero=0000000000000000000000000000000000000000
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [ -n "$local_ref" ] || continue
+
+    # Windows pipe input may carry CRLF; hooks from Git use LF, but be tolerant.
+    local_ref=$(printf '%s' "$local_ref" | tr -d '\r')
+    local_sha=$(printf '%s' "$local_sha" | tr -d '\r')
+    remote_ref=$(printf '%s' "$remote_ref" | tr -d '\r')
+    remote_sha=$(printf '%s' "$remote_sha" | tr -d '\r')
+
+    case "$remote_ref" in
+        refs/heads/*)
+            if [ "${ALLOW_NON_FF:-0}" != "1" ] \
+                && [ "$remote_sha" != "$zero" ] \
+                && ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+                echo "pre-push: non-fast-forward update to $remote_ref." >&2
+                echo "The fork is merge-only. Rebase a private branch instead," >&2
+                echo "or set ALLOW_NON_FF=1 if you are certain." >&2
+                exit 1
+            fi
+            ;;
+    esac
+done
+
+exit 0
