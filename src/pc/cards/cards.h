@@ -45,6 +45,28 @@ void Cards_Build(void);
 const char *Cards_Identity(int id);
 int Cards_FindIdentity(const char *identity);
 int Cards_ModelId(int id);
+/* Battle models go by model id, a card id less one on the disc (one
+ * MODEL.MRG record per monster, src/game/model_load_monster_merge.c). A
+ * model a mod adds ("models", notes/modding.md) is CARDS_MODEL_MOD_FIRST plus
+ * its place among them, above every card id, so a table indexed by card id
+ * is never indexed by one. Its record is read from the mod's file:
+ * Cards_ModelWindow puts it in battle slot `slot`'s window and gives the
+ * window's first sector, which the drive reads (Model_LoadMonsterMerge),
+ * and Cards_ModelSector gives the sector a native extra reads it at
+ * (host->disc_read); both -1 for any other id. Cards_ModelStatsIndex is the
+ * gDuel_adwCardStats index the game reads for a model: its own card's, or a
+ * mod model's "base" (0 without).
+ * A model bigger than a record (battle_models.h) has no sector; its window
+ * is given only if it fits, and Cards_ModelArena is where the slot then
+ * parses its model data, until Cards_ModelParsed (NULL otherwise).
+ * Cards_ModelLoads: the slot loads a model, any model. */
+#define CARDS_MODEL_MOD_FIRST 0x8000
+int Cards_ModelWindow(int slot, int model);
+void Cards_ModelLoads(int slot);
+unsigned char *Cards_ModelArena(int slot);
+void Cards_ModelParsed(int slot);
+int Cards_ModelSector(int model);
+int Cards_ModelStatsIndex(int model);
 int Cards_EffectId(int id);
 /* Data-defined effects for a Magic or Trap card.  "card_effects" either
  * supplements its retail/aliased effect or replaces it entirely. */
@@ -101,6 +123,12 @@ int Cards_HasTag(int id, const char *tag);
 /* The color a mod's "frame" chose for `id`, CARD_FRAME_*, or -1 (left out,
  * or "Type"). */
 int Cards_FrameOverride(int id);
+/* An optional named frame style selected by a card's "frame_style".  The
+ * style itself belongs to the active card_layout mod; this is merely the
+ * card-side link, so a cards mod can request a newly defined style without
+ * having to overload one of the six palette colors or add a throwaway tag.
+ * "" means that the layout's frame_for/default_style rules choose it. */
+const char *Cards_FrameStyle(int id);
 /* The frame color `id` is drawn in when it is not its type's (-1: its
  * type's, which is what the disc does). With the anime frame on this is the
  * color of the frame style the layout picked (card_layout.h); otherwise a
@@ -116,11 +144,24 @@ int Cards_Fusion(int a, int b, int *result);
 struct JsonValue;
 int Cards_Reference(const struct JsonValue *value);
 int Cards_Named(const char *text);
-/* A monster type by name ("Winged Beast"), or -1; and the type of a card. */
+/* A type by name ("Winged Beast"), or -1; and the type of a card.  Mods may
+ * rename any retail type and declare new monster types in unused encodings
+ * 24-255 through their "card_types" section. */
 int Cards_TypeNamed(const char *text);
+const char *Cards_TypeName(int type);
+/* The full PNG path a mod declares for a custom type's marker, or NULL.
+ * Retail types deliberately return NULL: their icons remain the disc/HD-pack
+ * assets rather than becoming global replacements. */
+const char *Cards_TypeIcon(int type);
+/* A mod's own name for the type, glyph-encoded (0xFF-terminated) for the
+ * card view's text stream (func_80037DA4): a custom type's, or a retail
+ * type's a mod renamed. NULL where the disc's own spelling stands.
+ * Cards_TypeName's UTF-8 is not the game's own glyph codes. */
+const unsigned char *Cards_TypeNameText(int type);
+int Cards_IsMonsterType(int type);
 int Cards_Type(int id);
-/* An attribute by name ("Light", "Dark", "Earth", "Water", "Fire",
- * "Wind"), 0-5, or -1; and the attribute of a card. */
+/* An attribute by name (the six retail ones or one a mod's "attributes"
+ * declares), its id (0-5 or 8-255), or -1; and the attribute of a card. */
 int Cards_AttributeNamed(const char *text);
 int Cards_Attribute(int id);
 /* A monster's printed level (the number of stars), or -1 for no card. */
@@ -233,13 +274,74 @@ const unsigned char *Cards_FieldArtRecord(int id);
 const unsigned char *Cards_Text(int id, const unsigned char *text);
 
 /* A card the game rolled from a disc table of retail cards (a duel reward,
- * an opponent's deck): `id` or one of the copies of it that asked to take
- * its place there. `use` is CARDS_USE_DROP or CARDS_USE_OPPONENT. Draws
- * from the game's own random numbers only when there is a choice, so
- * without such copies the game's sequence is untouched. */
+ * an opponent's deck): `id`, one of its variants by that variant's chance, or
+ * one of the copies of it that asked to take its place there. `use` is
+ * CARDS_USE_DROP or CARDS_USE_OPPONENT. Draws from the game's own random
+ * numbers only when there is a choice, so without such copies the game's
+ * sequence is untouched. */
 #define CARDS_USE_DROP 0
 #define CARDS_USE_OPPONENT 1
 int Cards_PickVariant(int id, int use);
+
+/* Variants of a retail card: copies a mod gives "variant_permille" (the
+ * chance, in thousandths, that a roll of the base card is this card instead;
+ * notes/more-cards.md). A variant plays as its base does; the family of a
+ * retail card is the card and its variants, which a deck holds the limit of
+ * together. Cards_VariantOf is the retail card `id` is a variant of, 0 for any
+ * other card; Cards_VariantCount and Cards_VariantMember list a retail card's
+ * variants in card order (0 past the last); Cards_VariantPermille is a
+ * variant's chance (0 for any other card) and Cards_VariantLabel its
+ * "variant_label" (NULL for none). Cards_FamilyCopies is how many cards of
+ * `id`'s family `quantities` (a per-card-id count: a deck's or a chest's)
+ * holds: `quantities[id]` for a card with no variants. */
+int Cards_VariantOf(int id);
+int Cards_VariantCount(int base);
+int Cards_VariantMember(int base, int index);
+int Cards_VariantPermille(int id);
+const char *Cards_VariantLabel(int id);
+int Cards_FamilyCopies(const unsigned char *quantities, int id);
+/* Whether any mod added a variant (a card with "variant_permille"). */
+int Cards_HaveVariants(void);
+/* The Build Deck's and the trade's card rows name a variant with its label in
+ * front ("Manga: Dark Magician"), so that the player can tell which card of an
+ * entry a row shows. A row is sixteen letters wide, so a longer name is
+ * clipped; the row under the cursor scrolls instead, the way an electronic
+ * sign does: it waits, moves a letter at a time to the end of the name, waits
+ * and starts again. Cards_RowNames is set while a row's text box is made: 1
+ * for a row, 2 for the cursor row, 0 after. Then Cards_RowNameText is the
+ * name text of a variant with a label (letters the game's font lacks are
+ * left out of the label), or of a name too long for the cursor row, as it
+ * shows now; NULL for any other card, and whenever it is not set.
+ * Cards_RowScroll(id) is called every frame with the card under the cursor
+ * (0 for none) and says whether the cursor row's text has to be made again. */
+void Cards_RowNames(int mode);
+const unsigned char *Cards_RowNameText(int id);
+int Cards_RowScroll(int id);
+
+/* The Library with its variants folded (SET_LIBRARY_FOLD_VARIANTS): a retail
+ * card's variants are not cells of the grid; the card is one cell, and its
+ * card view steps through the family with L3 and R3. Cards_LibraryBegin, as
+ * the Library opens, works out which cards have a cell: every card but the
+ * variants, in card order (while the setting is off, or no mod has variants,
+ * every card, so a cell is its card's number). Cards_LibraryEntryCount is how
+ * many cells the grid has and Cards_LibraryEntry the card of cell `cell`
+ * (1 on), 0 past the last. Cards_LibraryFamilySeen is whether the card or any
+ * variant of it has been seen (the entry is then); Cards_LibraryFamilySize and
+ * Cards_LibraryFamilyMember are the entry's cards the Library may show, the
+ * card first, then each variant seen (every one while View > Library: show
+ * every card is on). Cards_LibraryVariantNote makes the line "L3 < 2/3 Rainbow
+ * foil > R3" for card `shown` of `head`'s entry, the text of string
+ * LIBRARY_VARIANT_TEXT_ID. Only the grid and the card view change: what a
+ * save keeps of a card (owned, seen) stays by card. */
+#define LIBRARY_VARIANT_TEXT_ID 0xFFFE
+void Cards_LibraryBegin(void);
+int Cards_LibraryFolded(void);
+int Cards_LibraryEntryCount(void);
+int Cards_LibraryEntry(int cell);
+int Cards_LibraryFamilySeen(int id);
+int Cards_LibraryFamilySize(int head);
+int Cards_LibraryFamilyMember(int head, int index);
+void Cards_LibraryVariantNote(int shown, int head);
 
 /* The running save was just loaded (`state` is its SaveDataState), or was
  * just written with this sequence number: read or write what it holds of the

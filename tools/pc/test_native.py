@@ -136,6 +136,28 @@ def main():
             [None],
         ),
         (
+            "translated-race",
+            [
+                "tests/pc/translated_race_test.c",
+                "src/pc/guest/translated_runtime.c",
+                "src/pc/guest/translated_alloc.c",
+                "src/pc/memory.c",
+            ],
+            [],
+            [None],
+        ),
+        (
+            "translated-arena",
+            [
+                "tests/pc/translated_arena_test.c",
+                "src/pc/guest/translated_runtime.c",
+                "src/pc/guest/translated_alloc.c",
+                "src/pc/memory.c",
+            ],
+            [],
+            [None],
+        ),
+        (
             "translated-runtime",
             [
                 "tests/pc/translated_runtime_test.c",
@@ -162,6 +184,7 @@ def main():
             [
                 "tests/pc/state_native_memory_test.c",
                 "src/pc/guest/translated_state_memory.c",
+                "src/pc/guest/translated_state_symbols.c",
                 "src/pc/guest/translated_runtime.c",
                 "src/pc/guest/state_io.c",
                 "src/pc/memory.c",
@@ -210,6 +233,12 @@ def main():
             [None],
         ),
         (
+            "symbols",
+            ["tests/pc/symbols_test.c", "src/pc/debug/symbols.c", "src/pc/compat/fs.c"],
+            [],
+            [None],
+        ),
+        (
             "control-net",
             ["tests/pc/control_net_test.c", "src/pc/debug/control_net.c"],
             [],
@@ -252,6 +281,14 @@ def main():
                 "src/pc/render/texture_dump.c",
             ],
             ["-DMEMORIES_TRANSLATED", "-Wno-strict-prototypes"],
+            [None],
+        ),
+        (
+            # The mixer's golden stream (CMakeLists.txt pc_spu_mix): the
+            # same digests on Apple Clang for arm64, with the game's -fwrapv.
+            "spu-mix",
+            ["tests/pc/spu_mix_test.c", "src/pc/audio/spu.c"],
+            ["-O2", "-fwrapv"],
             [None],
         ),
         (

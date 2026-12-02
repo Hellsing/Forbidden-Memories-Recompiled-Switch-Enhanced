@@ -27,19 +27,28 @@ linked at 0x40000000 without ASLR so that host code stays below 4 GB and
 within reach of the pinned guest addresses. Its default build directory is
 tmp/pc/win64.
 
-On Android (--target android-arm64-v8a: 64-bit ARM, with G32 as windows-x64;
-android-x86 builds for development and is not packaged) the
-toolchain is the NDK's clang and LLVM tools, and the libraries come from
-tools/pc/build_android_deps.py. The game is a position-independent shared
+On Android (--target android-arm64-v8a: 64-bit ARM; android-x86 builds for
+development and is not packaged) the toolchain is the NDK's clang and LLVM
+tools, and the libraries come from tools/pc/build_android_deps.py. The arm64
+app's game is the translated one (--android-memory translated, the default):
+tools/pc/build_arm64.py --target android-arm64-translated builds libgame.so,
+linked at 0 with no fixed host address, and build_android_translated adds the
+loader and the APK. --android-memory fixed (MEMORIES_ANDROID_MEMORY=fixed)
+builds the fixed game this file builds for the other targets, with G32 as
+windows-x64, described next. The fixed game is a position-independent shared
 object, libgame.so, linked at a fixed base; libmain.so, which SDL's Java shell
 loads and whose SDL_main it runs, is a loader that puts the game at that base
 (src/pc/platform/android_loader.c) and starts the port's main through
 src/pc/platform/android.c. It is ELF, so the Linux steps apply, except that
 sections cannot be placed at chosen addresses (as on Windows). The APK is packaged beside it (<build>/memories-<abi>.apk, by
 package_android.py) with the SDK's build tools; notes/pc-build.md, "Android"."""
-import argparse, concurrent.futures, csv, filecmp, glob, hashlib, json, os, re, shutil, struct, subprocess, sys
+import argparse, concurrent.futures, csv, filecmp, glob, hashlib, json, os, pathlib, re, shutil, struct, subprocess, sys
 import build_process
-from build_config import BACKENDS, GATED_MODULES, MODULE_CONFIG, MODULES, TARGETS, game_sources, native_sources
+from build_config import (BACKENDS, GATED_MODULES, MODULE_CONFIG, MODULES, SOURCE_ADDRESSED_MODULES, TARGETS,
+                          NOT_LENT_TO_MODS, game_sources, native_sources, newest_input)
+import model_gate
+import model_gate_port
+import pe_layout
 import ptr32_stores
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -272,6 +281,16 @@ def host_address(address):
 HOST_LIBC = {"printf", "sprintf", "strcmp", "strcpy", "bzero", "qsort", "memcpy", "memset",
              "memmove", "strlen", "strcat", "strncmp", "strncpy", "memcmp"}
 
+# The stack probe a Windows compiler calls in a function whose frame passes
+# a page (shape 439's sprays, variant456_sprays.c: about 12 KB of arrays),
+# as C names (c_name): i686 `_alloca` (clang's `__alloca`; GCC's
+# `___chkstk_ms` is `__chkstk_ms`), x86-64 `___chkstk_ms`. The toolchain's
+# runtime defines it and the link takes it from there. It is not a C function
+# (the size comes in eax), so it is neither a pinned name nor a stub, nor one
+# of HOST_LIBC, which build_arm64.py renames to GuestRuntime_*. The game stack
+# it walks is committed (state.c), so each page it touches is there.
+STACK_PROBES = ({"___chkstk_ms"} if X64 else {"_alloca", "__chkstk_ms"}) if WINDOWS else set()
+
 def c_name(symbol):
     """The C name of an object-file symbol, or None for toolchain symbols."""
     if X64:
@@ -286,6 +305,46 @@ def run(command):
     if result.returncode:
         sys.exit(f"{' '.join(command[:6])} ...\n{result.stderr}")
     return result.stdout
+
+def variable_table(rows, pinned, addresses, owned):
+    """The lines of symbols/<id>.vars.txt (src/pc/debug/symbols.c): every
+    variable the build defines that a client may name, "address size name",
+    and every one it pins to its retail guest address, "address 0 name pinned".
+    The defined ones are those in game_data and game_bss and the modules'
+    ovl_* sections (between the markers the link provides: all of the small
+    data) and those the retail table names (`addresses`) that the game's or
+    the port's own objects (`owned`: not a library's, whose `open` is not the
+    game's) define elsewhere (gRand_dwSeed); the ones in read-only data are
+    marked "ro", since a write to them faults. `rows` are nm's:
+    (address, size, type, C name). PE symbols carry no sizes: a variable runs
+    to the next higher address, or to the end of its section, and names at the
+    same address share the extent."""
+    import bisect
+    by_name = {name: address for address, _, _, name in rows}
+    ranges = [(by_name[name], by_name["__stop_" + name[len("__start_"):]]) for name in sorted(by_name)
+              if name.startswith(("__start_game_data", "__start_game_bss", "__start_ovl_"))
+              and "__stop_" + name[len("__start_"):] in by_name]
+    every = sorted({row[0] for row in rows})
+    variables, taken = [], set()
+    def add(address, size, name, limit, flag=""):
+        if not size:
+            above = bisect.bisect_right(every, address)
+            size = min(every[above] if above < len(every) else limit, limit) - address
+        variables.append((address, size, name, flag))
+        taken.add((address, name))
+    for start, stop in ranges:
+        for address, size, kind, name in rows:
+            if kind in "DdBb" and start <= address < stop and not name.startswith(("__start_", "__stop_")):
+                add(address, size, name, stop)
+    for address, size, kind, name in rows:
+        if kind in "DdBbRr" and name in addresses and name in owned and (address, name) not in taken:
+            add(address, size, name, 0xFFFFFFFF, " ro" if kind in "Rr" else "")
+    lines, seen = [], {}
+    for address, size, name, flag in sorted(variables):
+        seen[name] = seen.get(name, 0) + 1
+        lines.append(f"{address:08x} {size:08x} {name if seen[name] == 1 else f'{name}#{seen[name]}'}{flag}\n")
+    lines += [f"{address:08x} 00000000 {name} pinned\n" for name, address in sorted(pinned.items())]
+    return lines
 
 def flags_changed(path, flags):
     """When these flags were last different: path keeps them, rewritten
@@ -303,9 +362,15 @@ def flags_changed(path, flags):
     return os.path.getmtime(path)
 
 
-def link_android_loader(build, game):
+def link_android_loader(build, game, translated=False):
     """libmain.so, the loader SDL's Java shell runs (ANDROID_LOADER), once
-    the game's load span is known to fit the range it reserves."""
+    the game's load span is known to fit the range it reserves; for the
+    translated game (linked at 0), one that opens it anywhere."""
+    if translated:
+        run([CC, *ANDROID_FLAGS, "-O2", "-Wall", "-Werror", "-Isrc", "-shared", "-o", f"{build}/libmain.so",
+             "-Wl,--no-undefined", "-Wl,-z,noexecstack", "-DMEMORIES_ANDROID_TRANSLATED", ANDROID_LOADER,
+             "-llog", "-ldl"])
+        return
     low, high = None, 0
     for line in run([READELF, "-lW", game]).splitlines():
         parts = line.split()
@@ -366,11 +431,21 @@ def symbols(objects):
             {"U": undefined, "C": tentative}.get(parts[-2], defined).add(c_name(parts[-1]))
     return defined, tentative, undefined
 
-def rename_coff_sections(path, renames):
+def rename_coff_sections(path, renames, empty=True):
     """objcopy --rename-section for COFF objects, which llvm-objcopy lacks.
     The contents get a $m suffix on Windows: lld sorts a section's $-suffixed
     parts by suffix, which puts them between the $a and $z markers that stand
-    in for ELF's __start_ and __stop_ symbols."""
+    in for ELF's __start_ and __stop_ symbols.
+    empty=False does not rename a section with no bytes (clang writes .data
+    and .bss into every COFF object), so it adds no output section of its
+    own. lld reserves a section header for every output section it has
+    before it drops the empty ones, and llvm-strip then shrinks the headers
+    to the sections left without moving them: the model modules' empty ovl_*
+    sections (238 modules on 2026-11-15) put .text at 0x6000 behind 0x400
+    bytes of headers, an image Windows will not load (pe_layout.py). An empty
+    one renamed before (an object a build made before this, which is not
+    rebuilt for it) gets its first name back."""
+    back = {} if empty else {new: old for old, new in reversed(list(renames.items()))}
     with open(path, "rb") as handle:
         data = bytearray(handle.read())
     _, count, _, symbols_at, symbol_count, optional_size, _ = struct.unpack_from("<HHIIIHH", data, 0)
@@ -385,7 +460,10 @@ def rename_coff_sections(path, renames):
         if field.startswith(b"/"):
             start = strings_at + int(field[1:])
             field = bytes(data[start:data.index(b"\0", start)])
-        new = renames.get(field.decode())
+        if empty or struct.unpack_from("<I", data, at + 16)[0]:       # SizeOfRawData
+            new = renames.get(field.decode())
+        else:
+            new = back.get(field.decode())
         if new is None:
             continue
         encoded = new.encode()
@@ -548,7 +626,7 @@ def write_mod_exports(build, names, aliases):
     library functions from mod_libc.c."""
     identifier = lambda name: (name[:1].isalpha() or name[:1] == "_") and all(c.isalnum() or c == "_" for c in name)
     table = {name: name for name in names
-             if identifier(name) and name not in HOST_LIBC and name != "main"
+             if identifier(name) and name not in HOST_LIBC and name not in NOT_LENT_TO_MODS and name != "main"
              and not name.startswith(MOD_INTERNALS + ("__",))}
     table.update((name, target) for name, target in aliases.items() if target in table)
     with open(f"{build}/mod_exports.c", "w") as handle:
@@ -565,13 +643,31 @@ def write_mod_exports(build, names, aliases):
         del flags[flags.index(ANDROID_COMPAT) - 1:flags.index(ANDROID_COMPAT) + 1]   # and its -include
     run([CC, *flags, "-fno-builtin", "-w", "-c", f"{build}/mod_exports.c", "-o", f"{build}/mod_exports.o"])
 
+def with_source_addressed(lines):
+    """The file's lines with the sections of the modules that have no retail
+    ELF (SOURCE_ADDRESSED_MODULES: MODEL.MRG's variant modules, which the
+    table config/pc/model_gate.csv ports) written from their C, at the end,
+    as tools/pc/model_gate.py gives them."""
+    kept, skipping = [], False
+    for line in lines:
+        if line.startswith("["):
+            skipping = line.strip()[1:-1] in SOURCE_ADDRESSED_MODULES
+        if not skipping:
+            kept.append(line.replace("\r\n", "\n"))
+    for name, found in model_gate.address_sections().items():
+        kept.append(f"[{name}]\n")
+        kept.extend(f"{symbol} {address:08X}\n" for symbol, address in sorted(found.items()))
+    return kept
+
+
 def guest_addresses():
     """The retail address of every global in the resident image and in each
     module, and the resident .text range: from the matching build's ELFs
     when they are here, which also refreshes ADDRESSES, else from ADDRESSES.
     Returns ({name: address}, {module: {name: address}}, (start, end))."""
     elfs = {"SLUS_014.11": ELF}
-    elfs.update((name, "tmp/overlays/{0}/build/{0}.elf".format(MODULE_CONFIG.get(name, name))) for name, _, _, _ in MODULES)
+    elfs.update((name, "tmp/overlays/{0}/build/{0}.elf".format(MODULE_CONFIG.get(name, name))) for name, _, _, _ in MODULES
+                if name not in SOURCE_ADDRESSED_MODULES)
     if all(os.path.exists(path) for path in elfs.values()):
         tables = {}
         for name, path in elfs.items():
@@ -592,6 +688,7 @@ def guest_addresses():
         for name, found in tables.items():
             lines.append(f"[{name}]\n")
             lines.extend(f"{symbol} {address:08X}\n" for symbol, address in sorted(found.items()))
+        lines = with_source_addressed(lines)
         current = open(ADDRESSES).read() if os.path.exists(ADDRESSES) else None
         if current != "".join(lines):
             with open(ADDRESSES, "w", newline="\n") as handle:
@@ -599,6 +696,15 @@ def guest_addresses():
             print(f"{ADDRESSES}: updated from the matching build; commit it")
     elif not os.path.exists(ADDRESSES):
         sys.exit(f"{ADDRESSES} is missing, and so are the matching build's ELFs (make match match-overlays)")
+    else:
+        # No ELFs here: the file stands, but the sections of the modules that
+        # have none follow their C, as they do with the ELFs.
+        with open(ADDRESSES) as handle:
+            lines = handle.readlines()
+        if with_source_addressed(lines) != lines:
+            with open(ADDRESSES, "w", newline="\n") as handle:
+                handle.writelines(with_source_addressed(lines))
+            print(f"{ADDRESSES}: the model modules' sections updated from their C; commit it")
     tables, text, section = {}, (0, 0), None
     with open(ADDRESSES) as handle:
         for line in handle:
@@ -611,7 +717,7 @@ def guest_addresses():
                 section = tables.setdefault(parts[0][1:-1], {})
             else:
                 section[parts[0]] = int(parts[1], 16)
-    missing = [name for name in elfs if name not in tables]
+    missing = [name for name in [*elfs, *sorted(SOURCE_ADDRESSED_MODULES)] if name not in tables]
     if missing:
         sys.exit(f"{ADDRESSES} has no section for {', '.join(missing)}")
     return tables["SLUS_014.11"], {name: tables[name] for name, _, _, _ in MODULES}, text
@@ -809,6 +915,8 @@ def copy_if_changed(source, destination):
         shutil.copy2(source, destination)
 
 
+TRANSLATION_TABLES = ("mod_translation.json", "mod_signatures.json")
+
 def write_sdk(build, target="i386"):
     """<build>/sdk: what a mod is built against, beside the game."""
     sdk = f"{build}/sdk"
@@ -816,6 +924,8 @@ def write_sdk(build, target="i386"):
         relative = os.path.relpath(header, "src")
         if relative.startswith((os.path.join("pc", "compat", "android"), os.path.join("pc", "compat", "switch"))):
             continue   # the Android and Switch builds' stand-ins for system headers, not the game's
+        if relative == os.path.join("pc", "audio", "fifo.h"):
+            continue   # the host's audio FIFO (threads, nanosleep): it needs a system libc, which a mod's has not
         if relative.startswith(os.path.join("pc", "mods", "sdk")):
             relative = os.path.join("libc", os.path.relpath(header, "src/pc/mods/sdk"))
         copy_if_changed(header, os.path.join(sdk, "include", relative))
@@ -836,16 +946,151 @@ def write_sdk(build, target="i386"):
     # What this game lends a mod, for build_mod.py's check beside the game:
     # exports.<target>.txt, and for a 32-bit game also exports.txt, the name
     # SDKs had before the 64-bit targets (check_mod_abi.py reads it).
+    # Only this build's own: tools/pc/package.py adds the other targets'
+    # lists to a release's SDK from their own builds of the same tree.
     import build_mod
     names = "".join(name + "\n" for name in sorted(build_mod.provided(build, target)))
-    for listed in [f"exports.{target}.txt"] + (["exports.txt"] if target == "i386" else []):
+    own = [f"exports.{target}.txt"] + (["exports.txt"] if target == "i386" else [])
+    for listed in own:
         with open(f"{sdk}/{listed}", "w") as handle:
             handle.write(names)
-    if target != "i386" and os.path.exists(f"{sdk}/exports.txt"):
-        os.remove(f"{sdk}/exports.txt")   # a 32-bit build's, in a folder reused for this one
+    # The translated game's tables, which build_mod.py puts a mod through
+    # the guest pass with (aarch64-translated: build_arm64.py writes them),
+    # and the desktop SDKs carry too (tools/pc/package.py).
+    for name in TRANSLATION_TABLES:
+        if target == "aarch64-translated":
+            copy_if_changed(f"{build}/{name}", f"{sdk}/{name}")
+        elif os.path.exists(f"{sdk}/{name}"):
+            os.remove(f"{sdk}/{name}")   # from a build folder used for the Android game before
+    for path in glob.glob(f"{sdk}/exports*.txt"):
+        if os.path.basename(path) not in own:
+            os.remove(path)   # another target's, in a folder reused for this one
+    # The model-migration tool (tools/model_gate.py mod-migrate): its Python,
+    # tables and the C of every native model module, each as model_sdk.py
+    # computes it, and the stamp that holds the SDK to them. Its span-word
+    # labels are checked here, where the checkout is; a build whose labels
+    # are stale says so, and so does the stamp; neither stops a build or a
+    # release (labels describe and gate nothing).
+    import model_sdk
+    stamp = model_sdk.install(pathlib.Path(sdk), copy_if_changed)
+    for problem in stamp["labels"]["problems"]:
+        print(f"build_game32: WARNING: the SDK's model tool would report every span-word label as stale: {problem}; "
+              "regenerate them on Windows with clang: python tools/pc/model_span_words.py (nothing here stops)",
+              file=sys.stderr)
     stale = f"{build}/include"   # the lone modapi.h copy from before the SDK
     if os.path.isdir(stale):
         shutil.rmtree(stale)
+
+def write_build_identity(build, output, keep, older=None):
+    """<build>/symbols/<id>.txt, buildid, commit and source for `output`;
+    the build id is returned.
+
+    Save states are carried between builds with these tables
+    (src/pc/guest/state.c): every function in the executable, because the
+    game keeps pointers to native routines as well as its own (HMD
+    primitive drivers, callbacks), and the game objects' variables: the
+    symbols keep(kind, address) takes. "address size name"; repeats of a
+    static name get #2, #3... in address order, which follows the link
+    order. The table's hash is the build id; `older`, a second name for the
+    same table."""
+    os.makedirs(f"{build}/symbols", exist_ok=True)
+    seen, table = {}, []
+    for line in run([NM, "-n", "-S", output]).splitlines():
+        parts = line.split()
+        if len(parts) != 4 or not c_name(parts[3]):
+            continue
+        parts[3] = c_name(parts[3])
+        if keep(parts[2], int(parts[0], 16)):
+            seen[parts[3]] = seen.get(parts[3], 0) + 1
+            name = parts[3] if seen[parts[3]] == 1 else f"{parts[3]}#{seen[parts[3]]}"
+            table.append(f"{parts[0]} {parts[1]} {name}\n")
+    if WINDOWS:
+        # PE symbols carry no sizes: a function runs to the next symbol, so
+        # crash and hang reports can name the routine an address is in.
+        rows = [row.split() for row in table]
+        for index, row in enumerate(rows):
+            if int(row[1], 16) == 0 and index + 1 < len(rows):
+                row[1] = f"{int(rows[index + 1][0], 16) - int(row[0], 16):08x}"
+        table = [" ".join(row) + "\n" for row in rows]
+    if not table:
+        sys.exit(f"{output}: no symbols to carry save states between builds with (the link dropped its symbol table)")
+    build_id = hashlib.sha256("".join(table).encode()).hexdigest()[:8]
+    for name in (build_id, older) if older else (build_id,):
+        with open(f"{build}/symbols/{name}.txt", "w") as handle:
+            handle.writelines(table)
+    with open(f"{build}/buildid", "w") as handle:
+        handle.write(build_id + "\n")
+    # The commit, for crash reports (src/pc/debug/monitor.c): "unknown" in
+    # a tree that is not a git checkout.
+    try:
+        commit = subprocess.run(["git", "describe", "--always", "--dirty", "--abbrev=10"], capture_output=True,
+                                text=True, check=True).stdout.strip() or "unknown"
+    except (OSError, subprocess.CalledProcessError):
+        commit = "unknown"
+    with open(f"{build}/commit", "w") as handle:
+        handle.write(commit + "\n")
+    with open(f"{build}/source", "w") as handle:
+        handle.write(source_stamp() + "\n")
+    return build_id
+
+def package_android_build(build, game, build_id):
+    """The APK: libmain.so and `game` (libgame.so), with this build's id,
+    commit and symbol table (save states, crash reports) and what the
+    desktop games have beside them: the shipped mods (their objects checked
+    against this build's own export table) and the language packs, all
+    under assets/build/, which android.c unpacks into the program directory."""
+    import package_android
+    assets = {"build/buildid": f"{build}/buildid", "build/commit": f"{build}/commit",
+              f"build/symbols/{build_id}.txt": f"{build}/symbols/{build_id}.txt"}
+    if os.path.exists(f"{build}/symbols/{build_id}.vars.txt"):   # the control channel's names (not the translated game)
+        assets[f"build/symbols/{build_id}.vars.txt"] = f"{build}/symbols/{build_id}.vars.txt"
+    assets.update(package_android.program_files(build, ("mods", "languages")))
+    if ANDROID_ABI in ANDROID_PACKAGED:
+        package_android.package(build, ANDROID_ABI, f"{build}/libmain.so", game, assets)
+    else:
+        print(f"{build}: android-{ANDROID_ABI} builds for development and is not packaged; the app is "
+              f"{', '.join('android-' + abi for abi in ANDROID_PACKAGED)}")
+
+def build_android_translated(options):
+    """--target android-arm64-v8a (the app): the translated game.
+    build_arm64.py --target android-arm64-translated compiles the game
+    through the guest pass (tools/pc/llvm_guest.py) and links libgame.so at
+    0 (notes/pc-build.md, "Android arm64"); here the loader, the data mods,
+    the language packs, the identity files and the APK, as for the fixed
+    game, and the code mods through the same guest pass (build_mod.py
+    --target aarch64-translated) with the SDK that builds them."""
+    command = [sys.executable, os.path.join(ROOT, "tools/pc/build_arm64.py"), "--target", "android-arm64-translated",
+               "--build", options.build, *(["--release"] if options.release else [])]
+    print("Android arm64: the translated game (" + " ".join(command[1:]) + ")", flush=True)
+    if subprocess.run(command, cwd=ROOT).returncode:
+        sys.exit("build_arm64.py --target android-arm64-translated failed (its logs are in "
+                 f"{options.build}/logs)")
+    output = f"{options.build}/libgame.so"
+    link_android_loader(options.build, output, translated=True)
+    build_mods(options.build, options.release, target="aarch64-translated")
+    copy_languages(options.build, options.release)
+    build_id = write_build_identity(options.build, output, lambda kind, address: kind in "TtDdBbRr")
+    # The table the app ships is version 2: offsets into libgame.so (linked
+    # at 0) with content hashes and unit-qualified statics, which crash
+    # reports and save states of another build go by
+    # (tools/pc/translated_symbols.py, translated_state_symbols.c).
+    import translated_symbols
+    with open(f"{options.build}/symbols/{build_id}.txt", "w", newline="\n") as handle:
+        handle.write(translated_symbols.table(output))
+    package_android_build(options.build, output, build_id)
+
+def source_stamp():
+    """The tree a build was made from, written to <build>/source: the
+    commit, and a digest of the changes to tracked files when there are
+    any. tools/pc/package.py packs another target's export list into a
+    release's SDK only from a build with this one's stamp. "unknown" outside
+    a git checkout, which matches nothing."""
+    try:
+        head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+        changes = subprocess.run(["git", "diff", "HEAD", "--binary"], capture_output=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+    return head + (f" changes {hashlib.sha256(changes).hexdigest()[:16]}" if changes else "") if head else "unknown"
 
 VERSION_PATTERN = r"v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?"
 
@@ -922,12 +1167,23 @@ def main():
                              "ARM phones) or android-x86 (development, not packaged; notes/pc-build.md, \"Android\")")
     parser.add_argument("--release", action="store_true",
                         help="Windows GUI executable; omit the optional disc-derived executable icon")
+    parser.add_argument("--android-memory", choices=("translated", "fixed"),
+                        default=os.environ.get("MEMORIES_ANDROID_MEMORY") or "translated",
+                        help="android-arm64-v8a: the translated game (the app's: no fixed host address, "
+                             "build_arm64.py) or the fixed one (guest memory at its PlayStation addresses, "
+                             "for comparison and code mods; notes/pc-build.md, \"Android arm64\")")
     # A Windows build made on Linux gets a directory of its own, so both
     # executables and their objects sit side by side.
     parser.add_argument("--build", default="tmp/pc/win64" if X64 else
                         "tmp/pc/win32" if WINDOWS and sys.platform != "win32" else
                         f"tmp/pc/android-{ANDROID_ABI}" if ANDROID else "tmp/pc/game32")
     options = parser.parse_args()
+    # Forward slashes, as build.py on Windows hands over str(Path) with
+    # backslashes: the object paths below are this folder plus "/obj/...",
+    # and the Android build's `nm -A` check matches llvm-nm's listing against
+    # them, where a backslash comes back doubled ("tmp\\pc\\x/obj/...").
+    if os.sep == "\\":
+        options.build = options.build.replace("\\", "/")
     # Android's GLES has none of desktop GL's fixed function, which the
     # present pass and sdl.c's GL presenter call: that path is never taken
     # there (Platform_HasDesktopGL), and gl_desktop_none.c stands in for it.
@@ -938,6 +1194,9 @@ def main():
             sys.exit("Android builds use the SDL backend")
         os.chdir(ROOT)
         build_android_deps.main(ANDROID_ABI)   # the first build: SDL3, libpng and FreeType for the ABI
+        if A64 and options.android_memory == "translated":
+            build_android_translated(options)
+            return
     elif WINDOWS:
         if options.backend != "sdl":
             sys.exit("Windows builds use the SDL backend")
@@ -969,7 +1228,9 @@ def main():
               "ptr32: the compiler keeps store widths through __ptr32: the pass can be retired "
               "(notes/pc-build.md)" + ("; skipped" if skip else ""))
         PTR32_PASS = not skip
-    headers = glob.glob("src/**/*.h", recursive=True) + glob.glob("mods/**/*.h", recursive=True) + [__file__, "config/pc/host_symbol_renames.txt"]
+    # .inc: the X-macro tables units include (model_gate_table.inc among them).
+    headers = glob.glob("src/**/*.h", recursive=True) + glob.glob("src/**/*.inc", recursive=True) + \
+        glob.glob("mods/**/*.h", recursive=True) + [__file__, "config/pc/host_symbol_renames.txt"]
     if A64:
         headers.append("tools/pc/ptr32_stores.py")   # it rewrites every unit's IR (compile_unit)
     NEWEST_HEADER = max(os.path.getmtime(path) for path in headers)
@@ -1020,8 +1281,10 @@ def main():
     if not options.release:
         NATIVE_CFLAGS.append("-DMEMORIES_TEST_HOOKS")
     native_newest = max(NEWEST_HEADER, flags_changed(f"{options.build}/native-flags.txt", NATIVE_CFLAGS))
-    jobs = [(s, obj(s), CFLAGS, renames_file, NEWEST_HEADER) for s in game]
-    jobs += [(s, obj(s), NATIVE_CFLAGS, None, native_newest) for s in NATIVE]
+    # A unit's object is stale when anything it includes is newer, not only
+    # a header: slot B's wrappers include slot A's C (build_config.newest_input).
+    jobs = [(s, obj(s), CFLAGS, renames_file, max(NEWEST_HEADER, newest_input(s))) for s in game]
+    jobs += [(s, obj(s), NATIVE_CFLAGS, None, max(native_newest, newest_input(s))) for s in NATIVE]
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         list(pool.map(compile_unit, jobs))
 
@@ -1057,8 +1320,15 @@ def main():
             for old, new in sorted(renamed[name].items()):
                 command.append(f"--redefine-sym={PREFIX}{old}={PREFIX}{new}")
             if WINDOWS:
+                # A gated module's empty ones are not made ovl_* sections: it
+                # may have no variables (below), so it then has no ovl_*
+                # sections and no markers (Memories_Modules does not list it
+                # anyway). Its sources are game units too, so the rename
+                # below makes those empty .data/.bss game_data$m/game_bss$m:
+                # nothing in game_data and game_bss, and no section of their own.
                 rename_coff_sections(obj(source), {".data": f"ovl_{name}_data$m", ".bss": f"ovl_{name}_bss$m",
-                                                   ".sdata": f"ovl_{name}_data$n", ".sbss": f"ovl_{name}_data$n"})
+                                                   ".sdata": f"ovl_{name}_data$n", ".sbss": f"ovl_{name}_data$n"},
+                                     empty=name not in GATED_MODULES)
             else:
                 for section in (".data", ".sdata"):
                     command.append(f"--rename-section={section}=ovl_{name}_data")
@@ -1097,7 +1367,8 @@ def main():
     # A shared object (Android) is loaded where the system chooses, so its
     # sections cannot be fixed either.
     fixed = dict(FIXED_SECTIONS) if not WINDOWS and not ANDROID else {}
-    for index, (name, _, _, bank) in enumerate(module for module in MODULES if module[3] and fixed):
+    for index, (name, _, _, bank) in enumerate(
+            module for module in MODULES if module[3] and fixed and module[0] not in SOURCE_ADDRESSED_MODULES):
         fixed[f"ovl_{name}_data"] = MODULE_SECTIONS + index * 0x400000
         fixed[f"ovl_{name}_bss"] = MODULE_SECTIONS + index * 0x400000 + 0x200000
     digest = hashlib.sha256()
@@ -1113,12 +1384,14 @@ def main():
         if os.path.exists(obj(source) + ".aliased"):
             with open(obj(source) + ".aliased") as handle:
                 undefined.update(handle.read().split())
-    native_defined, _, native_undefined = symbols([obj(s) for s in NATIVE])
+    native_defined, native_tentative, native_undefined = symbols([obj(s) for s in NATIVE])
     with open("config/slus_01411/functions.csv") as handle:
         rows = list(csv.DictReader(handle))
     functions = {row["name"]: row["status"] for row in rows}
     overlay_rows = []
     for name, _, identifier, bank in MODULES:
+        if name in SOURCE_ADDRESSED_MODULES:
+            continue   # gated, with no function list of its own
         with open(f"config/slus_01411/overlays/{MODULE_CONFIG.get(name, name)}_functions.csv") as handle:
             for row in csv.DictReader(handle):
                 row["name"] = renamed.get(name, {}).get(row["name"], row["name"])
@@ -1130,6 +1403,11 @@ def main():
     for name, _, _, _ in MODULES:
         for symbol, address in module_elf[name].items():
             addresses.setdefault(renamed.get(name, {}).get(symbol, symbol), address)
+    # Upstream's names for resident functions the ported model modules call
+    # where the port names the address otherwise (model_gate_names.txt): an
+    # alias to the port's name below, like a func_ name's.
+    for symbol, address in model_gate_port.read_names().items():
+        addresses.setdefault(symbol, address)
 
     # A native definition replaces the game's: weaken the original so the
     # linker prefers src/pc/overrides (calls are symbol-relative at -O0).
@@ -1150,7 +1428,11 @@ def main():
         # the file each symbol came from at the head of its line.
         weaken, objects = {}, {obj(s) for s in game}
         for line in run([NM, "-A", "-g", "--defined-only", *sorted(objects)]).splitlines():
-            path, _, rest = line.partition(":")
+            # The file, then ":" and the address (GNU nm writes no space after
+            # the colon, llvm-nm one): the last such colon, since a Windows
+            # path's drive has one too.
+            found = re.match(r"(.*):\s*[0-9A-Fa-f]+\s", line)
+            path, rest = (found.group(1), line[found.end(1) + 1:]) if found else (line, "")
             if path not in objects:
                 sys.exit(f"{NM} -A named an object the build does not know: {line}")
             if rest.split() and c_name(rest.split()[-1]) in set_overridden:
@@ -1161,7 +1443,8 @@ def main():
                 run([OBJCOPY, *[f"--weaken-symbol={name}" for name in hits], obj(source)])
     # Position-independent i386 code (Android) names the GOT, which the
     # linker defines.
-    wanted = (undefined | tentative | KEPT_FOR_MODS) - game_defined - native_defined - HOST_LIBC - {"_GLOBAL_OFFSET_TABLE_"}
+    wanted = (undefined | tentative | KEPT_FOR_MODS) - game_defined - native_defined - HOST_LIBC - STACK_PROBES - \
+        {"_GLOBAL_OFFSET_TABLE_"}
     pinned, stubs, unknown, aliases = {}, [], [], {}
     for name in sorted(wanted):
         address = addresses.get(name)
@@ -1182,6 +1465,14 @@ def main():
     for name in native_undefined - game_defined - native_defined:
         if name.startswith("D_8") and name in addresses:
             pinned[name] = host_address(addresses[name])
+    # A ported model module has no ELF: a name its C uses that no table
+    # places would be a stub, so it stops the build instead.
+    unplaced = sorted(name for name in unknown
+                      if any(name in module_symbols[module][2] | module_symbols[module][1]
+                             for module in SOURCE_ADDRESSED_MODULES))
+    if unplaced:
+        sys.exit("names the model modules' C uses that no table places (config/pc/guest_addresses.txt, "
+                 "config/pc/model_gate_names.txt): " + ", ".join(unplaced[:20]))
     # Overlay entry points and data live outside the resident image.
     stubs += [name for name in unknown if name in undefined]
     # Some pinned names are functions of a loadable module that the C calls
@@ -1313,7 +1604,16 @@ def main():
              *[obj(s) for s in NATIVE + game], f"{options.build}/stubs.o", guest_branches, f"{options.build}/mod_exports.o",
              version, f"{options.build}/section_markers.o", *resources,
              f"{WIN32_DEPS}/sdl/lib/libSDL3.dll.a", "-lopengl32", f"{WIN32_DEPS}/lib/libfreetype.a",
-             f"{WIN32_DEPS}/lib/libpng16.a", f"{WIN32_DEPS}/lib/libzs.a", "-ldbghelp", "-lwinhttp", "-lws2_32", "-static", "-lpthread"])
+             f"{WIN32_DEPS}/lib/libpng16.a", f"{WIN32_DEPS}/lib/libzs.a", "-ldbghelp", "-lwinhttp", "-lws2_32", "-lwinmm", "-static", "-lpthread"])
+        # Both widths, shipped stripped or not (CI strips only the 32-bit
+        # one): sections adjacent from the headers on, and headers within one
+        # page, so that llvm-strip can never leave a hole before .text.
+        with open(output, "rb") as handle:
+            problems = pe_layout.link_layout_problems(handle.read())
+        if problems:
+            sys.exit(f"{output}: the link's layout would not load once stripped (Windows: not a valid Win32 "
+                     f"application): {'; '.join(problems)}. An output section with nothing in it still takes a "
+                     "header (notes/pc-build.md, \"No empty gated-module sections\")")
         shutil.copy(f"{WIN32_DEPS}/sdl/bin/SDL3.dll", options.build)
     elif ANDROID:
         # The game is libgame.so, linked at ANDROID_GAME_BASE; libmain.so,
@@ -1361,65 +1661,30 @@ def main():
         os.environ["MEMORIES_MOD_CC"] = CC
     build_mods(options.build, options.release, target="x86_64-windows" if X64 else "aarch64" if A64 else "i386")
     copy_languages(options.build, options.release)
-    # Save states are carried between builds with these tables
-    # (src/pc/guest/state.c): every function in the executable, because the
-    # game keeps pointers to native routines as well as its own (HMD
-    # primitive drivers, callbacks), and the game objects' variables.
-    # "address size name"; repeats of a static name get #2, #3... in address
-    # order, which follows the link order. The table's hash is the build id.
-    os.makedirs(f"{options.build}/symbols", exist_ok=True)
-    seen, table = {}, []
+    in_game = lambda address: any(start <= address < start + 0x00400000 for start in fixed.values())
+    build_id = write_build_identity(options.build, output, lambda kind, address: kind in "Tt" or
+                                    (kind in "DdBb" and in_game(address)),
+                                    older=digest.hexdigest()[:8])  # serves states saved before build ids
+    # The game's variables by name, where this build keeps them
+    # (symbols/<id>.vars.txt, src/pc/debug/symbols.c): every data and bss
+    # symbol between the game_data and game_bss markers, which holds the
+    # small data (.sdata/.sbss) whatever the target places at fixed addresses.
+    # config/pc/guest_addresses.txt has the retail address of all of them, and
+    # that is where only a pinned variable is. Kept apart from the table
+    # write_build_identity wrote, whose hash is the build id and whose data
+    # entries a state carried between builds must find in the same place.
+    nm_rows = []
     for line in run([NM, "-n", "-S", output]).splitlines():
         parts = line.split()
-        if len(parts) != 4 or not c_name(parts[3]):
-            continue
-        parts[3] = c_name(parts[3])
-        address = int(parts[0], 16)
-        in_game = any(start <= address < start + 0x00400000 for start in fixed.values())
-        if parts[2] in "Tt" or (parts[2] in "DdBb" and in_game):
-            seen[parts[3]] = seen.get(parts[3], 0) + 1
-            name = parts[3] if seen[parts[3]] == 1 else f"{parts[3]}#{seen[parts[3]]}"
-            table.append(f"{parts[0]} {parts[1]} {name}\n")
-    if WINDOWS:
-        # PE symbols carry no sizes: a function runs to the next symbol, so
-        # crash and hang reports can name the routine an address is in.
-        rows = [row.split() for row in table]
-        for index, row in enumerate(rows):
-            if int(row[1], 16) == 0 and index + 1 < len(rows):
-                row[1] = f"{int(rows[index + 1][0], 16) - int(row[0], 16):08x}"
-        table = [" ".join(row) + "\n" for row in rows]
-    if not table:
-        sys.exit(f"{output}: no symbols to carry save states between builds with (the link dropped its symbol table)")
-    build_id = hashlib.sha256("".join(table).encode()).hexdigest()[:8]
-    for name in (build_id, digest.hexdigest()[:8]):  # the second serves states saved before build ids
-        with open(f"{options.build}/symbols/{name}.txt", "w") as handle:
-            handle.writelines(table)
-    with open(f"{options.build}/buildid", "w") as handle:
-        handle.write(build_id + "\n")
-    # The commit, for crash reports (src/pc/debug/monitor.c): "unknown" in
-    # a tree that is not a git checkout.
-    try:
-        commit = subprocess.run(["git", "describe", "--always", "--dirty", "--abbrev=10"], capture_output=True,
-                                text=True, check=True).stdout.strip() or "unknown"
-    except (OSError, subprocess.CalledProcessError):
-        commit = "unknown"
-    with open(f"{options.build}/commit", "w") as handle:
-        handle.write(commit + "\n")
+        if len(parts) == 4 and c_name(parts[3]):
+            nm_rows.append((int(parts[0], 16), int(parts[1], 16), parts[2], c_name(parts[3])))
+        elif len(parts) == 3 and parts[2].startswith(("__start_game_", "__stop_game_", "__start_ovl_", "__stop_ovl_")):   # the link's markers: no size
+            nm_rows.append((int(parts[0], 16), 0, parts[1], parts[2]))
+    with open(f"{options.build}/symbols/{build_id}.vars.txt", "w") as handle:
+        handle.writelines(variable_table(nm_rows, pinned, addresses,
+                                       game_defined | tentative | native_defined | native_tentative))
     if ANDROID:
-        # The APK carries this build's id, commit and symbol table (save
-        # states, crash reports) and what the desktop games have beside
-        # them: the shipped mods (their objects checked against this build's
-        # own export table) and the language packs, all under assets/build/,
-        # which android.c unpacks into the program directory.
-        import package_android
-        assets = {"build/buildid": f"{options.build}/buildid", "build/commit": f"{options.build}/commit",
-                  f"build/symbols/{build_id}.txt": f"{options.build}/symbols/{build_id}.txt"}
-        assets.update(package_android.program_files(options.build, ("mods", "languages")))
-        if ANDROID_ABI in ANDROID_PACKAGED:
-            package_android.package(options.build, ANDROID_ABI, f"{options.build}/libmain.so", output, assets)
-        else:
-            print(f"{options.build}: android-{ANDROID_ABI} builds for development and is not packaged; the app is "
-                  f"{', '.join('android-' + abi for abi in ANDROID_PACKAGED)}")
+        package_android_build(options.build, output, build_id)
     kinds = {name: functions.get(name, "outside_resident_image") for name in stubs}
     report = {"game_units": len(game), "pinned_data_symbols": len(pinned),
               "stubbed": {kind: sorted(n for n in stubs if kinds[n] == kind)

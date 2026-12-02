@@ -23,14 +23,17 @@ import subprocess
 from pathlib import Path
 
 from build_config import (
+    NOT_LENT_TO_MODS,
     GATED_MODULES,
     MODULE_CONFIG,
     MODULES,
+    SOURCE_ADDRESSED_MODULES,
     TARGETS,
     game_sources,
     native_sources,
 )
 from direct_overlay_bridges import ENTRIES as DIRECT_OVERLAY_ENTRIES
+import model_gate_port
 from direct_overlay_bridges import emit_bridge, validate_signature
 from guest_build import (
     CHECKED_LIBC,
@@ -46,11 +49,21 @@ SOFT_GPU = "src/pc/render/soft_gpu.c"
 # Renderer caches and decoded PNGs never enter 32-bit guest storage.
 # Keep their LP64 pointers and lifetimes on the host, outside the token arena.
 # State restoration may replace guest heaps, but must not free live GL buffers.
-HOST_HEAP_UNITS = {"src/pc/render/texture_pack.c", "src/pc/render/gl_picture.c"}
+# So does a parsed manifest, and the overlap report, which points into manifests:
+# only src/pc reads them, a manifest can be hundreds of megabytes, and neither goes
+# in a save state. So no block that does (any other src/pc allocation) may point
+# into them: such a pointer is stale once a state loads in another session.
+HOST_HEAP_UNITS = {
+    "src/pc/render/texture_pack.c",
+    "src/pc/render/gl_picture.c",
+    "src/pc/mods/json.c",
+    "src/pc/mods/overlap.c",
+    "src/pc/cards/fusion_table.c",
+}
 
 # The object format of the selected target, set once by main(): Mach-O
-# prefixes C symbols with an underscore, ELF (the Switch) does not.
-HOST = {"name": "macos", "flags": [], "nm": ["nm"], "prefix": "_", "executable": "memories-arm64"}
+# prefixes C symbols with an underscore, ELF (the Switch, Android) does not.
+HOST = {"name": "macos", "flags": [], "prefix": "_", "executable": "memories-arm64"}
 
 
 def release_version():
@@ -73,6 +86,14 @@ def c_symbol(name):
 
 
 ROOT = Path(__file__).resolve().parents[2]
+# Set by main(): None on macOS; the NDK's bin folder for Android arm64
+# (--target android-arm64-translated).
+ANDROID_BIN = None
+# The target's nm, set by main(): the host's nm, the NDK's llvm-nm, or
+# aarch64-none-elf-nm for the Switch.
+NM = "nm"
+
+
 ORDINARY = {
     "src/pc/memory.c",
     "src/pc/guest/state_translated.c",
@@ -80,11 +101,45 @@ ORDINARY = {
     "src/pc/guest/image_loader.c",
     "src/pc/mods/hooks.c",
     "src/pc/mods/object_loader.c",
+    # The crash-report table: host memory of its own, never a registered
+    # heap region, so a save state neither holds nor replaces it.
+    "src/pc/debug/symbols.c",
+}
+
+# Ordinary code that keeps its guest tokens: the unit goes through the guest
+# pass with "lower": false (guest_ir.cpp keepUnlowered), so its accesses are
+# plain host loads and stores at O2, as an ORDINARY unit's, while its globals
+# are registered just as a lowered unit's are, in the same place in the
+# registration order. Every token handed out after it, and the region table
+# an Android save state records (translated_state_memory.c), stay as they
+# were, so states saved before a unit moved here still load. Its exports and
+# their signatures for mods are unchanged too (though their pointer
+# arguments are now host pointers only, as an ordinary unit's are). Both
+# arm64 translated builds, Android and macOS. A unit belongs here when it
+# holds nothing the pass would have lowered (the pass refuses it: guest
+# pointers and addresses, pointers narrowed to 32 bits, inttoptr, indirect
+# calls, hooks) and every pointer it is handed is a host one
+# (notes/pc-build.md, "Unlowered units").
+UNLOWERED = {
+    # The audio thread's mixer, Spu_Mix: on a Galaxy A22, 7.6% of the app's
+    # cycles on the duel field and 20% in a 3D battle when every access went
+    # through GuestRuntime_ResolveData; 2.9% and 7.4% unlowered.
+    "src/pc/audio/spu.c",
 }
 
 
 def definitions(ir):
     return set(inspect(ir)["definitions"])
+
+
+def own_variables(ir):
+    """The writable variables an IR module defines (a `global`, not a
+    `constant`, not a declaration)."""
+    return [
+        name
+        for name, modifiers in re.findall(r"^@(\S+) = ((?:\w+ )*)global ", ir, re.M)
+        if "external" not in modifiers.split()
+    ]
 
 
 def replace_names(ir, renames):
@@ -106,6 +161,15 @@ def exclude_defined_storage(pin_maps, unit_ir):
         }
         for group, pins in pin_maps.items()
     }
+
+
+def object_arguments(build, objects):
+    """Objects as one response file where a command line is short (Windows)."""
+    if os.name != "nt":
+        return objects
+    listing = build / "objects.rsp"
+    listing.write_text("\n".join(path.replace("\\", "/") for path in objects) + "\n")
+    return ["@" + str(listing)]
 
 
 def run_logged(command, log):
@@ -189,7 +253,7 @@ def prepare_guest_units(jobs, groups, natives, ordinary, path_for, address_table
     )
     for s in ordinary:
         result = subprocess.run(
-            [*HOST["nm"], "-g", str(path_for("obj", s, ".o"))], capture_output=True, text=True
+            [NM, "-g", str(path_for("obj", s, ".o"))], capture_output=True, text=True
         )
         native_defs |= {
             c_symbol(line.split()[-1])
@@ -217,6 +281,13 @@ def prepare_guest_units(jobs, groups, natives, ordinary, path_for, address_table
         clashes = group_defs[name] & others
         if name in GATED_MODULES:
             clashes |= group_defs[name]
+        if name in SOURCE_ADDRESSED_MODULES:
+            # As build_game32.py: the gate runs the C against the record's own
+            # data in guest memory, and a variable of the module's own would
+            # be host storage the image never sees.
+            variables = [v for source in groups[name] for v in own_variables(raw_text[source])]
+            if variables:
+                raise SystemExit(f"{name}: a gated module with variables of its own: {', '.join(variables[:8])}")
         renames[name] = {symbol: name + "__" + symbol for symbol in clashes}
         for s in groups[name]:
             raw_text[s] = replace_names(raw_text[s], renames[name])
@@ -243,6 +314,11 @@ def prepare_guest_units(jobs, groups, natives, ordinary, path_for, address_table
                     for k, v in address_tables.get(group, {}).items()
                 }
             )
+        if group in SOURCE_ADDRESSED_MODULES:
+            # Upstream's names for resident functions the ported C calls
+            # (model_gate_names.txt): aliases to the port's name below.
+            for symbol, address in model_gate_port.read_names().items():
+                pins.setdefault(symbol, address)
         pin_maps[group] = pins
     pin_maps["native"] = {
         **address_tables["SLUS_014.11"],
@@ -272,6 +348,8 @@ def prepare_guest_units(jobs, groups, natives, ordinary, path_for, address_table
     for row in rows:
         row["name"] = host_renames.get(row["name"], row["name"])
     for name, _, identifier, bank in MODULES:
+        if name in SOURCE_ADDRESSED_MODULES:
+            continue  # gated, with no function list of its own
         for row in csv.DictReader(
             (
                 ROOT
@@ -365,6 +443,7 @@ def compile_guest_units(jobs, ordinary, raw_text, pin_maps, path_for, cc, sdk, a
                 routine,
                 game_unit=group != "native",
                 hooks=group != "native" or "/overrides/" in source,
+                lower=source not in UNLOWERED,
             )
         except TranslationError as error:
             path_for("logs", source, ".transform.log").write_text(str(error))
@@ -428,7 +507,9 @@ def generate_function_tables(
     for text in raw_text.values():
         for name, signature in inspect(text)["signatures"].items():
             if name in direct_overlay_bridges:
-                validate_signature(name, signature, extends_short=HOST["name"] != "switch")
+                # AAPCS64 (the Switch's ELF, Android) has the callee extend a
+                # short argument; Darwin's ARM64 ABI has the caller do it.
+                validate_signature(name, signature, aapcs64=ANDROID_BIN is not None or HOST["name"] == "switch")
     stubs = sorted(
         (
             all_declarations
@@ -520,8 +601,7 @@ def generate_mod_exports(
 ):
     """Publish symbols and LLVM signatures for the separate mod build."""
     defined_symbols = subprocess.check_output(
-        [*HOST["nm"], "-g", "--defined-only",
-         *[str(path_for("obj", source, ".o")) for source, group in jobs]],
+        [NM, "-gU", *object_arguments(build, [str(path_for("obj", source, ".o")) for source, group in jobs])],
         text=True,
     )
     public_symbols = {
@@ -532,7 +612,7 @@ def generate_mod_exports(
     exports = {
         name: name
         for name in public_symbols
-        if not name.startswith(("GuestRuntime_RegisterUnit_", "Memories_Unhooked_"))
+        if not name.startswith(("GuestRuntime_RegisterUnit_", "Memories_Unhooked_")) and name not in NOT_LENT_TO_MODS
     }
     exports.update(
         {alias: target for alias, target in aliases.items() if target in linked_defs}
@@ -550,7 +630,8 @@ def generate_mod_exports(
     export_table += (
         "const MemoriesModExport Memories_ModExports[] = {\n"
         + "".join(
-            f'{{"{name}", {value}}},\n' for name, value in sorted(entries.items())
+            # Indented as build_game32.py's table: build_mod.provided reads it.
+            f'    {{"{name}", {value}}},\n' for name, value in sorted(entries.items())
         )
         + "};\n"
     )
@@ -619,6 +700,41 @@ def link_builtin_mods(build, cc, flags, enabled):
     return [str(table_object), *[str(obj) for _, _, obj, _ in mods]]
 
 
+def write_mod_translation(build, address_tables):
+    """mod_translation.json: what build_mod.py --target aarch64-translated
+    puts a mod through the guest pass with, as build_mod_arm64.py does for
+    macOS from this folder: the names it renames (the game's aliases, the
+    host renames, rand to the mods' own generator, the C library to the
+    runtime's guest-pointer wrappers), the guest addresses of the game's
+    pinned data, and the pointer-free math the C library may lend
+    directly. With mod_signatures.json and exports.txt it is all a mod build
+    needs of the game; the SDK carries the three (build_game32.write_sdk)."""
+    from build_mod_arm64 import SYSTEM_MATH_IMPORTS, mod_pins
+
+    summary = json.loads((build / "summary.json").read_text())
+    aliases = dict(summary["aliases"])
+    aliases.update(
+        dict(
+            line.split()
+            for line in (ROOT / "config/pc/host_symbol_renames.txt").read_text().splitlines()
+            if line.strip()
+        )
+    )
+    aliases.update(rand="Mods_ModRand", srand="Mods_ModSrand")
+    runtime = sorted(HOST_LIBC | CHECKED_LIBC | {"malloc", "calloc", "realloc", "free"})
+    table = {
+        "format": 1,
+        "game_fingerprint": (build / "build-fingerprint.txt").read_text().strip(),
+        "aliases": aliases,
+        "runtime": {name: "GuestRuntime_" + name for name in runtime},
+        "pins": mod_pins(summary, address_tables.values()),
+        # abs and labs too: a mod is compiled freestanding, where clang
+        # calls them instead of expanding them as macOS's builtins.
+        "system_math": sorted(SYSTEM_MATH_IMPORTS | {"abs", "labs"}),
+    }
+    (build / "mod_translation.json").write_text(json.dumps(table, indent=1, sort_keys=True) + "\n")
+
+
 def link_game(
     build, jobs, path_for, tables, export_object, cc, sdk, flags, dependencies,
     extra_objects=(),
@@ -643,6 +759,25 @@ def link_game(
         import switch_deps
 
         return link_switch(build, switch_deps.link(objects, build / "memories.elf"))
+    if ANDROID_BIN:
+        # As build_game32.py links the fixed Android game, minus the fixed
+        # image base: the translated game loads wherever the system puts it.
+        command = [
+            cc, *darwin_flags(None), "-shared", "-o", str(build / "libgame.so"),
+            "-Wl,-Bsymbolic", "-Wl,--no-undefined", "-Wl,--wrap=exit", "-Wl,-soname,libgame.so",
+            "-Wl,-z,noexecstack", "-Wl,--export-dynamic",
+            # The state identity (translated_state_backend.c) is the GNU build ID.
+            "-Wl,--build-id=sha1",
+            *object_arguments(build, [str(path_for("obj", s, ".o")) for s, g in jobs]),
+            str(tables_obj), str(export_object),
+            f"-L{dependencies / 'lib'}", "-lSDL3", str(dependencies / "lib/libfreetype.a"),
+            str(dependencies / "lib/libpng16.a"), "-lz", "-lGLESv2", "-llog", "-landroid", "-lm", "-ldl",
+        ]
+        (build / "link-command.json").write_text(json.dumps(command, indent=2) + "\n")
+        status = run_logged(command, build / "logs/link.log")
+        print("Link " + ("failed: " + str(build / "logs/link.log") if status
+                         else "succeeded: " + str(build / "libgame.so")), flush=True)
+        return status
     command = [
         cc,
         *darwin_flags(sdk),
@@ -721,8 +856,9 @@ def link_switch(build, command):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", choices=["macos", "switch"], default="macos",
-                        help="macos (default) or switch: a Nintendo Switch homebrew .nro (tools/pc/switch_deps.py)")
+    parser.add_argument("--target", choices=["macos", "switch", "android-arm64-translated"], default="macos",
+                        help="macos (default), switch: a Nintendo Switch homebrew .nro (tools/pc/switch_deps.py), "
+                             "or android-arm64-translated")
     parser.add_argument("--build", type=Path)
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--compile-only", action="store_true")
@@ -731,6 +867,12 @@ def main():
         action=argparse.BooleanOptionalAction,
         default=True,
         help="Switch: link the repository's code mods (mods/*) into the .nro (default)",
+    )
+    parser.add_argument(
+        "--release",
+        action="store_true",
+        help="android-arm64-translated: leave out the test hooks (MEMORIES_TEST_HOOKS), as "
+             "build_game32.py --release does",
     )
     parser.add_argument(
         "--instrument-softgpu",
@@ -744,30 +886,55 @@ def main():
         help="Enable O2 translated IR/native helpers and audited SoftGpu boundaries (default); frontend remains O0",
     )
     args = parser.parse_args()
+    # build_game32 (imported for release_version) takes its own --target
+    # from sys.argv when it is imported: it must not see this one.
+    import sys
+
+    sys.argv = [sys.argv[0]]
+    global ANDROID_BIN, NM
     llvm = toolchain()
-    cc = str(llvm / "bin/clang")
     target = TARGETS[args.target]
+    host_flags = None
     if args.target == "switch":
         import switch_deps
 
         dependencies = switch_deps.ensure(link=not args.compile_only)
         sdk = str(switch_deps.DEVKITPRO)
         host_flags = switch_deps.compile_flags()
-        HOST.update(name="switch", flags=host_flags, nm=[switch_deps.nm()], prefix="",
+        cc = str(llvm / "bin/clang")
+        NM = switch_deps.nm()
+        HOST.update(name="switch", flags=host_flags, prefix="",
                     executable=target["executable"])
+    elif args.target == "android-arm64-translated":
+        import build_android_deps
+
+        ANDROID_BIN = Path(build_android_deps.llvm_bin())
+        cc = str(ANDROID_BIN / "clang")
+        NM = str(ANDROID_BIN / "llvm-nm")
+        dependencies = ROOT / "tmp/pc/android-deps/arm64-v8a"
+        sdk = None
+        HOST.update(name="android", prefix="", executable="libgame.so")
     else:
+        cc = str(llvm / "bin/clang")
         from macos_deps import ensure, sdk_path
 
         dependencies = ensure(jobs=args.jobs)
         sdk = str(sdk_path())
-        host_flags = None
-        HOST.update(flags=darwin_flags(sdk))
+        HOST.update(name="macos", flags=darwin_flags(sdk), prefix="_",
+                    executable=target["executable"])
     build = (args.build or ROOT / target["build"]).resolve()
     for d in ["raw", "ir", "obj", "logs"]:
         (build / d).mkdir(parents=True, exist_ok=True)
     address_tables = maps()
     groups = game_sources()
     natives = native_sources(target)
+    if ANDROID_BIN:
+        # GLES has no desktop GL presenter (build_game32.py ANDROID_BACKEND);
+        # the loader is libmain.so's own unit.
+        natives = sorted(
+            {"src/pc/render/gl_desktop_none.c" if s == "src/pc/render/present_pass.c" else s
+             for s in natives}
+        )
     required = {
         "src/pc/guest/translated_image_backend.c",
         "src/pc/guest/state_translated.c",
@@ -784,6 +951,15 @@ def main():
         ordinary.add("src/pc/compat/gte.c")
         # This adapter already resolves complete guest OT spans explicitly.
         ordinary.add("src/pc/compat/libgs_ot.c")
+    # A misspelt or moved UNLOWERED entry would leave its unit lowered without
+    # a word, and one that is also ordinary would lose its tokens.
+    for source in sorted(UNLOWERED):
+        if not (ROOT / source).is_file():
+            raise SystemExit(f"UNLOWERED: {source} does not exist")
+        if source not in natives:
+            raise SystemExit(f"UNLOWERED: {source} is not one of this target's native units")
+        if source in ordinary or source in ORDINARY:
+            raise SystemExit(f"UNLOWERED: {source} is ordinary too; a unit is one or the other")
     # Local independent runtime helpers must never resolve their own accesses.
     flags = [
         *guest_frontend_flags(sdk, host_flags),
@@ -798,6 +974,11 @@ def main():
     game_extra = ["-include", "src/pc/compat/pgxp_game.h"]
     if not args.optimize or args.instrument_softgpu:
         flags.append("-DMEMORIES_INSTRUMENT_SOFTGPU")
+    if ANDROID_BIN and not args.release:
+        # The test-only paths (MEMORIES_TEST_HOLD_GUEST and the others
+        # notes/pc-build.md lists), as in build_game32.py's builds that are
+        # not releases. macOS builds keep none.
+        flags.append("-DMEMORIES_TEST_HOOKS")
     # Keep compiler outputs tied to the complete toolchain and source state.
     # A reused build directory must never hide a translator, option,
     # compiler, or revision change behind timestamps alone.
@@ -805,7 +986,7 @@ def main():
     fingerprint_inputs.extend(
         path
         for path in (ROOT / "src").rglob("*")
-        if path.is_file() and path.suffix in {".c", ".h", ".S"}
+        if path.is_file() and path.suffix in {".c", ".h", ".inc", ".S"}
     )
     fingerprint_inputs.extend(
         path
@@ -917,6 +1098,8 @@ def main():
     extra_objects = []
     if HOST["name"] == "switch":
         extra_objects = link_builtin_mods(build, cc, flags, args.builtin_mods)
+    if ANDROID_BIN:
+        write_mod_translation(build, address_tables)
     status = link_game(
         build, jobs, path_for, tables, export_object, cc, sdk, flags, dependencies,
         extra_objects,

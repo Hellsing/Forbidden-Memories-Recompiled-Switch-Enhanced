@@ -32,6 +32,7 @@ int Memories_DiscReadSectors(int lba, int sectors, void *out)
     memcpy(out, disc + lba * 2048, (size_t)sectors * 2048);
     return sectors;
 }
+int Memories_DiscReadSectorsUntracked(int lba, int sectors, void *out) { return Memories_DiscReadSectors(lba, sectors, out); }
 
 static int disc_file(const char *path, int *lba, unsigned *size)
 {
@@ -74,6 +75,31 @@ static void write_png(const char *relative, const unsigned char *rgba, int width
     snprintf(path, sizeof(path), "%s/%s", root, relative);
     file = fopen(path, "wb");
     assert(file && fwrite(encoded, 1, size, file) == size && !fclose(file));
+}
+
+static void write_solid_png(const char *relative, unsigned char red, unsigned char green, unsigned char blue)
+{
+    unsigned char pixels[4 * 4 * 4], encoded[512];
+    png_image png = {0};
+    png_alloc_size_t size = sizeof(encoded);
+    char path[1024];
+    FILE *file;
+    int i;
+    for (i = 0; i < 16; i++) {
+        pixels[i * 4] = red;
+        pixels[i * 4 + 1] = green;
+        pixels[i * 4 + 2] = blue;
+        pixels[i * 4 + 3] = 255;
+    }
+    png.version = PNG_IMAGE_VERSION;
+    png.width = png.height = 4;
+    png.format = PNG_FORMAT_RGBA;
+    assert(png_image_write_to_memory(&png, encoded, &size, 0, pixels, 0, NULL));
+    snprintf(path, sizeof(path), "%s/%s", root, relative);
+    file = fopen(path, "wb");
+    assert(file);
+    assert(fwrite(encoded, 1, size, file) == size);
+    assert(!fclose(file));
 }
 
 /* A mod whose settings are named after the catalog's own folders. */
@@ -177,6 +203,49 @@ static void field_thumbnail(int named)
     assert(TextureDump_Recall(copied + 640, 64) == 0);
     TexturePack_Unload();
     assert(TexturePack_EntryFor(896, 0, 1, 896, 224, 0, 0) == 0);
+}
+
+/* A field's board picture (TexturePack_AddDiscImageGroup, fields.c):
+ * shown only while its group is selected, and still there after the packs
+ * reload (a texture-pack mod toggled, an HD pack setting changed). Runs
+ * after field_thumbnail, whose disc it reads. */
+static void disc_image_reload(void)
+{
+    uint16_t original[704];
+    const unsigned char blue[] = {0, 0, 255, 255};
+    char path[1024];
+    uint32_t rgb;
+    unsigned mark;
+    memcpy(original, disc + 2048, sizeof(original));
+    make_dir("board");
+    write_png("board/board.png", blue, 1, 1);
+    snprintf(path, sizeof(path), "%s/board/board.png", root);
+    assert(TexturePack_AddDiscImageGroup(7, path, "WA_MRG.MRG", 0, 20, 32, 8, 1280, 64, 20, 0, 40, 0, 0, 256, 254, 1));
+    /* A rolled back group (fields.c's five strips, one failing) is gone,
+     * through reloads too. */
+    mark = TexturePack_EntryCount();
+    assert(TexturePack_AddDiscImageGroup(8, path, "WA_MRG.MRG", 0, 20, 32, 8, 1280, 64, 20, 0, 40, 0, 0, 256, 254, 1));
+    TexturePack_RemoveEntriesFrom(mark);
+    TexturePack_Service();
+    TextureDump_Delivered(original, sizeof(original), 1, 0);
+    SoftGpu_Load(640, 256, 20, 32, original);
+    SoftGpu_Load(640, 500, 64, 1, original + 640);
+    TexturePack_Service();
+    assert(TexturePack_EntryFor(640, 256, 1, 640, 500, 0, 0) == 0); /* group 0 selected */
+    TexturePack_SelectGroup(7);
+    assert(TexturePack_EntryFor(640, 256, 1, 640, 500, 0, 0) != 0);
+    assert(TextureDump_Sample(640, 256, 1, 10 << 16, 10 << 16, &rgb) == 1 && rgb == 0x0000ff);
+    TexturePack_Unload();
+    TexturePack_Service();
+    TextureDump_Delivered(original, sizeof(original), 1, 0);
+    SoftGpu_Load(640, 256, 20, 32, original);
+    SoftGpu_Load(640, 500, 64, 1, original + 640);
+    TexturePack_Service();
+    assert(TexturePack_EntryFor(640, 256, 1, 640, 500, 0, 0) != 0);
+    assert(TextureDump_Sample(640, 256, 1, 10 << 16, 10 << 16, &rgb) == 1 && rgb == 0x0000ff);
+    TexturePack_SelectGroup(8);
+    assert(TexturePack_EntryFor(640, 256, 1, 640, 500, 0, 0) == 0);
+    TexturePack_SelectGroup(0);
 }
 
 /* A mod card's thumbnail made from an 8x4 PNG whose middle four columns
@@ -480,6 +549,175 @@ static void shared_word(void)
     disc_ready = 0;
 }
 
+/* The pack's images are read on other threads (texture_pack.c, Decode) and
+ * still given by the Service after the upload or the draw that wanted them:
+ * a sheet's head (a, through palette 1536) and another block naming the
+ * same PNG with the same geometry (c) share one read; the head's other
+ * reading (b, palette 1568) is read ahead, so the Service that gives it has
+ * nothing left to read; and packs unloaded while a read ahead is under way
+ * leave nothing behind when loaded again. */
+static void read_ahead(void)
+{
+    static const char manifest[] =
+        "[{\"file\":\"a.png\",\"archive\":\"WA_MRG.MRG\",\"offset\":0,\"words\":2,\"rows\":1,"
+        "\"bpp\":4,\"stride\":64,\"clut_offset\":1536,\"clut_entries\":16,\"crop_left\":0,\"width\":6},"
+        "{\"file\":\"b.png\",\"archive\":\"WA_MRG.MRG\",\"offset\":0,\"words\":2,\"rows\":1,"
+        "\"bpp\":4,\"stride\":64,\"clut_offset\":1568,\"clut_entries\":16,\"crop_left\":0,\"width\":6},"
+        "{\"file\":\"a.png\",\"archive\":\"WA_MRG.MRG\",\"offset\":64,\"words\":2,\"rows\":1,"
+        "\"bpp\":4,\"stride\":64,\"clut_offset\":1536,\"clut_entries\":16,\"crop_left\":0,\"width\":6}]";
+    unsigned char red[6 * 4], green[6 * 4];
+    unsigned now, ahead, shared, now0, ahead0, shared0;
+    char path[1024];
+    uint32_t rgb;
+    int i, threads, round;
+    for (i = 0; i < 6; i++) {
+        red[i * 4] = 255, red[i * 4 + 1] = 0, red[i * 4 + 2] = 0, red[i * 4 + 3] = 255;
+        green[i * 4] = 0, green[i * 4 + 1] = 255, green[i * 4 + 2] = 0, green[i * 4 + 3] = 255;
+    }
+    make_dir("ahead");
+    write_png("ahead/a.png", red, 6, 1);
+    write_png("ahead/b.png", green, 6, 1);
+    write_text("ahead/manifest.json", manifest);
+    memset(disc, 0, sizeof(disc));
+    for (i = 0; i < 2048; i++) disc[2048 + i] = (unsigned char)(0x11 * (i % 15 + 1));
+    for (i = 0; i < 32; i++) {          /* two palettes whose every entry shows */
+        disc[2048 + 1536 + i * 2] = (unsigned char)(i * 2 + 1);
+        disc[2048 + 1536 + i * 2 + 1] = 0x10;
+    }
+    disc_ready = 1;
+    TextureDump_SetDiscFiles(disc_file);
+    snprintf(path, sizeof(path), "%s/ahead", root);
+    for (round = 0; round < 2; round++) {
+        assert(TexturePack_Load(path, 1, NULL, NULL, NULL, 0) == 3);
+        TexturePack_Service();
+        TexturePack_DecodeStats(&now0, &ahead0, &shared0, &threads);
+        TextureDump_Delivered(disc + 2048, 2048, 1, 0);
+        SoftGpu_Load(0, 0, 64, 16, (const uint16_t *)(disc + 2048));
+        TexturePack_Service();
+        /* Both heads have their image now, read once between them. */
+        assert(*TextureDump_Cell(0, 0, 0) && *TextureDump_Cell(32, 0, 0));
+        TexturePack_DecodeStats(&now, &ahead, &shared, &threads);
+        assert(threads > 0);
+        assert(now == now0 + 1 && shared == shared0 + 1 && ahead == ahead0);
+        if (!round) {
+            TexturePack_Unload();   /* b may be under way: its thread drops it */
+            continue;
+        }
+        TexturePack_DecodeSettle();
+        /* b is drawn through its palette: nothing yet, as before, the next
+         * Service gives what was read ahead. */
+        assert(TextureDump_Prepare(0, 0, 0, 16, 12, 0, 0) == 0);
+        TexturePack_Service();
+        TexturePack_DecodeStats(&now, &ahead, &shared, &threads);
+        assert(now == now0 + 1 && ahead == ahead0 + 1 && shared == shared0 + 1);
+        assert(TextureDump_Prepare(0, 0, 0, 16, 12, 0, 0) == 2);
+        assert(TextureDump_Sample(0, 0, 0, 1 << 16, 0, &rgb) == 1 && rgb == 0x00ff00);
+        assert(TextureDump_Prepare(0, 0, 0, 0, 12, 0, 0) == 1);
+        assert(TextureDump_Sample(0, 0, 0, 1 << 16, 0, &rgb) == 1 && rgb == 0xff0000);
+    }
+    TexturePack_Unload();
+    disc_ready = 0;
+}
+
+/* A wide replacement and one replacement per row describe the same 4x4
+ * upload. A later-loaded pack replaces every covered row, regardless of
+ * whether its entry is wide or one-row specific. */
+static void rank_preference(void)
+{
+    char wide[1024], rows[1024];
+    uint16_t upload[16] = {0};
+    int i, y;
+    make_dir("rank");
+    make_dir("rank/wide");
+    make_dir("rank/rows");
+    write_solid_png("rank/wide/wide.png", 255, 0, 0);
+    for (i = 0; i < 4; i++) {
+        char name[64];
+        snprintf(name, sizeof(name), "rank/rows/row%d.png", i);
+        write_solid_png(name, 0, 255, 0);
+    }
+    write_text("rank/wide/manifest.json",
+               "[{\"file\":\"wide.png\",\"archive\":\"WA_MRG.MRG\",\"offset\":0,\"words\":4,\"rows\":4,\"bpp\":16}]");
+    write_text("rank/rows/manifest.json",
+               "[{\"file\":\"row0.png\",\"archive\":\"WA_MRG.MRG\",\"offset\":0,\"words\":4,\"rows\":1,\"bpp\":16,\"row_offsets\":[0]},"
+               "{\"file\":\"row1.png\",\"archive\":\"WA_MRG.MRG\",\"offset\":8,\"words\":4,\"rows\":1,\"bpp\":16,\"row_offsets\":[0]},"
+               "{\"file\":\"row2.png\",\"archive\":\"WA_MRG.MRG\",\"offset\":16,\"words\":4,\"rows\":1,\"bpp\":16,\"row_offsets\":[0]},"
+               "{\"file\":\"row3.png\",\"archive\":\"WA_MRG.MRG\",\"offset\":24,\"words\":4,\"rows\":1,\"bpp\":16,\"row_offsets\":[0]}]");
+    snprintf(wide, sizeof(wide), "%s/rank/wide", root);
+    snprintf(rows, sizeof(rows), "%s/rank/rows", root);
+    memset(disc, 0, sizeof(disc));
+    memcpy(disc + 2048, upload, sizeof(upload));
+    disc_ready = 1;
+    TextureDump_SetDiscFiles(disc_file);
+
+    /* The later per-row pack wins the offset-zero tie: all rows are green. */
+    assert(TexturePack_Load(wide, 1, NULL, NULL, NULL, 0) == 1);
+    assert(TexturePack_Load(rows, 2, NULL, NULL, NULL, 0) == 4);
+    TexturePack_Service();
+    TextureDump_Delivered(upload, sizeof(upload), 1, 0);
+    SoftGpu_Load(0, 0, 4, 4, upload);
+    TexturePack_Service();
+    for (y = 0; y < 4; y++) assert(*TextureDump_Cell(0, y, 0) == (0x8000 | 0x03e0));
+    TexturePack_Unload();
+
+    /* The later wide pack overrides every earlier per-row replacement. */
+    assert(TexturePack_Load(rows, 1, NULL, NULL, NULL, 0) == 4);
+    assert(TexturePack_Load(wide, 2, NULL, NULL, NULL, 0) == 1);
+    TexturePack_Service();
+    TextureDump_Delivered(upload, sizeof(upload), 1, 0);
+    SoftGpu_Load(0, 0, 4, 4, upload);
+    TexturePack_Service();
+    for (y = 0; y < 4; y++) assert(*TextureDump_Cell(0, y, 0) == (0x8000 | 0x001f));
+    TexturePack_Unload();
+    disc_ready = 0;
+}
+
+/* A later wide image must still override all rows when an earlier pack has
+ * more entries than the former bounded reverse lookup considered. */
+static void large_rank_preference(void)
+{
+    char wide[1024], rows[1024], manifest[32768];
+    uint16_t upload[4 * 128] = {0};
+    size_t used;
+    int i, y;
+    make_dir("large-rank");
+    make_dir("large-rank/wide");
+    make_dir("large-rank/rows");
+    write_solid_png("large-rank/wide/wide.png", 255, 0, 0);
+    used = (size_t)snprintf(manifest, sizeof(manifest), "[");
+    for (i = 0; i < 128; i++) {
+        char name[64];
+        int written;
+        snprintf(name, sizeof(name), "large-rank/rows/row%d.png", i);
+        write_solid_png(name, 0, 255, 0);
+        written = snprintf(manifest + used, sizeof(manifest) - used,
+                           "%s{\"file\":\"row%d.png\",\"archive\":\"WA_MRG.MRG\",\"offset\":%d,\"words\":4,\"rows\":1,\"bpp\":16}",
+                           i ? "," : "", i, i * 8);
+        assert(written > 0 && (size_t)written < sizeof(manifest) - used);
+        used += (size_t)written;
+    }
+    assert(used + 2 <= sizeof(manifest));
+    strcpy(manifest + used, "]");
+    write_text("large-rank/wide/manifest.json",
+               "[{\"file\":\"wide.png\",\"archive\":\"WA_MRG.MRG\",\"offset\":0,\"words\":4,\"rows\":128,\"bpp\":16}]");
+    write_text("large-rank/rows/manifest.json", manifest);
+    snprintf(wide, sizeof(wide), "%s/large-rank/wide", root);
+    snprintf(rows, sizeof(rows), "%s/large-rank/rows", root);
+    memset(disc, 0, sizeof(disc));
+    memcpy(disc + 2048, upload, sizeof(upload));
+    disc_ready = 1;
+    TextureDump_SetDiscFiles(disc_file);
+    assert(TexturePack_Load(rows, 1, NULL, NULL, NULL, 0) == 128);
+    assert(TexturePack_Load(wide, 2, NULL, NULL, NULL, 0) == 1);
+    TexturePack_Service();
+    TextureDump_Delivered(upload, sizeof(upload), 1, 0);
+    SoftGpu_Load(0, 0, 4, 128, upload);
+    TexturePack_Service();
+    for (y = 0; y < 128; y++) assert(*TextureDump_Cell(0, y, 0) == (0x8000 | 0x001f));
+    TexturePack_Unload();
+    disc_ready = 0;
+}
+
 /* The same asset shipped twice, once under a setting that is on and once
  * under one that is off: the enabled copy must be the one used. */
 static void duplicate_settings(void)
@@ -570,16 +808,58 @@ static void bank_sprites(void)
     i = TexturePack_BankEntryFor(13, 256, 0, 1, 0, 254, 0, 0);
     assert(TexturePack_BankEntryLevelFor(i, 1) == 2 && TexturePack_BankEntryLevelFor(i, 2) == 1);
     assert(TexturePack_BankEntryLevelFor(i, 4) == 0);
+    /* A level's size is max(1, floor(level 0's size >> level)), the one
+     * bind_pack_entry's glTexImage2D calls build a real GL mip chain from --
+     * rounding a level's own half up instead (6 -> "4" at level 2) agrees
+     * with that for a power-of-two image (where up and down never differ)
+     * but not for this one: level 2 of 6x6 must be 1x1, not 2x2, or the
+     * uploaded texture is mipmap-incomplete and GL_NEAREST_MIPMAP_NEAREST
+     * samples it as nothing. */
+    {
+        unsigned char six[6 * 6 * 4];
+        char d[1024];
+        for (i = 0; i < 6 * 6; i++) { unsigned char *p = &six[i * 4]; p[0] = p[1] = p[2] = p[3] = 255; }
+        write_png("bank/d.png", six, 6, 6);
+        snprintf(d, sizeof(d), "%s/bank/d.png", root);
+        assert(TexturePack_AddBankSpriteCrop(13, 384, 0, 1, 0, 254, 0, 0, 6, 6, d, 0, 0, 6, 6));
+        i = TexturePack_BankEntryFor(13, 384, 0, 1, 0, 254, 0, 0);
+        assert(TexturePack_BankEntryLevel(i, 2, &pixels, &w, &h) && w == 1 && h == 1);
+    }
     TexturePack_BankSpritesClear(TEXTURE_BANK_OWNER_LAYOUT_FRAME);
     TexturePack_Unload();
     assert(TexturePack_BankSample(14, 0, 0, 0, 0, 257, 1 << 16, 1 << 16, 2, &rgb) == 1 && rgb == 0xff0000);
     TexturePack_BankSpritesClear(TEXTURE_BANK_OWNER_STARS);
+    /* A PNG read once is kept by its path even after no sprite shows it (the
+     * spare images), so one edited on disk is read again only once the spares
+     * are forgotten; one a sprite still shows is not dropped. */
+    write_png("bank/e.png", red, 1, 1);
+    snprintf(a, sizeof(a), "%s/bank/e.png", root);
+    TexturePack_BankSpritesUseOwner(TEXTURE_BANK_OWNER_LAYOUT_FRAME);
+    assert(TexturePack_AddBankSprite(13, 0, 0, 1, 0, 254, 0, 0, 4, 4, a));
+    TexturePack_BankImagesForgetSpare();   /* still shown: kept */
+    assert(TexturePack_BankSample(13, 0, 0, 1, 0, 254, 1 << 16, 1 << 16, 2, &rgb) == 1 && rgb == 0xff0000);
+    TexturePack_BankSpritesClear(TEXTURE_BANK_OWNER_LAYOUT_FRAME);
+    write_png("bank/e.png", green, 1, 1);
+    assert(TexturePack_AddBankSprite(13, 0, 0, 1, 0, 254, 0, 0, 4, 4, a));
+    assert(TexturePack_BankSample(13, 0, 0, 1, 0, 254, 1 << 16, 1 << 16, 2, &rgb) == 1 && rgb == 0xff0000);
+    TexturePack_BankSpritesClear(TEXTURE_BANK_OWNER_LAYOUT_FRAME);
+    TexturePack_BankImagesForgetSpare();
+    assert(TexturePack_AddBankSprite(13, 0, 0, 1, 0, 254, 0, 0, 4, 4, a));
+    assert(TexturePack_BankSample(13, 0, 0, 1, 0, 254, 1 << 16, 1 << 16, 2, &rgb) == 1 && rgb == 0x00ff00);
+    TexturePack_BankSpritesClear(TEXTURE_BANK_OWNER_LAYOUT_FRAME);
+    TexturePack_BankImagesForgetSpare();
+    TexturePack_BankImagesForgetSpare();   /* none left: nothing to do */
 }
 
 int main(void)
 {
     char path[1024], problems[256];
+    unsigned now, ahead, shared, made_now, made_ahead, made_shared;
+    int threads;
     assert(scratch_dir(root, sizeof(root), "memories-texture-pack"));
+    /* No pack image wanted yet: no thread to read one. */
+    TexturePack_DecodeStats(&now, &ahead, &shared, &threads);
+    assert(threads == 0);
     make_dir("pack");
     write_text("pack/a.png", "\x89PNG\r\n\x1a\n");
     write_text("pack/manifest.json",
@@ -606,11 +886,19 @@ int main(void)
     named_assets();
     named_folder();
     shared_word();
+    read_ahead();
+    rank_preference();
+    large_rank_preference();
     duplicate_settings();
     bank_sprites();
     field_thumbnail(0);
     field_thumbnail(1);
+    disc_image_reload();
+    /* A made image is read where it is wanted, by none of the threads. */
+    TexturePack_DecodeStats(&made_now, &made_ahead, &made_shared, &threads);
     made_image();
+    TexturePack_DecodeStats(&now, &ahead, &shared, &threads);
+    assert(now == made_now && ahead == made_ahead && shared == made_shared);
     stp_palette();
     puts("texture pack tests passed");
     return 0;

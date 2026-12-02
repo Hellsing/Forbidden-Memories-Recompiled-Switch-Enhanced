@@ -1,9 +1,12 @@
 #include "hud.h"
 #include "log.h"
+#include "recorder.h"
+#include "pc/cards/font_art.h"
 #include "pc/cards/fusion_helper.h"
 #include "pc/cards/free_duel_progress.h"
 #include "pc/cards/rank_meter.h"
 #include "pc/audio/spu.h"
+#include "pc/mods/modapi.h"
 #include "pc/mods/mods.h"
 #include "pc/guest/state.h"
 #include "pc/platform/platform.h"
@@ -16,7 +19,10 @@
 #include <stdio.h>
 #include <string.h>
 
-static struct { int x, y, w, h; } bounds;
+static struct { int x, y, w, h; } bounds, others;
+/* The mods' overlays when Hud_DrawMods drew them ahead of the next Hud_Draw:
+ * what they covered. */
+static struct { int drawn, x, y, w, h; } mods_first;
 
 static uint32_t blend(uint32_t under, uint32_t over, unsigned alpha)
 {
@@ -51,7 +57,7 @@ static void draw_stats(MenuCanvas *canvas)
     const FrameStats *stats = Memories_FrameStats();
     char line[512], rate[32] = "";
     int level = Settings_Get(SET_SHOW_HUD), y, queued, lba, music = 0, sfx = 0, v, s = Menu_Scale();
-    unsigned underruns, bytes_per_second;
+    unsigned underruns, bytes_per_second, fifo_queued, fifo_skipped;
     const char *tail[8];
     int tail_count, i;
     bounds.x = bounds.y = bounds.w = bounds.h = 0;
@@ -86,8 +92,15 @@ static void draw_stats(MenuCanvas *canvas)
              stats->missed_vblanks, stats->draw_words, stats->draw_us, Platform_PresentCap(),
              Platform_PresentPeriodUs());
     text(canvas, bounds.x + 10 * s, &y, line);
-    Platform_AudioStats(&queued, &underruns);
-    snprintf(line, sizeof(line), "audio queued %d frames, underruns %u", queued, underruns);
+    /* While a replay records or plays, the device plays the game's frames
+     * from the stepped mixer's FIFO: its own fill and counts. */
+    if (Platform_AudioFifoStats(&fifo_queued, NULL, &underruns, &fifo_skipped)) {
+        snprintf(line, sizeof(line), "audio FIFO %u ms queued, underruns %u, skipped %u frames",
+                 fifo_queued * 1000u / 44100u, underruns, fifo_skipped);
+    } else {
+        Platform_AudioStats(&queued, &underruns);
+        snprintf(line, sizeof(line), "audio queued %d frames, late callbacks %u", queued, underruns);
+    }
     text(canvas, bounds.x + 10 * s, &y, line);
     Memories_DiscStats(&lba, &bytes_per_second);
     snprintf(line, sizeof(line), "disc LBA %d, %u bytes/s", lba, bytes_per_second);
@@ -107,40 +120,112 @@ static void draw_stats(MenuCanvas *canvas)
     }
 }
 
-/* One rectangle over what has been drawn so far and x, y, w, h. */
-static void cover(int x, int y, int w, int h)
+/* One rectangle over what has been drawn so far and x, y, w, h: into the
+ * HUD's bounds, and when it is not the mods' into `others` too. */
+static void grow(int *bx, int *by, int *bw, int *bh, int x, int y, int w, int h)
 {
     if (!w || !h) return;
-    if (bounds.w && bounds.h) {
-        int right = bounds.x + bounds.w > x + w ? bounds.x + bounds.w : x + w;
-        int bottom = bounds.y + bounds.h > y + h ? bounds.y + bounds.h : y + h;
-        x = bounds.x < x ? bounds.x : x;
-        y = bounds.y < y ? bounds.y : y;
+    if (*bw && *bh) {
+        int right = *bx + *bw > x + w ? *bx + *bw : x + w;
+        int bottom = *by + *bh > y + h ? *by + *bh : y + h;
+        x = *bx < x ? *bx : x;
+        y = *by < y ? *by : y;
         w = right - x;
         h = bottom - y;
     }
-    bounds.x = x; bounds.y = y; bounds.w = w; bounds.h = h;
+    *bx = x; *by = y; *bw = w; *bh = h;
+}
+
+static void cover(int x, int y, int w, int h)
+{
+    grow(&bounds.x, &bounds.y, &bounds.w, &bounds.h, x, y, w, h);
+    grow(&others.x, &others.y, &others.w, &others.h, x, y, w, h);
+}
+
+static void cover_mods(int x, int y, int w, int h)
+{
+    grow(&bounds.x, &bounds.y, &bounds.w, &bounds.h, x, y, w, h);
+}
+
+void Hud_DrawMods(MenuCanvas *canvas)
+{
+    Mods_DrawOverlay(canvas, Menu_Scale(), Menu_DrawTextScaled, Menu_TextWidthScaled, &mods_first.x, &mods_first.y,
+                     &mods_first.w, &mods_first.h);
+    mods_first.drawn = 1;
+}
+
+void Hud_ListMods(MenuCanvas *canvas)
+{
+    int x, y, w, h;
+    Mods_DrawOverlay(canvas, Menu_Scale(), Menu_DrawTextScaled, Menu_TextWidthScaled, &x, &y, &w, &h);
+}
+
+/* A replay in play that has parted from its recording (recorder.c, the out-of-step check): a red "!" and the frame
+ * it parted at, in the game's own font (font_art.h) at the picture's top right, for the rest of the play. Host-drawn
+ * and never in VRAM, so it cannot reach the hash. Under the statistics' panel when that one is there (it sits at the
+ * window's top right too): below it. */
+enum { PARTED_MIDDLE = 9, PARTED_MARGIN = 3 };
+static struct { int x, y, w, h; } stats_box; /* the statistics' panel as draw_stats left it, before the other overlays grew `bounds` */
+
+static void draw_parted(MenuCanvas *canvas, int *x, int *y, int *w, int *h)
+{
+    unsigned frame;
+    char text[24];
+    FontArtView picture;
+    int middle = PARTED_MIDDLE;
+    *x = *y = *w = *h = 0;
+    if (Recorder_ReplayState(&frame) != 2) return;
+    FusionHelper_GetViewport(&picture.x, &picture.y, &picture.w, &picture.h);
+    if (picture.w <= 0 || picture.h <= 0) return;
+    picture.width_2d = Platform_Widescreen() ? 426 : 320;
+    /* Under the level-1 statistics' panel, which the stats drew first (stats_box). */
+    if (Settings_Get(SET_SHOW_HUD) == 1 && stats_box.w && stats_box.h && stats_box.y + stats_box.h > picture.y)
+        middle = (stats_box.y + stats_box.h - picture.y) * 240 / picture.h + PARTED_MIDDLE;
+    snprintf(text, sizeof(text), "!%u", frame);
+    FontArt_Draw(canvas, &picture, 160 + picture.width_2d / 2 - PARTED_MARGIN, middle, text, FONT_ART_RED, x, y, w, h);
 }
 
 /* The statistics, the fusion helper, duel rank and Free Duel progress, the
- * mods' overlays, then the save slot or deck menu over them. */
+ * mods' overlays (unless Hud_DrawMods drew them first), then the save slot or
+ * deck menu over them. */
 void Hud_Draw(MenuCanvas *canvas)
 {
-    int x, y, w, h;
+    int x, y, w, h, mods_drawn = mods_first.drawn;
+    unsigned hidden = Mods_HiddenHud(); /* parts a mod hides (host->hide_hud) */
+    mods_first.drawn = 0;
     draw_stats(canvas);
-    FusionHelper_Draw(canvas, &x, &y, &w, &h);
-    cover(x, y, w, h);
-    RankMeter_Draw(canvas, &x, &y, &w, &h);
-    cover(x, y, w, h);
-    FreeDuelProgress_Draw(canvas, &x, &y, &w, &h);
-    cover(x, y, w, h);
+    others = bounds; /* the statistics' */
+    stats_box.x = bounds.x; stats_box.y = bounds.y; stats_box.w = bounds.w; stats_box.h = bounds.h;
+    if (mods_drawn) cover_mods(mods_first.x, mods_first.y, mods_first.w, mods_first.h);
+    if (!(hidden & MEMORIES_HUD_FUSION_HELPER)) {
+        FusionHelper_Draw(canvas, &x, &y, &w, &h);
+        cover(x, y, w, h);
+    }
+    if (!(hidden & MEMORIES_HUD_RANK)) {
+        RankMeter_Draw(canvas, &x, &y, &w, &h);
+        cover(x, y, w, h);
+    }
+    if (!(hidden & MEMORIES_HUD_FREE_DUEL_PROGRESS)) {
+        FreeDuelProgress_Draw(canvas, &x, &y, &w, &h);
+        cover(x, y, w, h);
+    }
     TitleScreen_Draw(canvas, &x, &y, &w, &h);
     cover(x, y, w, h);
-    Mods_DrawOverlay(canvas, Menu_Scale(), Menu_DrawTextScaled, Menu_TextWidthScaled, &x, &y, &w, &h);
+    draw_parted(canvas, &x, &y, &w, &h);
     cover(x, y, w, h);
+    if (!mods_drawn) {
+        Mods_DrawOverlay(canvas, Menu_Scale(), Menu_DrawTextScaled, Menu_TextWidthScaled, &x, &y, &w, &h);
+        cover_mods(x, y, w, h);
+    }
     SaveMenu_Draw(canvas, &x, &y, &w, &h);
     if (!w || !h) DeckMenu_Draw(canvas, &x, &y, &w, &h);
     cover(x, y, w, h);
+}
+
+static unsigned parted_signature(void)
+{
+    unsigned frame;
+    return Recorder_ReplayState(&frame) == 2 ? frame * 2u + 1u : 0;
 }
 
 static unsigned stats_signature(void)
@@ -152,15 +237,32 @@ static unsigned stats_signature(void)
     return (stats->fps_tenths * 4096u + stats->shown_tenths) * 512u + (unsigned)(Platform_ClockRate() + 1) * 4u + 1u;
 }
 
+unsigned Hud_OtherSignature(void)
+{
+    unsigned hidden = Mods_HiddenHud();
+    return stats_signature() ^ SaveMenu_Signature() * 2654435761u ^ DeckMenu_Signature() * 40503u ^
+           (hidden & MEMORIES_HUD_FUSION_HELPER ? 0 : FusionHelper_Signature()) * 16777619u ^
+           (hidden & MEMORIES_HUD_RANK ? 0 : RankMeter_Signature()) * 3266489917u ^ hidden * 2654435741u ^
+           (hidden & MEMORIES_HUD_FREE_DUEL_PROGRESS ? 0 : FreeDuelProgress_Signature()) * 2654435789u ^
+           TitleScreen_Signature() * 2166136261u ^ parted_signature() * 2654435723u;
+}
+
+unsigned Hud_ModsSignature(void)
+{
+    return Mods_OverlaySignature(Memories_PresentedFrames()) * 2246822519u;
+}
+
 unsigned Hud_Signature(void)
 {
-    return stats_signature() ^ SaveMenu_Signature() * 2654435761u ^ DeckMenu_Signature() * 40503u ^
-           FusionHelper_Signature() * 16777619u ^ RankMeter_Signature() * 3266489917u ^
-           FreeDuelProgress_Signature() * 2654435789u ^ TitleScreen_Signature() * 2166136261u ^
-           Mods_OverlaySignature(Memories_PresentedFrames()) * 2246822519u;
+    return Hud_OtherSignature() ^ Hud_ModsSignature();
 }
 
 void Hud_Bounds(int *x, int *y, int *w, int *h)
 {
     *x = bounds.x; *y = bounds.y; *w = bounds.w; *h = bounds.h;
+}
+
+void Hud_OtherBounds(int *x, int *y, int *w, int *h)
+{
+    *x = others.x; *y = others.y; *w = others.w; *h = others.h;
 }

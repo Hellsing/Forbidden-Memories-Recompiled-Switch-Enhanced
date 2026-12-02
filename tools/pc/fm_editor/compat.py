@@ -19,15 +19,17 @@ from pathlib import Path
 from .gamedata import FRAME_COLOR_NAMES, TYPE_MAGIC
 from .model import type_named
 
-HOST_API = 12
+HOST_API = 30
 
 # The release each mod API first shipped in, for the hints. An API past the
 # last listed is newer than every release.
-RELEASES = {9: "v0.2.0", 10: "v0.2.1-preview.1"}
+RELEASES = {9: "v0.2.0", 10: "v0.2.1-preview.1", 11: "v0.3.0", 12: "v0.3.0"}
 
 # tables.c read_limits: what v0.2.1-preview.1 and older know.
 OLD_LIMITS = ("stats", "attack", "defense", "life_points", "two_player", "starchips", "chest", "free_duel_record",
               "two_player_record")
+# The values a game of API 12 and older leaves out.
+API_13_LIMITS = ("card_drops",)
 
 
 def release_text(api: int) -> str:
@@ -100,6 +102,15 @@ def _has_key(value, key: str) -> bool:
         return key in value or any(_has_key(item, key) for item in value.values())
     if isinstance(value, list):
         return any(_has_key(item, key) for item in value)
+    return False
+
+
+def _has_action(value, action: str) -> bool:
+    """Whether any object in value, at any depth, has "action": action."""
+    if isinstance(value, dict):
+        return value.get("action") == action or any(_has_action(item, action) for item in value.values())
+    if isinstance(value, list):
+        return any(_has_action(item, action) for item in value)
     return False
 
 
@@ -186,10 +197,186 @@ def features(manifest: dict, project=None) -> list:
             add(11, "a ritual of other than three tributes")
     limits = manifest.get("limits")
     if isinstance(limits, dict):
-        newer = sorted(key for key in limits if key not in OLD_LIMITS)
+        newer = sorted(key for key in limits if key not in OLD_LIMITS and key not in API_13_LIMITS)
         if newer:
             add(11, "the values " + ", ".join(newer))
+    # --- API 13 -------------------------------------------------------------
+    if isinstance(limits, dict) and "card_drops" in limits:
+        add(13, "the cards a win deals locked (\"limits\" \"card_drops\")")
+    # --- API 14 -------------------------------------------------------------
+    if "tower" in manifest:
+        add(14, "a tower (\"tower\")")
+    for entry in _entries(manifest.get("duelists")) + _roster_files(project):
+        if "tower_only" in entry:
+            add(14, "a duelist of the tower's alone (\"tower_only\")")
+        if isinstance(entry.get("unlock"), dict) and "tower" in entry["unlock"]:
+            add(14, "a duelist's \"unlock\" \"tower\"")
+    for part in (title, menu):
+        if _has_action(part, "tower"):
+            add(14, "a menu item's action \"tower\"")
+    # --- API 15 -------------------------------------------------------------
+    if "card_types" in manifest:
+        add(15, "custom card types (\"card_types\")")
+    # --- API 16 -------------------------------------------------------------
+    if "attributes" in manifest:
+        add(16, "mod-defined card attributes (\"attributes\")")
+    # --- API 17 -------------------------------------------------------------
+    for entry in _entries(manifest.get("duelists")) + _roster_files(project):
+        if "bust" in entry:
+            add(17, "a duelist's bust (\"bust\")")
+        if "replace_bust" in entry:
+            add(17, "a disc duelist's bust in the campaign (\"replace_bust\")")
+    if _named_expression(manifest.get("tower")):
+        add(17, "a story's character by its bust's expression (\"expression\": a name, or a number past 3)")
+    # --- API 18 -------------------------------------------------------------
+    for entry in _entries(manifest.get("cards")):
+        if "frame_style" in entry:
+            add(18, "a card's own frame style (\"frame_style\")")
+    for what in _frame_features(manifest.get("card_layout")):
+        add(18, what)
+    # --- API 20 (19 is held for #391's monster effects) ---------------------
+    if "fields" in manifest:
+        add(20, "mod-defined duel fields (\"fields\")")
+    for entry in _entries(manifest.get("cards")):
+        for effect in _entries(entry.get("monster_effects")):
+            if isinstance(effect, dict) and effect.get("do") == "change_field":
+                add(20, "a monster effect that changes the field (\"change_field\")")
+    # --- API 21 -------------------------------------------------------------
+    if manifest.get("models"):
+        add(21, "battle models the mod adds (\"models\")")
+    # --- API 23 (also the code mods' mouse, overlay pictures and clip) -----
+    menu = manifest.get("menu")
+    if isinstance(menu, dict) and "slide" in menu:
+        add(23, "the menu's slide (\"slide\")")
+    # --- API 24 is the code mods' pointer and wheel ------------------------
+    # --- API 25 ---------------------------------------------------------------
+    for what in _retail_frame_captions(manifest.get("card_layout")):
+        add(25, what)
+    # --- API 26 ---------------------------------------------------------------
+    for entry in _entries(manifest.get("cards")):
+        if "variant_permille" in entry or "variant_label" in entry:
+            add(26, "a card that is a variant of another (\"variant_permille\")")
+    # --- API 27 ---------------------------------------------------------------
+    for entry in _entries(manifest.get("cards")):
+        if "art_transparent" in entry:
+            add(27, "a card's see-through picture (\"art_transparent\")")
+    layout = manifest.get("card_layout")
+    styles = layout.get("frame_styles") if isinstance(layout, dict) else None
+    for node, where in [(layout, "")] + [(style, "a frame style's ") for style in
+                                          (styles.values() if isinstance(styles, dict) else ())]:
+        if not isinstance(node, dict):
+            continue
+        for key in ("game_frame", "parts_over_art"):
+            if where and key in node:
+                add(27, "a frame style's \"%s\"" % key)
+        if isinstance(node.get("stars"), dict) and node["stars"].get("image"):
+            add(27, where + "level stars from a picture (\"stars\" \"image\")")
+        for key in ("atk_label", "dfd_label"):
+            if isinstance(node.get(key), dict) and "color" in node[key]:
+                add(27, "a \"color\" on %s\"%s\"" % (where, key))
+        # A digit strip's numbers take the color of `atk`/`def` (in `digits` or beside it, as
+        # card_layout.c's digit_stat_part reads them); an older game drew the strip untinted.
+        digits = node.get("digits")
+        if isinstance(digits, dict) and digits.get("image"):
+            for key in ("atk", "def"):
+                part = digits.get(key) if isinstance(digits.get(key), dict) else node.get(key)
+                if isinstance(part, dict) and "color" in part:
+                    add(27, "a \"color\" on %sdigit strip's \"%s\"" % (where, key))
     return out
+
+
+# card_layout keys a game of API 17 or older never reads. What API 11 reads
+# stays at 11: frame_styles' image, hand_color, width and height, frame_for,
+# default_style, and the layout's own art, attribute, spell, atk, def, stars
+# and digits.
+_LAYOUT_KEYS_18 = ("default_styles", "atk_label", "dfd_label", "type_label")
+_STYLE_KEYS_18 = ("hand_image", "field_image", "field_back_image", "back_image", "library_icon", "hand",
+                  "full_bleed", "atk_label", "dfd_label", "type_label", "digits", "title", "stars", "attribute",
+                  "spell", "art", "atk", "def")
+_PART_KEYS_18 = ("hide", "hidden", "show", "color")
+
+
+def _frame_features(layout) -> list:
+    """What a card_layout uses that the frame styles added (mod API 18), each
+    said once."""
+    if not isinstance(layout, dict):
+        return []
+    found = [f"the card layout's \"{key}\"" for key in _LAYOUT_KEYS_18 if key in layout]
+    styles = layout.get("frame_styles")
+    for style in (styles.values() if isinstance(styles, dict) else ()):
+        if isinstance(style, dict):
+            found += [f"a frame style's \"{key}\"" for key in _STYLE_KEYS_18 if key in style]
+    digits = layout.get("digits")
+    if isinstance(digits, dict) and ("atk" in digits or "def" in digits):
+        found.append("the digits' own \"atk\" and \"def\" places")
+    found += [f"a card part's \"{key}\"" for key in _PART_KEYS_18 if _has_key(layout, key)]
+    return list(dict.fromkeys(found))
+
+
+def keeps_retail_frame(style) -> bool:
+    """Whether a frame style leaves retail's own card frame on screen: it has
+    no "image" of its own, or says "full_bleed": false (card_layout.c
+    resolve_style: a style with a picture is full-bleed unless it says not).
+    The game reads the flag with Json_Bool, so a number counts too (0 is
+    false, any other is true); another kind of value says nothing."""
+    if not isinstance(style, dict):
+        return False
+    flag = style.get("full_bleed")
+    if isinstance(flag, (bool, int, float)):
+        return not bool(flag)
+    image = style.get("image")
+    return not (isinstance(image, str) and image)
+
+
+def _retail_frame_captions(layout) -> list:
+    """The ATK/DFD caption pictures a style that keeps retail's frame brings
+    (mod API 25). A game of API 24 or older draws a caption picture only on a
+    full-bleed frame: on retail's it leaves retail's own "ATK"/"DFD" and
+    ignores the picture, a half-working mod. The same for a "digits" strip,
+    the style's own or the layout's (card_layout.c layout_part: the style's
+    "digits" when it has one, else the layout's)."""
+    styles = layout.get("frame_styles") if isinstance(layout, dict) else None
+    found = []
+    for style in (styles.values() if isinstance(styles, dict) else ()):
+        if not keeps_retail_frame(style):
+            continue
+        for key in ("atk_label", "dfd_label"):
+            label = style.get(key)
+            if isinstance(label, dict) and isinstance(label.get("image"), str) and label["image"]:
+                found.append(f"a frame style that keeps retail's frame with a \"{key}\" picture")
+        digits = style["digits"] if "digits" in style else layout.get("digits")
+        if isinstance(digits, dict) and isinstance(digits.get("image"), str) and digits["image"]:
+            found.append("a frame style that keeps retail's frame with a \"digits\" strip")
+    return list(dict.fromkeys(found))
+
+
+def _roster_files(project) -> list:
+    """The duelists the mod keeps in files of their own (duelists/<id>.json,
+    or the file mod.json's "duelists" names), as they will be written: the
+    manifest's list does not show them."""
+    from . import roster
+    if project is None:
+        return []
+    return [roster.entry(e, False) for e in roster.entries(project) if e.origin != "manifest"]
+
+
+def _named_expression(value) -> bool:
+    """Whether a tower's stories ask for a side's bust expression in a form
+    the game of API 17 takes (tower_config.c read_cast): {"duelist": ...,
+    "expression": a name of 1-31 bytes, or a number past 3 (to 15)}, without
+    "character" or "image". A form it turns down ({"character": n,
+    "expression": "x"}, a name with an image, one too long) needs nothing
+    newer: validate says it is left out."""
+    if isinstance(value, dict):
+        expression = value.get("expression")
+        if "duelist" in value and "character" not in value and "image" not in value and (
+                (isinstance(expression, str) and 0 < len(expression.encode("utf-8")) <= 31) or
+                (isinstance(expression, int) and not isinstance(expression, bool) and 4 <= expression <= 15)):
+            return True
+        return any(_named_expression(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_named_expression(v) for v in value)
+    return False
 
 
 def required(manifest: dict, project=None) -> tuple:

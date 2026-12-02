@@ -4,15 +4,22 @@ A mod is a directory, not part of the game executable. The release ships its
 own mods that way, and anyone else's mod is installed the same way: drop the
 directory in, restart, apply it in **Game > Mods**. On Android, where there
 is no folder to drop it in, **Import mod...** in the Mods panel takes the
-mod's `.zip` through the system's file picker
-([Mod manager](mods-window.md)).
+mod's `.zip` through the system's file picker, and **Remove** deletes one
+that is off or does not load any more ([Mod manager](mods-window.md)).
 
 ## Where mods live
 
 | Directory | What is in it |
 |---|---|
 | `mods/` beside the executable | the mods the release ships (`3d-monsters`, `hand-camera`, `ai-hard-mode`, `yamyi-mods`, `drop-missing-cards`) |
+| a mods folder the player chose (below) | mods the player keeps wherever they like |
 | `mods/` in the user directory | mods the player installed |
+
+The three are read in that order, and on one `id` the later wins: the chosen
+folder over the release's mods, the user directory's over both (so a mod
+imported in the game, or an HD pack update, is never hidden by an older copy
+in the chosen folder). In one folder, the first of two with an id, in the
+order of their names, is kept.
 
 The user directory is where everything the player owns lives: settings,
 controls, memory cards, save states, screenshots, their mods and whatever a
@@ -21,10 +28,53 @@ mod stores. It is `Documents\My Games\YFM Re-Decomp` on Windows and
 [`src/pc/platform/paths.h`](../src/pc/platform/paths.h). A mod in the user
 directory replaces one the release ships with the same `id`.
 
+### Your own mods folder
+
+A player who keeps their mods in a folder of their own (a download folder, a
+pack on another disk) names it in `mods-folder.txt` in the user directory:
+one path, UTF-8, on the first line that says anything (a byte order mark and
+a CRLF are fine; on Windows `\` and `/` both do). A path that is not
+absolute is taken from the program directory, so a portable pack can say
+`mods-extra`. `MEMORIES_MODS_FOLDER` names it for one run instead and wins
+over the file (set to nothing, it says there is none). Mods are scanned once
+at start-up, so a change applies at the next launch. In code:
+`Mods_SetFolder` writes the file (an empty path removes it), `Mods_Folder`
+reads it, `Mods_FolderProblem` says why a folder was not read
+([`src/pc/mods/mods.h`](../src/pc/mods/mods.h)).
+
+It is one more folder the game reads, not a replacement for the others, and
+the game never writes to it. Importing a mod or the HD pack, `mod-data/<id>/`,
+the settings and profiles all stay in the user directory, and **Remove** does
+not delete a mod that lives in the chosen folder (delete it there). A mod in
+the chosen folder shows as `folder` where the Mods window shows where a mod
+came from. Its code runs, on Android too: every mod in the folder works, code
+mods included, with no import and no prompt. (Shared storage is writable by any
+other app that holds All files access: the same trust the game places in the
+mods folder on a PC.)
+
+A folder that is gone, is a file or cannot be read is left out, with no
+notice at start-up: the reason is in the log (`mods folder: ...`) and
+`Mods_FolderProblem`, for the Mods window to show, and the choice stays so
+the mods come back when the folder does. The choice is refused when the
+folder is one of the game's own: the release's `mods/`, `MEMORIES_MODS_DIR`, the
+user directory (the game writes there: `mods/`, `downloads/`, saves) or a
+folder inside one. Folders are compared after `.` and `..` are taken out and,
+where the folder exists, its links are followed (`realpath`; on Windows
+`GetFullPathNameW`, which does not follow a junction or a link, so a link
+into the user directory is not caught there). `Mods_SetFolder` also drops double
+quotes around the path (Explorer's "Copy as path") and refuses a name with a
+line break, and a drive's current folder (`C:`, `C:foo`: give the full path).
+If `MEMORIES_MODS_FOLDER` or `MEMORIES_MODS_DIR` is set, the choice is saved (or
+cleared) all the same: `Mods_SetFolder` returns 0 and its `why` says that it is
+overridden ("Saved, but ..."), for the window to show. On Windows a `\?\` or
+`\.\` prefix is taken off and 8.3 short names are made long before folders
+are compared.
+
 | Variable | Effect |
 |---|---|
 | `MEMORIES_USER_DIR` | the user directory, instead of the platform's |
-| `MEMORIES_MODS_DIR` | the only directory scanned for mods |
+| `MEMORIES_MODS_DIR` | the only directory scanned for mods (the release's `mods/`, the chosen folder and the user directory's are then not read) |
+| `MEMORIES_MODS_FOLDER` | the player's mods folder for this run, over `mods-folder.txt`; empty means none |
 | `MEMORIES_MODS=0` | load no mods at all this run |
 | `MEMORIES_MOD_<ID>=0/1` | settle one mod for this run; the id uppercased, everything that is not a letter or a digit an underscore (`MEMORIES_MOD_3D_MONSTERS=1`) |
 | `MEMORIES_MOD_<ID>_<KEY>=n` | one of a code mod's settings for this run, over what the settings file says (`MEMORIES_MOD_3D_MONSTERS_SCALE=5000`) |
@@ -57,6 +107,7 @@ editors write, is fine):
 | `enabled` | whether the mod is applied the first time the game sees it |
 | `restart` | whether changing it needs a fresh process. Data overrides default to `true`, because the game reads most of what they change while it starts; code mods and `audio` default to `false` |
 | `legacy_setting` | an older settings key to read the player's choice from, once |
+| `replay_data` | `false` keeps the mod's `mod-data/<id>/` out of the replays made with it (default `true`: a code mod's folder is copied into the replay), below |
 | `data` | what the mod changes on the disc, below |
 | `assets` | images the mod replaces by name: an entry each, or the name of a directory holding them, below |
 | `textures` | a directory inside the mod holding a texture pack, below |
@@ -68,8 +119,10 @@ editors write, is fine):
 | `equip_bonus_default` | what an equip adds when no `equips` entry sets its bonus, below |
 | `trap_thresholds` | the attack each of the six attack traps stops, below |
 | `passwords` | each card's password and starchip price on the Password screen, below |
-| `limits` | the numbers the game caps (ATK and DEF, life points, starchips, the chest, the records), below |
+| `limits` | the numbers the game caps (ATK and DEF, life points, starchips, the chest, the records) and the cards a won duel deals (`card_drops`), below |
 | `guardian_stars` | the stars' names and icons, stars 11 to 15, and what each star gets against each other, below |
+| `attributes` | the six retail attribute names, and new monster attributes from the port's attribute bank, below |
+| `fields` | the six retail field names, and new named fields with an optional board picture, below |
 | `card_text_colors` | the color a card's name, description and guardian star are written in on its details, below |
 | `palette_ramps` | the game's eight text color ramps, and ramps of the mod's own for its code to draw with, below |
 | `starter` | the forty cards a new game begins with, one deck or a list of them, below |
@@ -85,7 +138,7 @@ bounds in `requires` are checked before activation. API 3 also supports
 Any other top-level key is a warning beside the mod in the Mods window, with
 the key it most likely meant: a manifest that says `"libary"` or `"texture"`
 would otherwise load a mod that does nothing, without a word
-(`unknown key 'libary' (did you mean 'library'?)`). `enabled` and `restart`
+(`unknown key 'libary' (did you mean 'library'?)`). `enabled`, `restart` and `replay_data`
 that are not `true` or `false` are warned about too. A warning never stops
 the mod loading; the manifest keeps its warnings for the whole session,
 however often the mod is applied.
@@ -114,7 +167,20 @@ checked as well, when it starts.
 |---|---|---|
 | 9 or less | v0.2.0 | everything not listed below; added cards, duelists, starter pools, packs, the title's menus |
 | 10 | v0.2.1-preview.1 | `card_text_colors`; a card's `monster_effects` or `trap_threshold`; an equip's `bonus_attack`/`bonus_defense`; a pack's `image_style`; an added card (`copy`) of another kind than its base (a monster made a magic card, a magic card a monster or a trap), or whose `model` or `effect` is a card's name; the `MEMORIES_EVENT_MONSTER` event |
-| 11 | the release after v0.2.1-preview.1 | `assets`, `ui`, `card_layout`, `palette_ramps`; a card's `tags`, or a `frame` of `Gold`, `Green`, `Pink` or `Blue`; a monster effect's `for_each`; `{"remove": "all"}` in `fusions`; a ritual of other than three tributes, or with `tributes_from` `hand` or `both`; the title's `images`, a `scale` in `title` or `menu`; the `limits` `deck_copies`, `swords_turns`, `crush_card`, `spellbinding_circle`, `shadow_spell`, `rank_score`, `starchip_prize` and `new_game_starchips` |
+| 11 | v0.3.0 | `assets`, `ui`, `card_layout`, `palette_ramps`; a card's `tags`, or a `frame` of `Gold`, `Green`, `Pink` or `Blue`; a monster effect's `for_each`; `{"remove": "all"}` in `fusions`; a ritual of other than three tributes, or with `tributes_from` `hand` or `both`; the title's `images`, a `scale` in `title` or `menu`; the `limits` `deck_copies`, `swords_turns`, `crush_card`, `spellbinding_circle`, `shadow_spell`, `rank_score`, `starchip_prize` and `new_game_starchips` |
+| 13 | the release after v0.3.0 | the `limits` `card_drops`, a lock on the cards a won duel deals ([card drops](card-drops.md#a-mod-that-sets-it)) |
+| 14 | the release after v0.3.0 | `tower`; a duelist's `tower_only`, or `unlock` `tower`; a menu item's action `tower` ([Tower mode](tower-mode.md)) |
+| 15 | the release after v0.3.0 | `card_types`: renamed retail types, new monster types and their per-type icons |
+| 16 | the release after v0.3.0 | mod-defined card attributes (`attributes`) |
+| 17 | the release after v0.3.0 | a duelist's `bust` or `replace_bust`; a tower story's `"expression"` by name ([More duelists](more-duelists.md#bust--the-large-character)) |
+| 18 | the release after v0.3.0 | the card frames' keys ([Frame styles](#frame-styles-and-the-rules-that-pick-them)): a card's `frame_style`; `card_layout`'s `default_styles`, `atk_label`, `dfd_label` and `type_label`; in a `frame_styles` entry `hand`, `hand_image`, `field_image`, `field_back_image`, `back_image`, `library_icon`, `full_bleed`, `atk_label`, `dfd_label`, `type_label`, `digits`, or a part of its own (`title`, `stars`, `attribute`, `spell`, `art`, `atk`, `def`); a `hide`, `hidden`, `show` or `color` on a card part; `digits`' own `atk` and `def` |
+| 20 | the release after v0.3.0 | `fields`: renamed retail fields, new fields and their pictures; a monster effect's `"do": "change_field"` |
+| 21 | the release after v0.3.0 | `models`: battle models the mod adds ([Battle models](#battle-models-monsters-the-disc-does-not-have)), a model entry's `texture_pages`, and a card's `model` naming one |
+| 22 | the release after v0.3.0 | for a code mod, `packet_area` ([below](#packets-of-the-mods-own-api-22)); nothing in mod.json |
+| 23 | the release after v0.3.0 | a `menu`'s `slide`; for a code mod, the mouse, the overlay's pictures and `clip` (`api` 23, [below](#code-mods)) |
+| 25 | the release after v0.3.0 | a frame style's `atk_label` or `dfd_label` picture on a style that keeps retail's frame (no `image`, or `"full_bleed": false`): it replaces retail's own "ATK"/"DFD" caption; a `digits` strip on such a style, in place of retail's digits ([Frame styles](#frame-styles-and-the-rules-that-pick-them)) |
+| 26 | the release after v0.3.0 | a card's `variant_permille` and `variant_label`: alternate versions of a retail card ([Variants](more-cards.md#variants-alternate-versions-of-a-card)) |
+| 27 | the release after v0.3.0 | a frame style's `stars` picture, `game_frame` and `parts_over_art`, a `color` on the ATK/DFD labels and digit strips, and a card's `art_transparent` (card_layout, [Frame styles](#frame-styles-and-the-rules-that-pick-them)); a `card_layout` of `frame_styles` alone, which no longer replaces another mod's layout ([Layouts of several mods](#layouts-of-several-mods)) |
 
 The FM Editor writes `min_api` on save as the lowest one of these that has
 everything the mod uses, never lowering one written higher, and its Mod
@@ -126,9 +192,65 @@ A mod written by hand should do the same. A release that adds a mod.json
 feature an older game would leave out raises `MEMORIES_MOD_API`
 (`src/pc/mods/mod_types.h`), lists the feature here and in `compat.py`,
 and keeps every lower `min_api` loading.
-When tagging the first API 11 release, replace the unreleased description in
+API 12 (v0.3.0 too) added no mod.json feature, only a code mod's sounds.
+When tagging the first release past v0.3.0, replace the unreleased descriptions in
 the table and add that tag to `compat.RELEASES`; do not assign an unchosen
 release number in advance.
+
+### While a replay plays, and what makes a mod look-only
+
+A player's replay (`.yfmreplay`, [Replays](replays.md)) plays with the mods it was recorded with, whatever the player
+has on. Two things change for a mod while one plays; neither needs anything from the mod:
+
+- **`setting` and `set_setting` see the replay's copy.** The mod's options are the values the replay had
+  (`mod.<id>.<key>`, and the load order), and a key the replay did not have reads as not set: the player's own
+  values of the mod are not seen. `set_setting` changes that copy only: nothing a mod sets during a play reaches
+  the player's `settings.txt`. A variable `MEMORIES_MOD_<ID>_<KEY>` is still read first, as ever.
+- **`open_data` is the replay's folder.** `mod-data/<id>/` resolves under `replays/.playing/mod-data/<id>/`, which holds
+  the files the recording copied from the recorder's own `mod-data/<id>/` (below), put there right before the mod's code
+  starts (`MemoriesModInit`), and anything the mod writes stays there: the player's own files are not seen or changed. A
+  mod that reads an ini of its own, as Yamyi Mods reads its name colors, so plays with the recorder's ini; one that
+  creates its default file when there is none does so there, when the recorder had none either.
+
+**During a play, a mod's `mod-data/` is untrusted input.** The files `open_data` returns were made by whoever recorded the
+replay: any bytes, as long as the file's size and CRC are right (the reader checks names, sizes and links, never what a file
+says). A native mod parses them as it parses any file a stranger sends: with bounds on every line and number, no fixed
+buffer for a line it has not measured (`fgets` into a buffer cuts a long line, and the rest of it is the next line), no
+index from a number it has not checked, no trust in a section or a key being where the manual says. Nothing asks the
+player; the replay just plays. The repo's own mod that reads its folder, Yamyi Mods' `card_name_color.ini`, was read for
+this (every line is read with `fgets` into 160 bytes, numbers with `strtol` and a range, indexes against the counts they
+index, names with `strncpy` into a terminated buffer) and a test plays a hostile ini of 400 000 bytes
+(`player_replay_test.py`, `mod_data_hostile_ini`).
+
+**What a replay carries of a code mod's `mod-data/<id>/`.** Every active code mod's folder is copied into the replay
+when a recording begins: its plain files, the folder itself (one level: a folder inside it, a link or a
+name Windows would not take, such as `nul.txt`, is left out and counted; a hidden file, `.DS_Store` on macOS included, is a
+file like another and is copied), at most 16 MB a file and 16 MB, 64 files a mod and 256
+files in all for the whole replay; over a cap, none of that mod's files are copied. A recording from boot keeps the
+folder as it was when the mod's code started; one made at run time (F8) copies what is there, unless a file the mod **read**
+(`open_data` with `"r"`) has changed since it read it (gone, or another size or time: none of the mod's files are copied), and
+so has a file it looked for, did not find and kept its defaults for, if the player has added it since. A file a mod opens for
+writing (`"w"`, `"a"`, or any mode with a `+`) is its own: saving a config is not a change. **Anything a mod keeps in `mod-data/`
+that is the player's own** (a name, a token, content they made, anything they would not post) **is copied into every
+replay they share unless the manifest says `"replay_data": false`**. Put such files outside what the replay should
+carry, or set the key: the mod then has an empty folder (its defaults) in a play, and the play says so in one line
+(`differs: mod-data: <id> (the mod keeps it out of replays)`) and, if it parts from the recording, in its notice. The
+key is metadata like `restart`: it never changes whether a mod is look-only or counts. A mod whose files change what
+is drawn or played should keep that configuration in `mod-data/` and leave the key alone: that is what lets a friend play
+the replay as it was recorded.
+
+The mods of a play are the replay's and cannot be changed from the Mods window until the game restarts.
+
+A replay is made with some mods and played, at a friend's, with others. A mod only **changes how the game looks or
+sounds** is not compared on a play from boot: it is *look-only*, when it has no code, no disc data or roster
+folder (`duelists`, `decks`, `drops`, `portraits`) and no top-level key other than the metadata (`id`, `name`,
+`version`, `author`, `description`, `min_api`, `restart`, `enabled`, `legacy_setting`, `replay_data`, `settings`) and `audio`.
+Anything else, an unknown key included, makes the mod count: the replay then plays only with the mod on, and a
+friend who lacks it is asked once before the replay plays. **A texture pack (`textures`) and named images
+(`assets`) count, the HD pack with them**: the game reads some pictures back into its own memory, so a replay of
+a duel made with a pack has other guest RAM without it, not only other frames (`notes/replays.md`, "Which mods are
+look-only"). Keep a mod's sounds in a mod of their own when they should not be a condition of the replays made
+with it.
 
 ## Data mods: no code at all
 
@@ -448,6 +570,31 @@ wider or taller than the driver's largest texture (`GL_MAX_TEXTURE_SIZE`,
 16384 or 32768 on most) is averaged down to that size, with a line on the
 console, rather than drawn black.
 
+A pack's PNG is read when the game first uploads the words it covers, or
+first draws them through its palette, and is given to them before the next
+frame, as it always was. The reading itself happens on one thread per core
+but one (3 to 8; `MEMORIES_PACK_THREADS=<n>` sets it, 2 to 16), side by
+side, and the main thread waits only for what that frame asked for; when
+an image is given to the first entry of some words (the head), the other
+entries of the same words (their other palettes) are read ahead, before the
+game draws them, since a screen typically draws its sheets through those
+palettes later, all at once. Entries naming the same PNG with the same
+size and crop share one read. A read ahead is not used until the game asks
+for it, so nothing drawn changes, only when the frame has to wait. What is
+read ahead and not yet used is kept up to 192 MB (96 MB on Android, 48 MB in
+a 32-bit build); `MEMORIES_PACK_READ_AHEAD=<megabytes>` sets that, 0 reads
+nothing ahead.
+Every image the game has used stays in memory while the pack is applied:
+4 MB for a 1024x1024 PNG. With the Forbidden Memories HD pack at Internal 4x
+(the mod-3d-monsters replay, Windows), entering the Build Deck held one frame
+213 ms and a duel's first frame 120 ms when the PNGs were read one after
+another on the main thread (413-523 ms on a Snapdragon 888 phone); read
+this way the longest wait is 22 ms, for the Build Deck's own sheets, which
+come up the frame they are wanted, and every wait of the replay adds up
+to 124 ms instead of 609. A sheet drawn through many palettes is the
+costly case: each palette is its own PNG of the whole sheet, decoded and
+kept whole.
+
 In the scaled picture (Internal 2x and up) a pixel's alpha is how much it
 covers: below 8 it is transparent, and anything less than opaque is mixed
 over what lies beneath (after the game's own blending), so letters and
@@ -594,6 +741,534 @@ makes once per face-up monster counted ("+300 for each Dragon on your
 field") ([Monster effects](more-cards.md#monster-effects)). A `description` may
 hold icons and colors ([Card text codes](more-cards.md#card-text-codes)).
 
+## Battle models: monsters the disc does not have
+
+The disc has one battle model for each of its 621 monsters: a record of
+`MODEL.MRG` that holds the model, its textures, its attack choreography and
+its voice. A mod may add more with `models`, without giving up any of the
+disc's, and a card names one with `model`:
+
+```json
+"min_api": 21,
+"models": [
+    { "name": "pikachu", "file": "models/pikachu.mrg", "base": "Mystical Elf" }
+],
+"cards": [
+    { "copy": "Kuriboh", "name": "Pikachu", "model": "pikachu" }
+]
+```
+
+The card then fights as that model in the battle presentation, stands as it
+on the field with 3D Monsters on, and turns in the Library's model view. A
+replaced card of the disc may take one too (`"replace": 1, "model":
+"pikachu"`).
+
+* `name` is what a card's `model` says. A model's name comes before a card's
+  of the same name; two mods with a model of one name: the later one in the
+  load order wins.
+* `file` is one record, in the disc's own layout (below): at most 276
+  sectors, 565,248 bytes. A shorter file reads as zeros to the end of the
+  record; a longer one is refused, and the mod with it.
+* `base` (optional) is a monster of the disc the model stands in for where
+  the game looks a model up as a card: the battle's opening and the attack's
+  sound treat a Spellcaster base differently, and a card made a monster
+  without `stars` takes the base's guardian stars (the Sun and the Moon
+  without one). A model without a `base` is looked up as Blue-eyes White
+  Dragon (card 1).
+
+A mod may add as many models as it likes: up to 32,767 in all, past which a
+model id no longer fits (`CARDS_MODEL_MOD_FIRST`, `src/pc/cards/cards.h`).
+Nothing of the disc moves for them: a model's record stays in its mod's
+file and is read from there when it is wanted, by the battle (into a window
+of two records past the disc's end, one for each battle slot, which the
+drive reads as it reads `MODEL.MRG`) and by 3D Monsters. A mod that replaces
+`MODEL.MRG` whole (`data`) leaves them alone. A model whose file is gone or
+has changed since the game started fights as its `base` (as Blue-eyes
+without one), and 3D Monsters stands the base, until the next launch.
+
+Like data overrides, a mod with models needs a restart. Models take their
+places in the order the mods load, so a model's place is not fixed from one
+set of mods to the next: cards name models, never their places.
+
+### The record
+
+A record is read in seventeen stages (`func_80056D7C`,
+[high-memory load addresses](high-memory-load-addresses.md#model-record-phase-map)):
+
+| sectors | what |
+|---:|---|
+| 96 | the model and its animations, loaded where the slot's model data goes |
+| 48 | texture pixels, 64x16 a sector, into the slot's 256-pixel-wide VRAM column |
+| 2 + 1 | the palettes (256x8) and one more VRAM row |
+| 16 | stance 0's own texture pixels; then 1 sector and 16 for stance 1 |
+| 10 x 4 | the variant control module for slot 0 and slot 1, stance 0 and stance 1 |
+| 2 x 2 | the primary control module for slot 0 and slot 1 |
+| 1 | the slot's sound sequence bank |
+| 50 | the voice: ADPCM samples |
+| 1 | metadata |
+
+The control modules are MIPS code built for their slot's addresses
+(`0x8013A000`/`0x8013B000`, `0x8017A000`/`0x8017B000`). The port runs the
+disc's as the decomp's C (but for a few variant shapes still being ported),
+and anything else in its interpreter
+(`src/pc/guest/mips.c`), which is going away ([Attack code: C, not
+MIPS](#attack-code-c-not-mips)). A disc record is a starting point. Card C's (a monster: cards 301-350, 651-700 and 721 have
+none) is record number C - 1, from which take 50 when C - 1 is 350 or more,
+another 50 when it is 700 or more and another 1 when it is 721 or more; the
+record is the 276 sectors from `MODEL.MRG`'s start plus 276 times that number.
+
+A record holds as much as the disc's models take: 192 KiB of model data,
+the texture column of one slot, eight palettes. The disc's models use
+nearly all of the model data already (Dark Magician 110 KiB, the biggest
+all 192 KiB with its work area).
+
+### Bigger models
+
+A model may have more model data than a record holds: its `file` is then
+the model data, in whole sectors, followed by the record's other 180
+sectors (from the 48 texture sectors on, as the table above lists them). A
+file longer than 276 sectors is taken as one: 277 to 692 sectors, so 97 to
+512 sectors (1 MiB) of model data, its first word the data's size as in a
+record. Nothing else of the manifest changes.
+
+```text
+record (276 sectors):  [ model data, 96 ][ the other stages, 180 ]
+bigger model:          [ model data, up to 512 ][ the other stages, 180 ]
+```
+
+The battle parses the model data in an arena of its slot's own past the
+console's RAM, and draws the model into the RAM that model data takes for a
+record (`src/pc/cards/battle_models.h`): 106 KiB of GPU packets a frame
+for that slot alone, against any opponent, besides the frame's shared 137
+KiB. The disc's models take 29 KiB of packets for most, 62 KiB for the
+biggest, about 40 bytes a polygon, so a bigger model has room for about 2,600
+polygons, some 1.7 times the biggest disc model's and 3.7 times most. Its limits
+are the game's own besides: 58 animated parts, 60 units, 65,535 normals.
+Before it first loads the game checks it against all of them; one that does
+not fit fights as its `base`, and the log (`MEMORIES_TRACE=mods`) says which
+limit it passed. The palettes are a record's.
+
+#### Texture pages of its own
+
+A bigger model may also bring more texture than a record's: `"texture_pages":
+N` (0 to 8) in its `models` entry, and N pages after the record's other 180
+sectors, 16 sectors each (a page is 64 by 256 halfwords of VRAM, the rows
+one after another). A model with pages has 96 sectors of model data at
+least, so a record-sized model with pages is a bigger model with 96.
+
+```text
+with pages:   [ model data ][ the other stages, 180 ][ page, 16 ] ... N pages
+```
+
+A polygon names its texture page as the model authors it, and the game moves
+it to the slot's place: a record's polygons use pages 10 to 13 of the lower
+row (the record's 48 + 16 texture sectors). A model's own pages are, in
+order, 14 and 15 of the lower row, then 10 to 15 of the upper row: with all 8,
+12 pages against a record's 4, three times the texture. A polygon on a page
+reads that page and, at 8 bits, the next one too (an 8-bit page is 128
+halfwords across), at 16 bits the next three; a page below 10 cannot be
+moved, so a polygon there, or on a page the model does not bring, or whose
+page word has any of bits 10-14 set (the texture bank, which the game puts
+there itself), is refused by the check and the model fights as its `base`. The upper row's last 16
+lines hold the slot's palettes, which the game tints as it draws: leave
+them unused in an upper page. A picture or palette the model data carries
+(a type-2 unit) must lie in the slot's own block (a picture at x 640 to 895
+as authored, which the game moves to the slot's 256 columns, and y 256 to
+511; a palette in rows 248 to 255 once moved) or it is not uploaded, and
+refused. The check holds every bigger model to these pages and blocks,
+with texture pages of its own or without.
+
+The slot then draws from a texture bank of its own (17 for slot 0, 18 for
+slot 1; `src/pc/render/soft_gpu.h`): the record's block and palettes as the
+game leaves them in VRAM, copied in each frame the slot draws, and the
+pages. The OpenGL picture then uploads that bank again on a frame whose
+palettes changed (a megabyte).
+
+3D Monsters stands a bigger model's `base` on the field: the field's ten
+monsters share the frame's packets, and a bigger model there is a follow-up.
+A save state taken with a bigger model in a battle slot carries its arena
+(3 MiB more for the two slots, written once a bigger model is added).
+
+### Attack code: C, not MIPS
+
+**The MIPS interpreter is going away.** A record's control modules (the
+table above: four variant modules and two primaries) are PlayStation code.
+The port runs the disc's modules as the decomp's C, compiled into the
+game: the variant modules (the attacks), but for a few shapes still being
+ported, and the primaries (`return 2`, or one of the five shapes of the ten
+records that have code). After that, what the interpreter runs is a mod's
+own: a module the mod changed or brought.
+A later version then removes the interpreter. After that, a battle using such a module falls back to the
+stand-in's sparks instead of the attack the mod wrote. No version is set
+for it yet, and the warning below appears for as long as a mod needs the
+interpreter.
+
+**What the game says.** When a mod is applied, the game reads every
+control module it brings or changes:
+- a model's file (`models`);
+- the records of `MODEL.MRG` that its `data` replaces or patches where a
+  record keeps its modules (sectors 180 to 223).
+
+It compares each with the disc's modules (`config/pc/model_gate.csv` and
+`config/pc/model_retail.csv`) and with the rows code mods registered for
+their own C ([below](#your-own-c-for-a-module-api-29)). This runs once
+every mod has started, and again whenever a mod is applied or removed, so a
+model pack and the code mod with C for its models count together in any
+order. A mod with modules the interpreter would run shows one warning in
+the Mods window, under its status, such as `3 attack modules in model
+pikachu, MODEL.MRG card 1, 40 are MIPS code, which runs on an interpreter
+that a later version removes`; the line also says how many a code mod's C
+runs (`4 attack modules run native C from mod pikachu-c`, not a warning).
+`MEMORIES_TRACE=mods` logs each of those modules and what it is:
+- `the disc's code with other tables, interpreted, bytes 0xB10-0xB60`: the
+  code is the disc's, and the mod changed the data the decomp's C reads
+  there (the tables it indexes by the attack, or divides by). Data past
+  the second offset is the record's own, and the C reads it from wherever
+  the mod put it.
+- `changed code, interpreted`: the code of a disc module, changed.
+- `code no disc module has, interpreted`: a first word no disc module of
+  that slot has.
+- `native C from mod <id>`: a code mod's row covers it (not a warning).
+
+The records are read as the game will read them, with every applied mod's
+changes, so a mod that patches a record another mod changed is told of
+that record's modules too. The battle logs the same for the module
+in each slot when it first runs.
+It also logs an attack whose command (a word of the record) picks an entry
+past the ones the disc's table has: the interpreter runs that attack even
+with the disc's code, and loading does not see it.
+
+**What does not warn.**
+- A module that is the disc's, unchanged.
+- A module with the disc's code of a shape the port still interprets,
+  whatever data follows that code: it is the port's to finish, not the
+  mod's.
+- A module changed only past its span. The decomp's C runs it, reading
+  the mod's data.
+- A module with no entry (its second word 0, as in a model file shorter
+  than a record). The stand-in runs it, as before.
+- A module an applied code mod's row covers: that mod's C runs it.
+
+**What to do with a warning.**
+- **Tables:** keep the disc's values in the bytes the log names, and put
+  your own data past them, if the attack allows it.
+- **Code:** give the game C for the module: [Your own C for a module (API
+  29)](#your-own-c-for-a-module-api-29). `model_gate.py mod-migrate` starts
+  you from the port's C for the disc's shape your module comes from, and
+  makes all of it for a module whose changes the C reads anyway ([Moving a
+  mod's attacks from MIPS to C](#moving-a-mods-attacks-from-mips-to-c)).
+
+#### Your own C for a module (API 29)
+
+A code mod can give the game native C for a model's control module. The
+game then runs that C, not the module's MIPS, wherever the module's bytes
+hash to the row the mod registered. The C replaces the interpreter for that
+module, so the warning above goes away.
+
+**The row.** In `MemoriesModInit`, fill a `MemoriesModelModule`
+(`src/pc/mods/modapi.h`) and pass it to `host->model_module`:
+- `size`: `sizeof(MemoriesModelModule)`;
+- `kind`: `MEMORIES_MODEL_VARIANT` (the attack, 0x5000 bytes) or
+  `MEMORIES_MODEL_PRIMARY` (0x1000 bytes);
+- `slot`: `MEMORIES_MODEL_SLOT_A`, `_B`, or `_BOTH`;
+- `identifier`: the module's first word;
+- `span`: how many bytes from the slot base the hash covers, from 8 up to the
+  module's size;
+- `sha256`: the SHA-256 of those bytes, as 64 hex digits;
+- `entry`: your C, `int32_t entry(uint8_t *context, int32_t command)`. It is
+  called as the module would be: `context` is the work area the game hands
+  the module, and `command` is >= 0 for a setup and < 0 for an update. It
+  returns what the module returns.
+
+The host function returns a token for `model_module_remove`, or 0 when it
+refuses the row. The mod's status then says why: a `sha256` that is not 64
+hex digits, a span past the module, a bound outside the span, no entry.
+The game takes a copy of the row, so you need not keep the struct.
+
+**Which calls it takes.** With no flags the C takes every call to the
+module. With `MEMORIES_MODEL_BOUND` it takes only the commands a table
+covers, as the disc's rows do (`config/pc/model_gate.csv`, `command_table`):
+- `entries`, `table`, `stride`: a setup's command (taken `% modulus` when
+  `modulus` is not 0) must be below `entries`;
+- `field`, `index_width`: an update's entry, read at `field` of the work
+  area, must name one of those entries. With `index_width` 0 it is a pointer
+  to one of the `entries` entries of `stride` bytes at `table` (an offset
+  from the slot base). With 1, 2 or 4 it is the command itself, stored in
+  that many bytes. This side of the bound only matters for an attack your
+  C did not set up (one set up before your mod was on, or by the port).
+  `field` lies in the work area the module is handed: below 0x1000 for a
+  primary, 0x5000 for a variant (the disc's reach 0x4A64), and is aligned
+  to what is stored there (4 bytes for a pointer, as MIPS's `sw` stores it).
+
+Any other call does not run this C: it gets the port's own handling of the
+module (today the interpreter; the sparks stand-in once the interpreter is
+removed). An attack your C set up finishes on your C: its updates run your C
+whatever `field` holds, even if the mod is turned off before its last
+update. An attack something else set up finishes on what set it up, even if
+your mod is turned on during it. A loaded state ends that claim: the
+state's attack was not set up here, so its updates go by the bound and,
+past it, to the module's own code. That is why a module's own MIPS must be
+safe to run (below).
+
+**Disc first.** For each slot, the game looks in this order:
+1. rows flagged `MEMORIES_MODEL_OVER_DISC`;
+2. the disc's own rows (and a primary that is `return 2`, which the game
+   answers itself);
+3. the other mods' rows;
+4. the port's own handling of the module (today the interpreter; the sparks
+   stand-in once the interpreter is removed).
+
+Unknown `flags` bits are refused, as are more than 16,384 rows registered
+by all mods together (`MODEL_ROWS_MAX`; a `SLOT_BOTH` row counts twice).
+
+So a row whose bytes are the disc's own (a record copied and left
+unchanged in its span) keeps the oracle-checked C of the port. With
+`OVER_DISC` the row goes first, and `MEMORIES_TRACE=mods` logs that it
+"stands over the disc's C for shape N". Among mods, the one applied last
+wins.
+
+**Both slots.** The two slots hold different images: slot B's code is
+relocated to 0x8017xxxx. You can register one row per slot, each with its
+own entry, identifier and hash, as the port does with its slot B wrapper
+(`src/native_overlays/model_variant_slot1`). Or you can register one entry
+for both with `MEMORIES_MODEL_SLOT_BOTH`. That C finds its slot with
+`host->model_module_base(host)`, which returns 0x8013A000, 0x8013B000,
+0x8017A000 or 0x8017B000 inside an entry and 0 outside one. Its data is then
+`(T *)(uintptr_t)(base + offset)`. Both slots' images must then hash the same
+over the span.
+
+**The record's data.** Past its code, a module's image holds the record's
+tables, which the C reads where the game loaded them. The rules for each
+kind of data:
+- **A name of the module's range** (`D_8013A000` to `D_8013FFFF`,
+  `D_8017A000` to `D_8017FFFF`), declared `extern`: the 32-bit and 64-bit
+  Windows and Linux games bind it to that address, and `build_mod.py` pins
+  it to that address for the Android and macOS games
+  (`aarch64-translated`, `macos`), as their own data is. A name of the
+  range your C defines (in any of its units) stays your C's own on every
+  game.
+- **`func_` names in those ranges** are never bound: that is MIPS code.
+- **A `const` copy** in your C is only right for bytes inside the hashed
+  span, which the hash keeps equal to the image.
+- **A pointer row's table** must be the image's (`extern`, or found from
+  `model_module_base`). The bound compares the work area's pointer with the
+  slot base plus `table`.
+
+**The game's functions.** Your C calls the game's functions by the names
+they are exported under (`exports.txt` beside the SDK). In a mod, `rand` and
+`srand` are the mods' own random numbers (`mod_libc.c`). The game's, which
+a module's MIPS calls, are `Memories_Rand` and `Memories_Srand`. The
+libgte functions `ccos` and `csin` are exported as `Psx_ccos` and
+`Psx_csin`. Frames match the interpreter's only with the game's. Build the
+port's C unoptimized, as the game does (`-O0 -fwrapv`): `#pragma clang
+optimize off` before it (GCC: `#pragma GCC optimize ("O0")`), since
+`build_mod.py` compiles a mod at `-O2`. The decomp's C keeps some of the
+MIPS code's behaviour that only `-O0` keeps too: shape 109 writes a fourth
+entry of a three-entry local array, which lands in the next local as on the
+PS1 at `-O0`, and at `-O2` draws other frames (or, with `-fwrapv`, crashes).
+`tests/pc/mod_fixtures/model_c54` builds the port's own C for shape 54 into
+a mod this way, with a prefix header.
+
+**A module that is only C.** The game still needs the module in the record.
+It needs your identifier at +0 and a nonzero word at +4: for a module whose
+word at +4 is 0 the game runs the sparks stand-in and never looks at a
+mod's row. What follows is what the game runs with the mod off (today
+the interpreter; once it is removed, the sparks stand-in). Make it MIPS
+that is safe to run:
+- **A variant** must end its attack: return 0 from the setup, 3 from an
+  update to start the defender's dying animation, then 2. A variant that
+  only returns 2 (`jr ra; li v0, 2`) never ends its attack, and the battle
+  waits for ever. `tests/pc/mod_fixtures/model_both.c` gives the smallest
+  such module (56 bytes: the identifier and 13 instructions) and C that does
+  the same.
+- **A primary** can be `0x03E00008 0x24020002` (`jr ra; li v0, 2`). The game
+  answers such a primary itself, before any mod row without `OVER_DISC`, so
+  its row needs that flag. No game code reads the first word as anything
+but an identifier. Pick one no disc module has, at or above 0x10000, so
+the logs tell yours apart.
+
+**Checking it.**
+- `MEMORIES_TRACE=model` names the C that ran each call `mod:<id>`.
+- `MEMORIES_TRACE=mods` logs each row a mod registers
+  (`<id>: model_module variant slot A identifier N span S sha256 H`) and
+  each module the battle takes (`native C from mod <id>`).
+- `MEMORIES_MODEL_MOD_C=0` leaves every mod's rows out, so the disc's C and
+  the port's own handling run as without the mods' C. Use it to tell your C from
+  your data.
+- `tools/pc/model_oracle.py --mod <your mod's folder>` runs battles with
+  your mod against the interpreter, frame for frame. It checks that
+  `mod:<id>` ran where your rows cover the record (notes/pc-build.md).
+
+**Versions.** Set `"min_api": 29` in `mod.json` and check
+`host->api >= 29` before calling these entries. If the models are in a data
+mod and the C is in a code mod, the data mod `requires` the code mod, so
+the C is there whenever the models are.
+
+#### Moving a mod's attacks from MIPS to C
+
+`tools/pc/model_gate.py mod-migrate` does most of the above for a mod whose
+models come from the disc's. It needs the disc (the game's own image: the tool
+reads the modules your mod changes against it) and the port's C it starts from
+(`src/native_overlays`), which **every release's SDK carries**: `sdk/tools/`
+has the tool and `sdk/include/native_overlays/` that C (the decomp's own
+source, no disc data), with its tables in `sdk/config/`. So you need no clone
+of this repository: in the commands below, `tools/pc/` is the SDK's `tools/`
+(`python sdk/tools/model_gate.py mod-migrate ...`, `sdk/tools/build_mod.py`,
+`sdk/tools/model_oracle.py`; the report prints the commands as they are for
+the tool you ran). The tables, the hashes of the rows and the C are those of
+the game build the SDK came with, which is why the tool comes in the SDK and
+not on its own: use the SDK of the release you play with.
+`python sdk/tools/model_gate.py mod-check` says without a disc that all of
+it is there. The compiler is the one `build_mod.py` uses: the llvm-mingw the
+one-click build fetched into `sdk/toolchain` (`build-mod.bat --setup` or
+`build-mod.sh --setup` fetches it and stops), else what is on your PATH. On
+Windows with no Python of your own, the one-click build's is
+`sdk\toolchain\python-<version>\python.exe`, and runs these tools too. The
+oracle (step 4) runs the game beside the SDK, the release's `memories-pc`.
+Four steps, here for a mod in `mods/my-mod`:
+
+1. **Make the C.**
+
+   ```
+   python tools/pc/model_gate.py mod-migrate mods/my-mod --disc game/rpg-yfm.bin
+   ```
+
+   It reads every control module your mod brings or changes: those of its
+   `models` files and of the `MODEL.MRG` records its `data` replaces or
+   patches (sectors 180 to 223), the same ones the Mods window warns about.
+   For each it prints what the module is, as the game classifies it, and
+   what it did:
+   - **The disc's tables changed** (`the disc's code with other tables`):
+     the disc's shape with that first word is the source. Its C reads the
+     tables from the record, so it runs your bytes as it is, with one limit.
+     The hash of a disc row covers some data past the code on purpose
+     (`config/pc/model_gate.csv`'s note says which): the command table, and
+     words the C may divide by or index with, which native C cannot survive
+     as the interpreter does (a zero divisor stops the game; a larger count
+     writes past the C's arrays). Inside that span the tool makes C only
+     where the row's own checks still hold: the command table's entries,
+     when each is one of the disc's own entries for the shape (reordered or
+     repeated: the attack picks an entry, and every value it reads is one
+     the disc has). The span is one run of bytes, so it also covers words
+     between those that the C does not divide by or index with.
+     A change to any other word there gets `port by hand`: the tool does
+     not check those words. The report names each changed word with its
+     symbol and a label, from `config/pc/model_span_words.csv`
+     (`tools/pc/model_span_words.py` works it out from the C), saying what
+     the module's own C does with it: `unread` (not read by this module's
+     own C), `texture` (a `GsIMAGE` header handed to the page and CLUT
+     packing), `value` (computed with), what it may reach (`divisor`,
+     `index`, `bound`, `pointer`, `shift`, `address`, `copy`), or `unknown`
+     (the walk does not follow this module's C). A label is a description,
+     not a proof that the C draws what the interpreter draws: even `unread`
+     is only this module's view, and another module's C may read the bytes.
+     When the row's C, or the analysis and the headers it reads, changed
+     since the table was made (digests, checked by CTest
+     `pc_model_span_words`, which only warns, and when a release is packed,
+     which warns and goes on), the report says the labels are stale; an SDK's
+     labels are checked against the tree it was made from, so its report says
+     so only when they were already stale then or a file of the SDK was
+     changed. Your
+     next step is one of two: port the module by hand, or run mod-migrate
+     with `--accept-data`, which makes the C anyway, at your own risk, and
+     warns that the words were not checked. Then run the
+     oracle, as the next step describes (`model_oracle.py --mod ...
+     --records` or `--models`), and check that the C and the MIPS draw
+     alike. Data past the span is the
+     record's own, and the C reads whatever you put there.
+   - **A const the port's C keeps its own copy of changed** (in `changed
+     code`, the bytes of a `const` such as `D_8013BAE4`, a scale vector):
+     the C it makes defines that const with your bytes.
+   - **The code changed**: the report names the functions with bytes of
+     their own (`func_8013B2A0 (4 bytes at 0x2A4-0x2A7)`) and makes no C:
+     the C would be the disc's, not yours. Port those functions by hand,
+     starting from the shape's C (`src/native_overlays/...` in a checkout,
+     `sdk/include/native_overlays/...` in an SDK: the report names it as the
+     tree you ran it from does), and register them as [above](#your-own-c-for-a-module-api-29).
+   - **The disc's module, or one without entry:** nothing to do.
+   - **A first word no disc module has:** no source; port it by hand.
+
+   It exits with 1 when any module needs porting by hand.
+2. **What it wrote, beside your `mod.json`:**
+   - `model_c/<prefix>/`: the shape's files from `src/native_overlays`
+     (`sdk/include/native_overlays` in an SDK; slot A's C, slot B's wrapper, their headers), with their includes made
+     relative to the copy. `<prefix>` names the module copy, such as
+     `mm_v54a` for shape 54 in slot A.
+   - `<prefix>.h`: everything the module's C defines, under the prefix, so
+     two shapes in one mod do not clash. It also holds the game's functions
+     under the names a mod gets them by (`rand` as `Memories_Rand`), and
+     prototypes the Android build needs.
+   - `<prefix>_<n>.c`: one unit for each C file of the module. Its first
+     lines name `memories-build: game-flags`, for which `build_mod.py`
+     compiles it with the game's own flags for the port's C, `-O0 -fwrapv
+     -fno-strict-aliasing`, not a mod's `-O2` (and, should another builder
+     miss the marker, `#pragma clang optimize off` or GCC's `optimize`
+     with the same three). The decomp's C keeps some of the MIPS code's
+     frame: shape 109 writes a fourth entry of a three-entry local array,
+     which lands in the next local only at `-O0`. C you port by hand from
+     the port's C needs the same: put that marker in the first lines of
+     your unit.
+   - `<prefix>_data.c`: the module's own storage for the locals the
+     disc's code reads before it writes them (rule 6), and the consts with
+     your bytes. This storage is your mod's, never the port's.
+   - `model_rows.c`: one `MemoriesModelModule` row for each module, with
+     its first word, the shape's span, the SHA-256 of your bytes and the
+     shape's command bound, and a `MemoriesModInit` that registers them. If
+     your mod has its own `MemoriesModInit`, it gets
+     `MemoriesModelRows_Register(host)` instead (declared in `model_rows.h`):
+     call it from yours once `host->api >= 29`.
+   - For a mod that replaces `MODEL.MRG` or raw sectors of it (not
+     `patch`), the report gives no oracle command: `model_oracle.py` reads
+     only patches.
+   - `model_c/migrate.json`: the report, for tools.
+
+   `mod.json` gains `"library"` and `"min_api": 29` when it lacks them. Run
+   it again after any change to your modules: it removes what it wrote
+   before (every file that starts with its `Written by` line). The files are
+   yours to read, but edit only your own: the next run writes them again.
+3. **Build it.**
+
+   ```
+   python tools/pc/build_mod.py mods/my-mod --target i386
+   ```
+
+   Without `--target`, and with clang (the one-click build's, or
+   llvm-mingw), it builds the 64-bit Windows and Android objects too; with
+   GCC it builds the i386 object only. **From an SDK the report prints
+   `python sdk/tools/build_mod.py mods/my-mod` with no `--target`:** the
+   oracle runs the game beside the SDK, which may be the 64-bit Windows one
+   (it loads the `x86_64-windows` object and registers nothing from an i386
+   one), so build every target. In a checkout the oracle runs the 32-bit game
+   it builds, and the report names `--target i386`.
+4. **Check it against the interpreter.** The report ends with the command
+   for your mod. For records of `MODEL.MRG` it is like:
+
+   ```
+   python tools/pc/model_oracle.py --disc game/rpg-yfm.bin --mod mods/my-mod --records 83
+   ```
+
+   and for a model of your `models`:
+
+   ```
+   python tools/pc/model_oracle.py --disc game/rpg-yfm.bin --mod mods/my-mod --models pikachu
+   ```
+
+   Every battle must be identical, and the trace must name your C
+   (`mod:my-mod`) in the slots your rows cover (the oracle checks both). A
+   model fights by its model id, as a card that names it would.
+
+`tools/pc/test_model_migrate.py` runs these commands on mods it makes from
+the disc: a table, a table word it refuses, a raw replacement, a const,
+code and a model.
+
+`python tools/pc/model_gate.py mod-row mods/my-mod/models/pikachu.mrg --disc
+game/rpg-yfm.bin` makes the same analysis for one model file (or a
+record's 44 module sectors) without writing any C: each stage's verdict,
+and the row of each module `mod-migrate` would make C for. It exits with 1
+when one is to port by hand; `--force` prints that one's row too. A bigger
+model's texture pages come from its `models` entry when its mod's
+`mod.json` names the file, else `--texture-pages N`.
+
 ## Audio: songs, voices and sounds from files
 
 A mod may replace the game's music, its XA streams (the recorded voices and
@@ -739,7 +1414,7 @@ window and stays centred in widescreen.
 | `skip_intro` | `true`: go past the intro movie to the title at start-up and after a title jump |
 | `press_start` | `false`: open on the menu, without PUSH START BUTTON |
 | `idle_seconds` | seconds at PUSH START BUTTON before the intro plays again, `0` never (retail a little under a minute) |
-| `background` | `image` (a PNG drawn over the whole screen instead of the hieroglyph wall), `picture` and `shade` (`false` leaves out the wall, or the mod's image, and the dark-to-light shade over it), `tint` (the wall's color, `#FFFFFF` as it is), `color` (a solid color under them, seen where they are left out or see-through), `dim` (how far the menu darkens the screen, `0` to `128`, retail `128`), `wide` and `wide_image` (widescreen, [below](#widescreen)) |
+| `background` | `image` (a PNG drawn over the whole screen instead of the hieroglyph wall), `picture` and `shade` (`false` leaves out the wall, or the mod's image, and the dark-to-light shade over it), `tint` (the wall's color, `#FFFFFF` as it is), `color` (a solid color under them, seen where they are left out or see-through), `dim` (how far the menu darkens the screen, `0` to `128`, retail `128`), `fade` (frames, `0` to `60`: as a menu opens or closes the screen goes down to black over that many and comes back up on the other background, the menu's items over it; `0`, retail, none), `frames`, `wide_frames` and `frame_time` (an animated background, [below](#animated-backgrounds)), `wide` and `wide_image` (widescreen, [below](#widescreen)) |
 | `logo`, `copyright`, `prompt` | the three pictures: the logo, the (c) 1996 line and PUSH START BUTTON. `image` a PNG drawn instead, `width` and `height` its size, `x`, `y` move one from its place (`wide_x`, `wide_y` in widescreen), `tint` colors it, `hide` leaves it out (hiding `prompt` is `"press_start": false`), `show` when: `always`, `press_start` (not while a menu is up) or, for the logo and the copyright line, `menu` (only while one is) |
 | `entries` | the menu entries by name: `new_game`, `load`, `duel`, `trade`, `options` before a game is loaded; `campaign`, `free_duel`, `build_deck`, `library`, `password`, `save` after (or their numbers, 0 to 10). Each may have `hide`, `x` (moved from the middle), `y` (its place) and `tint`, and all the keys of [the menus](#the-titles-menus)' items |
 | `spacing` | how far apart the entries stand (retail 32) |
@@ -792,96 +1467,39 @@ pressed. A PNG that cannot be read is noted beside the mod, and the game's
 own picture shows. The pictures take VRAM the intro movie uses and the
 title does not, uploaded again each time the title opens.
 
-## The title's menus
+### Animated backgrounds
 
-The two menus on the title -- the first, after PUSH START BUTTON (NEW GAME,
-LOAD, 2P DUEL, TRADE, OPTION), and the second, once a game is loaded
-(CAMPAIGN to SAVE) -- take a `"menu"` object: buttons of the mod's own, the
-game's entries changed, the order of both, and a background of their own.
+A background's `frames` are pictures drawn in turn in place of its
+`image`, each for `frame_time` of the game's frames (default 8, at least 1;
+the title runs at 60 a second), round and round; `wide_frames` the same
+for widescreen's `wide_image`. They are either
+
+- **one PNG with the frames one under another** (a sheet): as many as its
+  height holds of pictures the background's shape at its width -- 320 x 240
+  each for `frames`, 428 x 240 for `wide_frames`, or any multiple of that --
+  at most 64; or
+- **a list of PNGs**, one a frame, at most 12.
+
+All of an animation's frames share one palette, so what stays still in
+them stays the same color from frame to frame; a sheet of 255 colors or
+fewer keeps exactly its own. A 4:3 background with an `image` but no
+`frames` of its own, while the widescreen one has `wide_frames`, is animated
+with the middle 320 of those: one sheet, drawn at 428 x 240, serves both.
+The frames are made when the title opens and kept in memory (made again
+only when they change), and the one due is put in VRAM over the last, so an
+animation takes no more VRAM than a still picture and leaves the items
+theirs. Keep the `image` (and `wide_image`): a game without `frames` shows
+it still, and notes the key it does not know.
 
 ```json
-"menu": {
-    "background": {"image": "art/menu.png", "shade": false, "dim": 0},
-    "entries": {"trade": {"hide": true},
-                "options": {"label": "SETTINGS"},
-                "new_game": {"image": "art/new.png", "selected_image": "art/new-on.png"}},
-    "buttons": [
-        {"id": "credits", "label": "CREDITS", "notice": {"title": "Credits", "text": "Made by me."}},
-        {"id": "gallery", "image": "art/gallery.png", "selected_image": "art/gallery-on.png",
-         "action": "event", "value": 1},
-        {"id": "quick", "menu": "second", "label": "QUICK DUEL", "action": "free_duel"}
-    ],
-    "order": {"first": ["new_game", "load", "credits", "gallery", "duel", "options"]}
-}
+"menu": {"background": {"image": "art/bg/still.png", "wide_image": "art/bg/still-wide.png",
+                        "wide_frames": "art/bg/frames.png", "frame_time": 5, "fade": 12}}
 ```
 
-| Key | Meaning |
-|---|---|
-| `buttons` | buttons the mod adds, at most 16 in all: each an `id` of its own (letters, digits, `_`, `-`), `menu` `first` (the default) or `second`, and the item keys below. A button is known to others as `"<mod id>:<id>"`: a later mod changes or hides one with that as its `id` |
-| `entries` | the game's entries by name, as the title's `entries`, with the item keys below |
-| `order` | the items top to bottom, as the cursor goes: `{"first": [...], "second": [...]}`, or a list alone for the first. A name is an entry's, a button's id (the mod's own) or `"<mod id>:<id>"`; the items it leaves out follow in the game's order, then the buttons as the mods made them. A later mod's list replaces an earlier one's |
-| `spacing` | how far apart the items stand at their size 100 (retail 32; the same as the title's `spacing`) |
-| `scale` | every item's size in percent, 25 to 400, but those with a `scale` of their own (100 as the game has it) |
-| `background` | the background while a menu is up, as the title's `background` (`image`, `picture`, `shade`, `tint`, `color`, `dim`); what it leaves out is the title's |
-
-Each item -- button or entry -- may have:
-
-| Key | Meaning |
-|---|---|
-| `label` | its words, drawn on a frame in the entries' own look: dark in an olive rim, and red and orange with green letters while the cursor is on it. At most 31 letters, in the serif the card names are set in (Times; the system's sans without it) |
-| `image`, `selected_image` | a PNG drawn instead, and another while the cursor is on it. Without `selected_image` the one picture is drawn darker while the cursor is elsewhere. Sized as the title's pictures are: `width` and `height`, one of them and the PNG's shape, or the PNG's own size divided by the smallest whole number that brings it to 32 rows or fewer -- so a picture drawn at 4 times the entries' 28 rows comes out their size. At most 256 x 64 |
-| `action` | what choosing it does: an entry's name (what that entry does), `back`, `notice`, `quit`, `debug_menu`, `event` or `none`. An entry does its own unless given one; a button without one does nothing, or shows its `notice` |
-| `notice` | the words of a `notice` action's box: text, or `{"title", "text"}` |
-| `value` | a number handed to a code mod with `event` |
-| `hide`, `x`, `y`, `tint` | as the title's entries: left out, moved from the middle (160), its middle's place, its colors multiplied |
-| `wide_x`, `wide_y` | its `x` and `y` in widescreen, [below](#widescreen) |
-| `scale` | its size in percent, 25 to 400, about its middle: the menu's `scale` without one. Words, frame and the cursor's look alike; a picture at that much of its size above |
-
-The actions:
-
-| Action | What it does |
-|---|---|
-| `new_game`, `options` | leaves the title for that, from either menu |
-| `load`, `duel`, `trade` | the game's own dialog for it, in the first menu only |
-| `campaign`, `free_duel`, `build_deck`, `library`, `password`, `save` | need a game loaded: in the second menu only |
-| `back` | the first menu back to PUSH START BUTTON (a buzz when the title has none), the second back to the first, as Circle does |
-| `notice` | a box over the picture with the item's `notice` and OK |
-| `quit` | asks, then quits the game |
-| `debug_menu` | the game's own debug menu |
-| `event` | nothing but a code mod's `MEMORIES_EVENT_MENU` (below); a buzz when no mod takes it |
-| `none` | a buzz |
-
-An action a menu cannot take -- `campaign` in the first, say -- is noted
-beside the mod and does nothing. The items drawn by the port (the ones
-with a `label` or an `image`) slide in and out as the game's entries do,
-from alternate sides, leaving the same afterimages; the game's own entries
-are the game's sprites still, and a texture pack of `sheets/menu` changes
-their words. Places are in the game's 320 x 240, as on the title. The shown
-items stand `spacing` apart around the middle of the retail menu, closer
-together when they would not fit between y 16 and 204; a `y` of the mod's
-own stands. Each takes room as its size: two items' middles are `spacing`
-times the half of each one's `scale` apart (32 between two at 100, 48
-between two at 150, 40 between one at 100 and one at 150), so bigger
-buttons push the others apart rather than run into them -- until the menu
-would not fit, when all stand closer alike: kept between y 2 and 218 as
-the game's 28-row entries are, the top one's middle half of 28 rows at
-its size below y 2 (16 at 100) and the bottom one's as far above 218.
-Fresh from PUSH START BUTTON the first menu opens on its top row; back
-from a screen a choice opened, on the item it was chosen from.
-
-A label's frame is made once as a PNG four times its size (more for one
-drawn bigger: four times its size drawn), under the user directory's
-`cache/menu-labels/`, and like an `image` is drawn at the console's
-resolution as the game's own kind of texture and above it (View > Internal
-2x, 4x) from the PNG itself. A `scale` other than 100 draws an item at
-that size: a picture or a label made at it (at most 256 x 64 texels at the
-console's resolution, stretched past that), and an entry of the game's own
-by the port from the game's sprites -- the one it has while the cursor is
-on it too -- each stretched about the entry's middle, with its afterimages.
-A `scale` out of 25 to 400 is noted beside the mod and left out. The items' pictures share the
-VRAM the title's pictures leave: about a dozen items with two pictures
-each, more when the title has no background or logo picture of the mod's
-own; one that finds no room is noted beside the mod.
+Pixel art wants drawing at the console's size, 320 x 240 (428 x 240 for
+widescreen): above 1x the game draws such a picture with square pixels, as
+it does its own, and the PNGs stay small. A larger sheet or PNG is drawn at
+its own resolution above 1x, frame by frame, as a still one is.
 
 ### Widescreen
 
@@ -929,6 +1547,12 @@ the mod's own that its `MEMORIES_EVENT_SCENE` hook acts on (with `a` that
 number); unhandled, a number the game does not know opens the debug menu.
 The title comes back to the menu the choice was made in, on its item.
 
+The menus' entries slide in and out the game's way: 16 ticks, easing
+off as they arrive, with afterimages behind them. A mod's `menu` may say
+`"slide": "smooth"` for a 24-tick slide eased at both ends, without
+afterimages, every entry and button starting and ending past the screen's
+edge (widescreen's too); `"slide": "game"` is the game's again (API 23).
+
 Every applied mod's `menu` is read with its `title`, each time the title
 opens. How it is done: [`src/pc/platform/title_menu.c`](../src/pc/platform/title_menu.c)
 (the cursor, the actions, the slides), the pictures in `title_images.c`,
@@ -944,19 +1568,14 @@ some of them out, with a `"card_layout"` object, no code needed:
 ```json
 "card_layout": {
     "frame_styles": {
-        "gold":   {"image": "anime_frame_monster.png", "hand_color": "gold"},
+        "gold":   {"image": "anime_frame_monster.png", "hand_image": "anime_hand_monster.png", "library_icon": "anime_library_monster.png", "hand_color": "gold"},
         "green":  {"image": "anime_frame_magic.png",   "hand_color": "green"},
         "pink":   {"image": "anime_frame_trap.png",    "hand_color": "pink"},
         "orange": {"image": "anime_frame_orange.png",  "hand_color": "orange"}
     },
-    "frame_for": [
-        {"class": "ritual_spell",   "style": "green"},
-        {"class": "effect_monster", "style": "orange"},
-        {"class": "spell",          "style": "green"},
-        {"class": "equip",          "style": "green"},
-        {"class": "trap",           "style": "pink"},
-        {"class": "monster",        "style": "gold"}
-    ],
+    "default_styles": {
+        "kinds": {"monster": "gold", "magic": "green", "equip": "green", "ritual": "green", "trap": "pink"}
+    },
     "default_style": "gold",
     "art": {"x": 3, "y": 3, "width": 134, "height": 139},
     "attribute": {"x": 114, "y": 149},
@@ -976,15 +1595,108 @@ out entirely, though, and it inherits retail's title-plate spot -- now
 covered by full-bleed's bigger art -- so it ends up hidden; giving it a
 position in the stat band keeps it clear of `art`'s own rect.
 
+A full-bleed style may retain the card's ordinary, localized name with
+`"title": {"x": 12, "y": 14}` inside that `frame_styles` entry. Its
+coordinates are from the frame's top-left; without this object, full-bleed
+frames leave the retail name sprite out.
+
+Any movable card part can be left out with `"hide": true`: `title`, `art`,
+`attribute` (or a spell style's `spell.icon`), `stars`, `atk` and `def`
+(their numeric values), or `atk_label` and `dfd_label` (their captions).
+For example, `"atk": {"hide": true}` leaves the ATK caption but hides its
+value, while `"atk_label": {"hide": true}` does the reverse. `"hidden":
+true` and `"show": false` are accepted aliases. Put the flag in a frame
+style to affect only that style, or at the top level to affect every style
+that does not supply its own part.
+The large card frame itself is not hideable: `full_bleed` replaces the retail
+plate with the style's frame image, while a fallback style keeps the retail
+plate.
+
+`atk`/`def`/`stars`/`attribute` (and `spell`'s `icon`) also move a card drawn
+in a *fallback* style (`full_bleed` off, retail's own frame and title plate
+still on screen) -- a mod can nudge where the stock stat boxes sit without
+opting into a whole custom frame image. Only `width`/`height` on `art` and
+`attribute` (the stretch into a full-bleed frame's own cutout) stay
+full-bleed-only: a fallback style has no custom art there to stretch into.
+
+Each of those four keys also takes a `"color"`, `{"r", "g", "b"}` (0-255,
+128 is retail's own color, unchanged -- the GPU's own neutral vertex-color
+multiply): a filter over whatever the element already draws, not an
+independent paint over it, so it still dims and fades with the rest of the
+card. `"atk": {"x": 38, "y": 179, "color": {"r": 255, "g": 96, "b": 96}}`
+reddens just the ATK number, retail position and all.
+
+A tint on the *game's own* ATK/DEF numbers cannot give them a color: they are
+drawn by subtraction, so they can only darken what is behind them (a darker
+tint makes them fainter, and a strong red turns them cyan on a light card).
+Numbers drawn from a `digits` strip, and the `atk_label`/`dfd_label` pictures,
+are ordinary pictures: their `color` multiplies the picture, so a picture of
+white ink takes any color (`#000000` is black ink). `atk`'s and `def`'s
+`color` tints the strip's digits, `atk_label`'s and `dfd_label`'s their word.
+
 `digits` (optional) replaces the ATK/DFD numbers with the mod's own while the
 layout is on: `{"image": "digits.png", "width": 10, "height": 12, "step": 10}`.
+Put it inside a `frame_styles` entry to use that image only for cards wearing
+that style; a top-level `card_layout.digits` remains the shared fallback for
+styles without one.
+Each frame style may also supply static stat captions independently:
+`"atk_label": {"image": "atk.png", "x": 12, "y": 171, "width": 18,
+"height": 8}` and `"dfd_label": {...}`. These are ordinary transparent
+PNGs, drawn before the dynamic number glyphs. Their `x`/`y` are offsets from
+the card's top-left; `width`/`height` (16x8 if left out) are their on-card
+size. They are style-only, so no label can leak onto another frame style.
+On a style with a frame `image` of its own the label is drawn over that
+frame. On a style that keeps retail's frame (no `image`, or `"full_bleed":
+false`) it takes the place of retail's own "ATK"/"DFD" caption, which is then
+not drawn under it: retail's caption is a sprite of its own, not part of the
+frame, so this is how a mod that keeps the stock frame renames "DFD" to "HP".
+Give it the `x`/`y`/`width`/`height` of where it should sit. Retail's
+lettering is 21 pixels wide: ATK's at `x` 72 from row `y` 159 (7 high), DFD's
+at `x` 72 from row 174 (6 high). (The two sprites are 24x12 cells at `x` 71,
+`y` 157 and 168, overlapping by a row; it is the lettering a picture has to
+cover.) The FM Editor starts a new picture in a box around it, 21x8 at `y` 158
+for ATK and 173 for DFD; a label with no `x`/`y` lands at 0, 0, the card's
+corner, and the editor previews it there. A label left out keeps retail's
+caption, and `"hide": true` removes it. A style's `"full_bleed"` is read as
+a number too (0 is `false`). As for
+every other `card_layout` key, none of this shows while the mod's `full_bleed`
+setting is off. Retail greys its caption with the attack screen's dimmed stat;
+a picture is never greyed (a tint can only darken, where retail's grey is
+lighter than its ink), on a style's own frame as on retail's. A mod that
+wants a dimmed caption draws the number, which has a greyed strip
+(`digits`), but not the word. A mod that uses it needs mod API 25: a game of API 24 would
+draw retail's caption and not the picture.
+A non-monster card (magic, trap, ritual or equip) also carries retail's own
+"[Normal Magic Card]"/"[Trap Card]"/"[Ritual Magic Card]"/"[Equip Magic
+Card]" caption; `type_label` replaces or hides it, one entry a kind:
+`"type_label": {"trap": {"image": "trap.png", "x": 12, "y": 35, "width": 56,
+"height": 16}, "equip": {"hide": true}}`. `magic`/`ritual` follow the same
+shape. Unlike `atk_label`/`dfd_label` this one still has an effect with no
+`image` of its own: `"type_label": {"ritual": {"hide": true}}` on its own
+silences retail's own built-in caption, useful even for a position-only
+layout with no replacement frame image at all.
 The image is a strip of 5 x 4 cells of 40 x 48 texels: digit d in column
 `d % 5` and row `d / 5`, and the same ten greyed two rows further down
-(200 x 192; `tools/pc/card_digits.py` draws one from a font). The greyed ones
+(200 x 192 texels; the PNG can be any size, read in proportion, and
+should have power-of-two sides such as 256 x 256 so OpenGL draws it at Internal 2x
+and up; `tools/pc/card_digits.py` draws one from a font). The greyed ones
 are the stat the attack screen dims, which keeps the card's own box and the
 mod's font. `width`/`height` are one digit's size on the card, `step` the
 distance between two digits' left edges (default `width`). Each number is
-centred on its `atk`/`def` point. Left out, the retail digits are drawn.
+centred on its own `digits.atk`/`digits.def` point: `"digits": { ...,
+"atk": {"x": 108, "y": 169}, "def": {"x": 108, "y": 184} }`.
+Older style/layout-level `atk`/`def` entries remain a fallback. Left out,
+the retail digits are drawn.
+A style that keeps retail's frame (no `image`, or `"full_bleed": false`) can
+use a strip too: it is drawn in place of retail's digits, centred on the box
+they fill, 24x13 from the row's top-left corner. On such a style `atk`/`def`'s
+`x`/`y` is that corner, as for retail's own digits (97, 157 for ATK and 97,
+171 for DFD when left out), not a centre. A card that no style claims (no
+`default_style` and no rule for it) keeps retail's digits, the layout's
+shared strip included. A strip changes only the numbers:
+retail's "ATK"/"DFD" caption stays, unless `atk_label`/`dfd_label` replaces
+it. A game of mod API 24 or older draws a strip only on a full-bleed frame
+(retail's digits on retail's), so a mod that uses it needs mod API 25.
 `hd_assets_pack.py` copies `tools/pc/hd_recipes/anime_digits.png` in for the HD
 mod (`--digit-font <ttf>` draws a new one).
 
@@ -993,19 +1705,82 @@ above, not retail's right-anchored first-star position: a card can carry
 up to 12 stars at a fixed 9px each, and `func_80028B08.c` centres however
 many a card has around this point so a wide row never runs past the frame.
 
+A style's `stars` takes an `"image"` too (a PNG, any size, drawn square; only
+while the layout is on): the stars are then that picture instead of the game's
+round star, `"width"` and `"height"` card units each (9 and 9, at most 32), a
+row going left from the first by `"step"` units (the width left out), in the
+part's `"color"`, which multiplies the picture (white ink takes any color):
+`"stars": {"image": "star.png", "x": 130, "y": 30, "color": {"r": 255, "g": 176, "b": 32}}`.
+
 Retail draws a small frame with a title plate, the card's picture at its
-own fixed size, and ATK/DEF stacked under a separate plaque -- none of
-which `"card_layout"` can change on its own. What it does is answer a mod's
-own `full_bleed` setting (a `bool` the mod declares, as every setting is):
-while that setting is on, the frame and title plate are left out, and the
-rest move to the place given, in the same pixel neighbourhood retail draws
-them in (`x`/`y`, with `width`/`height` on `art` and `attribute` stretching
-the picture there instead of drawing it at its own size). Any key left out
--- the whole object included -- keeps retail's own place; a mod that only
-sets `full_bleed` and gives no positions gets retail's own layout with
-nothing hidden, which is a no-op, not a half-finished look. The description
-box is always shown -- its own backdrop panel is on screen either way, so
-there is nothing to gain by leaving its text out.
+own fixed size, and ATK/DEF stacked under a separate plaque. A mod's own
+`full_bleed` setting (a `bool` the mod declares, as every setting is)
+answers whether the frame and title plate stay on screen: while it is on,
+both are left out and `art`/`attribute`'s `width`/`height` stretch the
+picture into the custom frame's own cutout instead of drawing it at its own
+size, and `atk`/`def`'s point becomes each box's own *centre* rather than
+retail's stacked top-left anchor. `full_bleed` off keeps retail's frame,
+title plate and corner-anchored stat boxes, but every element still moves
+and tints to the place and color given -- the two are independent: a mod
+can recolor or nudge the stock boxes without a custom frame image, or go
+full custom without moving a single box from where retail already put it.
+Any key left out -- the whole object included -- keeps retail's own place
+and color; a mod that only sets `full_bleed` and gives no positions gets
+retail's own layout with nothing hidden, which is a no-op, not a
+half-finished look. The description box is always shown -- its own
+backdrop panel is on screen either way, so there is nothing to gain by
+leaving its text out.
+
+Until the player changes it, `full_bleed` is what the mod's `settings` entry
+declares as its `"default"`: the box the Mods window shows ticked is the
+value the game draws with, from the very first launch. A mod that wants its
+frame on at once declares `"default": 1`; one that offers it as an extra
+declares `"default": 0`. (Every setting the game itself reads from a
+manifest -- a `setting` on a pack image, a text file or a `frame_for` rule,
+`count_setting` -- is read this way. A setting declared without a `"default"`
+has none to read, and the game's own fallback stands: a `count_setting` card
+keeps its `count`. A code mod's `host->setting` is not read this way: it
+answers with the fallback the mod passes, which a code mod should keep in step
+with its own declared default.) A `card_layout` in a mod that declares no
+`full_bleed` setting has no switch, and stays off: the game never turns a
+mod's presentation on for it. The FM Editor adds the setting, on by default,
+when its Frames page makes the layout's first frame style.
+
+For `art` specifically, once an `art` object is present, its omitted fields
+use retail's art rectangle (`x: 19`, `y: 50`, `width: 102`, `height: 96`).
+This makes a position-only override such as `"art": {"y": 84}` valid: it
+keeps the retail size and X position while moving the picture down. Leave
+the whole `art` object out to keep the unmodified retail art draw path.
+
+The rectangle may be bigger than the card, or start before its top-left corner
+(`"art": {"x": -5, "y": 0, "width": 150, "height": 205}`): what is past the
+card's edges (its `width` x `height`, 140 x 196 as the frame's own) is cut off,
+so a full art card's picture can run past its frame. The picture is always
+stretched whole into the rectangle: a card's own `art` PNG is cut to the
+picture's 102:96 shape when it is read, so a picture of another shape (a tall
+one for a full art card) is squeezed to that shape in the PNG, and the
+rectangle gives it its own shape back.
+
+A card's own `art` PNG may have transparent parts (a cut-out figure on a clear
+background) when the card says `"art_transparent": true`: a pixel under half
+alpha is then see-through, so the frame behind the picture shows there; the
+card's `thumbnail` (the small picture the hand shows) and the larger copies of
+both keep it too. (Left out, a picture is drawn over black, as always.)
+
+The picture is drawn over the card's name, stars, element and ATK/DEF, which
+a layout like the HD pack's relies on (it covers the game's own "[Trap Card]"
+captions with it). A frame style with `"parts_over_art": true` draws the
+picture under them instead (and still over the frame), so a picture that runs
+past its window does not hide them.
+
+A full-bleed style with no `image` has no frame at all (the game's own is
+left out, the card is the picture and its parts). `"game_frame": true` keeps
+the game's own frame behind it: the card's colour (monster, magic, trap...),
+its name bar and stat boxes, under a picture and parts the style places where
+it likes (a full art card's). On that frame the card's name, its
+ATK and DFD words and its numbers are the game's own, where the game puts them
+(`title`, `atk_label`, `dfd_label` and `digits`' `atk`/`def` left out), and a
+part the style gives is the style's, as in any full bleed.
 
 ### Frame styles and the rules that pick them
 
@@ -1013,10 +1788,13 @@ A card is drawn in a frame **style**: a picture and the color its small card
 wears in the hand, together, so the card view and the hand can never
 disagree. Three keys say it:
 
-- `frame_styles`: name -> `{"image", "hand_color", "width", "height"}`.
+- `frame_styles`: name -> `{"image", "hand_image", "field_image", "field_back_image", "back_image",
+  "library_icon", "hand_color", "hand", "width", "height", "full_bleed"}`.
   `image` is relative to the mod's directory, as a `title` mod's pictures
   are, drawn as one textured quad behind everything else, at `width`/`height`
-  (140x196 with neither given). `hand_color` (the older spelling
+  (140x196 with neither given). A frame may be smaller, but its dimensions
+  are capped at 140x196 so it cannot cover the Library name bar or Deck
+  Builder information panel. `hand_color` (the older spelling
   `hand_colour` is still read; `hand_color` wins when a style has both)
   is one of the disc's six frame
   colors, `gold`, `green`, `pink`, `blue`, `purple` or `orange` (the colors
@@ -1025,13 +1803,79 @@ disagree. Three keys say it:
   as you like; a style named for a color (`gold`, ...) is also what a card
   whose own `frame` (a cards mod's, [Frame color](more-cards.md#frame-color))
   is that color wears.
+  `hand_image`, when present, is a PNG reduced to the 52x60 sprite for that
+  style's flat duel-hand and flat field-card frame. Its artwork is drawn under the game's own card
+  art, stats and markers. `field_image` independently replaces the face-up
+  3D field-card frame (the same 52x60 size); without it, that card keeps its
+  retail image. `field_back_image` (52x60) replaces the face-down back in the
+  hand and on the field. A hand card that is raised, flipped or played turns
+  and scales with the game's own projection, and so do these two pictures
+  and the `hand` overlays below. `back_image` is the card back the card
+  viewer shows: the side the card opens on, until it has turned to its
+  front (only the back -- the front stays the style's `image`, or retail's
+  plate without one or with `full_bleed` off). The picture is reduced to
+  the style's `width`/`height` (the frame box above, so 140x196 at most),
+  and the viewer keeps retail's own 144x200 card back on screen -- its
+  size, slide and turn -- with each part of it showing the same part of the
+  picture.
+  Without those images, the corresponding retail card back is drawn.
+  Its optional `hand` object independently places the overlays on that same
+  52x60 card: `art`, `atk`, `def`, `atk_label` and `dfd_label`. Each accepts
+  `x`, `y`, `width`, `height` and `hide` just like the larger card-viewer
+  elements. Coordinates are kept within -128 to 128 and dimensions within
+  1 to 128, so malformed JSON cannot wrap the duel renderer's geometry.
+  Five-digit values draw five cells across; keep `x + 5 * width` inside the
+  52-pixel card when the row must not extend past its edge. `atk_label` and `dfd_label` are the hand's sword and shield
+  markers, not the literal `ATK`/`DFD` text used by the big card. Leave the
+  whole object out to keep the retail hand draw path exactly as it is.
+
+  ```json
+  "hand": {
+    "art":       {"x": 6,  "y": 6,  "width": 40, "height": 32},
+    "atk_label": {"x": 5,  "y": 40, "width": 8,  "height": 8},
+    "atk":       {"x": 14, "y": 40, "width": 8,  "height": 8},
+    "dfd_label": {"x": 5,  "y": 48, "width": 8,  "height": 8},
+    "def":       {"x": 14, "y": 48, "width": 8,  "height": 8}
+  }
+  ```
+  `library_icon` is a PNG reduced to the Library grid's 12x14
+  cell; without it, the grid uses the style's `hand_color` palette row.
+  `full_bleed` defaults on for a style with an `image`; set it to `false`
+  for a palette-only fallback style, so cards that do not select a custom
+  image keep the retail full-card frame.
+- A card entry's `"frame_style"` may name any style directly. It is the
+  strongest choice; the full order is explicit card style, printed type,
+  kind, a style named for the card's six-color `"frame"`, the first
+  `frame_for` rule that applies, `default_style`, then retail. This lets a
+  cards mod opt into a new frame without using a tag as an implementation
+  detail. `null` clears an inherited named style. The style may be one of
+  another mod's layout ([Layouts of several mods](#layouts-of-several-mods)).
 - `frame_for`: a list of rules, the first that applies to a card wins. A rule
   says `"style"` and, to limit it, any of `"class"` (what the card is, below),
   `"tag"` (one of the card's [`tags`](more-cards.md#tags)) and `"setting"` (a
   `bool` the mod declares: the rule counts only while it is on, which is how a
   player gets a sub-option in the Mods window). A rule that names none applies
-  to every card.
-- `default_style`: the style of a card no rule picks (`gold` if left out).
+  to every card. Released layouts (Forbidden Memories HD) use these rules;
+  `default_styles` below wins over them.
+- `default_styles`: defaults for cards that have no explicit card style. Its optional
+  `kinds` object assigns a style to `monster`, `effect_monster`, `magic`
+  (also accepted as `spell`), `equip`, `ritual` (also `ritual_spell`) or
+  `trap`. `monster` includes ordinary and effect monsters unless the latter
+  has its more-specific `effect_monster` entry. Its optional `types` object
+  assigns a style by the card's printed type: `Dragon`, `Zombie`,
+  `Spellcaster`, `Magic`, `Trap`, `Ritual`, `Equip`, and every other type the
+  card editor accepts. A type default wins over a kind default because it is
+  more specific.
+
+  ```json
+  "default_styles": {
+    "kinds": {"monster": "normal", "magic": "spell", "trap": "trap"},
+    "types": {"Dragon": "xyz", "Zombie": "undead", "Equip": "equip"}
+  }
+  ```
+
+- `default_style`: the style of a card no more-specific assignment picks. It
+  is the final mod fallback after `default_styles`; omit it to keep retail.
 
 The class of a card is worked out by the engine from its type and its
 `monster_effects`, never written by a mod: `monster`, `effect_monster`,
@@ -1042,15 +1886,12 @@ and DEF.
 
 Forbidden Memories HD follows the anime: a ritual spell is **green**, in the card
 view and in the hand. Give the build a ritual picture (`--anime-frame-ritual`)
-and it adds the style `blue` and the sub-option "Ritual spells: own frame" (off).
-To keep ritual spells blue by default, put that rule's `"setting"` on and
-declare its `default` as `1`, or delete the rule above it. A mod that adds
-god monsters tags them (`"tags": ["god"]`) and adds a style and a rule for the
-tag, before the class rules:
+and assign its `blue` style through `default_styles.kinds.ritual`. A mod that
+adds god monsters can assign its named style directly in that card's entry:
 
 ```json
 "frame_styles": { "god": {"image": "god_frame.png", "hand_color": "purple"} },
-"frame_for": [ {"tag": "god", "style": "god"} ]
+"cards": [ {"replace": 1, "frame_style": "god"} ]
 ```
 
 An older layout with a `frame` per kind (`monster`, `magic`, `trap`, `ritual`,
@@ -1091,9 +1932,11 @@ there (a card-kind badge, say) has nowhere resident to read one from yet;
 a Build Deck badge sheet and a duel-resident word texture were both tried
 and backed out (wrong VRAM residency and wrong shape, respectively).
 
-Only one mod's `card_layout` is read at a time -- the last applied one that
-declares it, the same "a later mod wins" rule other singular keys follow --
-so two layout mods together is the last one's layout, not a merge of both.
+The shared keys of a `card_layout` are read from one mod at a time -- the last
+applied one that declares more than `frame_styles`, the same "a later mod
+wins" rule other singular keys follow -- so two whole layouts together are the
+last one's, not a merge of both. Frame styles do combine
+([Layouts of several mods](#layouts-of-several-mods)).
 Forbidden Memories HD carries this as its own `full_bleed` setting, no code
 of its own needed: `tools/pc/hd_assets_pack.py`'s `--anime-frame-<kind>`
 flags default to `tools/pc/hd_recipes/anime_frame_<kind>.png` if present,
@@ -1102,6 +1945,46 @@ none` gives a kind no picture even where `hd_recipes` has one (effect monsters
 then wear the monster frame). A model for writing another: a pure data mod, no
 `library`, with one `full_bleed` setting, frame styles and rules, and the
 positions above.
+
+### Layouts of several mods
+
+Every applied mod's `frame_styles` is read, and a style is drawn by the mod
+that declared it: its pictures are in that mod's folder, its own parts
+(`art`, `atk`, `stars`, ...) place the card's elements, and it is on while
+**that mod's** `full_bleed` setting is: off until the player turns it on, or
+on from the start when the mod's `settings` entry for `full_bleed` has
+`"default": 1`. (A mod whose `card_layout` holds only `frame_styles`, below,
+and that declares no `full_bleed` setting has its styles always on: only the
+cards that name one, or whose `frame` color is a style's name (below), are
+drawn in it.) The shared keys (`frame_for`,
+`default_style`, `default_styles`, the layout's own `art`, `atk`, `def`,
+`stars`, `attribute`, `spell`, `digits` and `type_label`, and the older
+per-kind `frame`) come from one layout, as above.
+
+A `card_layout` with **nothing but `frame_styles`** adds styles and takes none
+of that away from the layout before it. A cards mod that brings its own
+frames is written that way: its cards name its styles with `frame_style`, and
+everything else keeps the frames and positions of the player's other layout
+(Forbidden Memories HD's anime frames, or retail's). Put every part a style
+needs inside the style (`art`, `atk`, `def`, `stars`, `attribute`, `title`):
+with no shared layout of its own, what it leaves out is retail's place.
+
+How a card finds its style:
+
+- A card's own `frame_style` is looked up in the mod that declared the card
+  (the one its identity names), then in the newest mod that has it. The style
+  is used while its owner's `full_bleed` is on; off, the card is drawn as any
+  other card of the player's frames (so a card made as a copy wears what its
+  original does). A name no layout has is noted in the Mods window and the card keeps
+  retail's frame.
+- Every other card is picked by the shared layout's rules, as before. The rules
+  look a name up in the shared layout's own styles first, then the others'. A
+  style named for the card's `frame` color may be any layout's, a mod's of
+  styles alone too: a cards mod's `"frame": "gold"` card wears the `gold` of
+  such a mod while that mod is on, even with the HD pack off.
+- A name two mods declare is taken from the newer one, with a note, unless the
+  shared layout's own rules or the declaring mod named it: prefix the styles
+  of a cards mod (`foil-rainbow`) so they cannot meet another mod's `gold`.
 
 **Known limitation**: the frame image itself does not render in the duel's
 own card viewer (opened from the hand) -- `CardLayout_DrawFrame` submits
@@ -1126,8 +2009,27 @@ retail's own constants, byte for byte. The frame texture is decoded once
 into a VRAM bank by `src/pc/cards/card_layout_art.c`, the same shape
 `src/pc/cards/star_icons.c` and `src/pc/text/glyphs.c` use for theirs,
 re-decoding whenever `CardLayout_FramePath` answers a different file --
-which a kind change already does, nothing further to invalidate. The
-manifest key itself is checked by `tests/pc/card_layout_test.c`.
+which a kind change already does.
+
+**What a reload refreshes.** The pictures are kept by path, and a path says
+nothing of the file behind it. Turning a mod off and on again in the Mods
+window (Apply each time: an Apply that changes nothing is not a reload)
+drops everything `card_layout_art.c` kept of them -- the decoded frames, the
+hand/field/back/Library/caption sprites, the digit strip and the texture
+pack's decoded PNGs it kept unused, spares of earlier styles included
+(`TexturePack_BankImagesForgetSpare`) -- and the next draw reads the files
+again (`CardLayoutArt_Clear`, which every cell function runs by itself when
+`Mods_Changes` has moved). Turning *any* mod on or off counts, not only a
+`card_layout` one, and resets these caches once; the next hand or duel after
+it decodes the styles on screen again, a one-time hitch. So editing `frames/*.png` in place and switching
+the mod off and on shows the new pictures with no restart; editing them
+while the mod stays on shows them at the next launch or reload, and with no
+`card_layout` mod nothing is ever dropped. The card viewer's `back_image`
+keeps one HD sprite at a time, so going from a style with a small back to one
+with a larger back and returning shows each style's own picture over its
+whole box. The manifest key itself is checked by
+`tests/pc/card_layout_test.c`; the pictures' lifetime by
+`tests/pc/card_layout_art_test.c`.
 
 ## The duel's pictures
 
@@ -1205,6 +2107,13 @@ into what is moved where it reaches (the editor says so). The bar's own
 `tint`, `hide` and `image` are its picture's only; its parts are drawn over
 whichever it is.
 
+View > Duel HUD at the 16:9 edges (`duel_hud_edges`, off) does the same for the
+life-point panel and the FIELD box with View > Aspect 16:9: they sit at the
+right and left edges of the wider picture, as far out as a mod's `x` would put
+them, read when a duel starts. (The widescreen renderer clips sprites to the
+4:3 frame and lets polygons run past it, so a piece that reaches over an edge is
+drawn as a quad.)
+
 Everything is done as the game draws the pictures, never to the game's own
 objects, so its slides, the turn's colors and the cursors' moves go on as
 they do. The game hides the panel and the FIELD box by sliding them off the
@@ -1259,6 +2168,7 @@ copies with no limit of three (`{"fixed": true, "Kuriboh": 4, ...}`).
 the chest and makes each card past them worth 3 starchips instead of lost.
 `"terrain_bonus": {"Forest": {"Beast": 300, "Fairy": -200}}` sets, in points,
 what a terrain gives a monster type.
+New fields can be named here as well; see [Fields](#fields-names-pictures-and-bonuses).
 A ritual takes one to five tributes, from the field (as on the disc), the
 hand (`"tributes_from": "hand"`) or both (`"both"`).
 An equip entry's `"bonus": 800` and `"bonus_if": {"Dragon": 1000, "Light": 700}`
@@ -1271,7 +2181,9 @@ the attack each attack trap springs on.
 sets what the Password screen takes for a card and what it costs;
 `"all": {"password": "card number", "starchips_percent": 10}` does every card.
 `"limits": {"stats": 30000, "life_points": 16000}` raises the ATK and DEF cap
-and the life points a duel starts with; `limits` also sets how far healing
+and the life points a duel starts with, and `"limits": {"card_drops": 5}`
+makes every won duel deal 5 cards whatever the player set in Game > Card
+drops ([card drops](card-drops.md#a-mod-that-sets-it)); `limits` also sets how far healing
 goes, each side's and each duelist's LP, the two-player LP choice, the most
 starchips, the chest and the Free Duel record, up to what the game keeps
 them in (32767 for ATK, DEF and LP), and the duel's numbers take a fifth
@@ -1288,6 +2200,138 @@ opponents' names, and how the rules combine. Like cards, they need a restart.
 The [FM Editor](../tools/pc/fm_editor/README.md) (`python tools/pc/fm_editor`)
 reads these tables and the cards out of the player's own game files and
 writes a mod folder whose `mod.json` holds only what was changed.
+
+## Card Types: names and new monster types
+
+`card_types` is the type registry. It works like Guardian Stars: it gives a
+stable numeric field a human name, so cards and rule tables may use the name.
+Existing IDs retain their game behaviour; a mod may rename any of them. The
+type bank has IDs `24` through `255` for new monster types. Every new type is
+stored beside the disc's five-bit field; untouched original routines receive
+the Dragon monster encoding as a safe compatibility value, while framework
+rules and the custom-type renderers use the banked identity. The port-owned
+terrain, equip, ritual, fusion and monster-effect paths use the banked type.
+An original routine that reads the packed retail field directly still treats a
+custom type as Dragon; mods that need to change one of those retail-only
+effects must provide its rule or hook.
+
+```json
+"card_types": {
+    "types": [
+        {"id": 0, "name": "Wyrm"},
+        {"id": 20, "name": "Spell"},
+        {"id": 24, "name": "Cyberse", "icon": "icons/cyberse.png"}
+    ]
+},
+"cards": [
+    {"copy": "Blue-Eyes White Dragon", "id": "codec-dragon", "name": "Codec Dragon", "type": "Cyberse"}
+],
+"terrain_bonus": {"Forest": {"Cyberse": 300}}
+```
+
+`id` is `0` through `23` to rename a retail type, or `24` through `255` to
+declare a new one. IDs `20` Magic, `21` Trap, `22` Ritual and `23` Equip keep
+their mechanics even when renamed. A new ID is always a monster: it can be
+used for a card's `type`, terrain bonuses, equip targets and bonuses, ritual
+requirements, and monster-effect filters just like the twenty retail monster
+types (all but `255`, which a monster effect's `type` filter cannot name). It gets the ordinary monster frame. An optional `icon` is a relative
+PNG path inside the mod; it draws only for that custom type in the card
+viewer, deck/list, trade and duel interfaces. It is placed in a dedicated
+sprite bank, so it never replaces `assets/monster_type/dragon.png` or the
+icon of any retail Dragon. Its own palette is used, and its PNG supplies the
+HD image where HD rendering is active.
+
+Type IDs are stored in the loaded card tables, so changing an existing ID's name does
+not convert cards. Later active mods replace an earlier name for the same ID.
+A card or rule may use either its numeric ID or its currently declared name;
+the original retail spelling remains an alias after a retail type is renamed,
+so existing rule mods keep working.
+Names are case- and punctuation-insensitive and must be unique across retail
+and custom types; a colliding declaration is rejected. The game warns when a
+display name drops unsupported glyphs; manifests still refer to the original
+UTF-8 name.
+Use `card_types` and set `"min_api": 15`.
+
+## Attributes: names and new attributes
+
+Cards keep their attribute in four bits. The game uses `Light`, `Dark`,
+`Earth`, `Water`, `Fire` and `Wind` (ids 0 through 5); ids 6 and 7 are
+reserved by its magic/trap presentation. A mod can rename the retail six and
+declare new monster attributes, ids 8 through 255. The names can then be
+used everywhere a card attribute is accepted: cards, an equip's `bonus_if`,
+and a monster effect's attribute filter.
+
+```json
+"attributes": {
+    "attributes": [
+        {"id": 0, "name": "Radiant"},
+        {"id": 8, "name": "Metal", "icon": "icons/metal.png"},
+        {"id": 9, "name": "Void"}
+    ]
+},
+"cards": [
+    {"replace": "Blue-eyes White Dragon", "attribute": "Metal"}
+]
+```
+
+Later mods replace a name for the same id. Attribute ids are deliberately
+fixed in a mod: cards and rule tables keep the nibble, so changing an id's
+meaning changes every card that uses it. Names need at least one letter or
+number and cannot normalize to a numeric attribute id (so `8-` is not a
+valid name). Every declared attribute may
+also give `icon` a PNG to draw it from the attribute texture bank. Custom
+attribute icons always use the PNG's palette and scale through the texture
+pack at the game's internal resolution. Give it a numeric id in hand-written
+mods when sharing with older tools that do not yet know its name.
+Use `attributes` and set `"min_api": 16`.
+
+## Fields: names, pictures and bonuses
+
+`fields` is the duel-field registry. The board's initial `Normal` field,
+and the retail fields `Forest`,
+`Wasteland`, `Mountain`, `Sogen`/`Meadow`, `Umi`/`Sea` and `Yami`/`Dark`.
+Each new entry receives the next free field id (7 through 255); `replace`
+names `Normal` or one of the retail fields when the entry changes its board.
+`Normal` is an image-only replacement, not a field spell or a terrain-bonus
+target. A field name can
+then be used wherever a field is accepted, including a tower floor and
+`terrain_bonus`. `image` is one PNG relative to the mod folder. The engine
+cuts its 256x254 board layout into the five floor strips, exactly as the FM
+Editor does, so no texture-pack manifest is needed.
+
+Added fields live in the field bank: their 7--255 rule ids are independent
+of the six retail board uploads. This means any number of custom fields may
+reuse the renderer's retail slots without one mod's picture replacing another
+one. When a card changes to a custom field, its own banked picture is selected
+immediately; disabling every such mod leaves the retail renderer and models
+unchanged.
+
+The centre band is 46 pixels high. By default the board uses the retail
+repeated/mirrored centre half: the same picture is drawn in full on each half,
+flipped left-right on the half nearest the camera, so it folds at the seam
+between them. Set `"mirror": false` on an added field to read its one centre
+picture once across the whole strip instead: the picture's top half stretches
+over the far half of the strip and its bottom half over the near half,
+right way round, continuing past the seam rather than folding there. No
+second image or manifest entry is needed.
+
+A monster effect with `"do": "change_field"` uses the same animated
+field-spell sequence as a retail Field Spell. The field-bank image is selected
+first, then the game's swirl, sound and delayed board swap run normally.
+
+```json
+"fields": {
+    "fields": [
+        {"replace": "Forest", "name": "Grove", "image": "fields/grove.png"},
+        {"name": "Volcano", "image": "fields/volcano.png", "mirror": false}
+    ]
+},
+"terrain_bonus": {"Volcano": {"Dragon": 500, "Aqua": -300}}
+```
+
+Later active mods may replace a field's name and image; the original retail
+names remain aliases after a rename. Names compare without case or
+punctuation and must be unique. Use `fields` and set `"min_api": 20`.
 
 ## Guardian Stars: names, icons, new stars and matchups
 
@@ -1417,6 +2461,36 @@ so a character can be added without touching a mod.
 [More duelists](more-duelists.md) has every property, what each folder holds,
 how weights, unlocks, the AI row and the rank score work, and the disc layouts
 the whole thing rests on.
+
+## The tower: a run of duels
+
+A mod's `"tower"` puts one more button in the title's second menu: a run of
+duels, its floors, each an opponent with a field, a deck, starting LP and
+rules of its own (no fusions, no equips, held by the game's own checks for the
+player and the CPU alike), a reward, and lines of story told as the campaign
+tells its own: in its stone-framed box over a scene picture, with up to two of
+its large characters on top (the disc's, or PNGs of the mod's). It opens always, after the save has
+seen the ending, or on the duelists' unlock conditions; a loss goes back to
+the last checkpoint or to the first floor; a save keeps the climb. A duelist a
+mod adds may be the tower's alone (`"tower_only"`), let out into Free Duel by a
+won floor, and any duelist's `unlock` may ask for a floor won (`"tower"`).
+
+```json
+"tower": {
+    "name": "The Shadow Tower",
+    "unlock": "after_ending",
+    "floors": [
+        {"duelist": "Simon Muran", "checkpoint": true, "reward": {"cards": ["Kuriboh"]},
+         "before": {"scene": "throne room", "lines": ["Show me what you have learned."]}},
+        {"duelist": "Seto", "field": "Dark", "no_fusions": true, "life_points": {"opponent": 4000}}
+    ]
+}
+```
+
+A mod with a tower asks for `"min_api": 14`. [Tower mode](tower-mode.md) has
+every key, the scenes and characters a story may use, what the player sees,
+where the progress is kept and how the screen is drawn.
+
 ## Starter decks: what a new game begins with
 
 A mod may write down the forty cards a new game starts with, in place of the
@@ -1659,7 +2733,8 @@ by `build_mod.py`:
 |---|---|---|
 | `i386` | `<library>.o` | the 32-bit Linux and Windows games |
 | `x86_64-windows` | `<library>.x86_64-windows.o` | the 64-bit Windows game (`-windows-x64.zip`) |
-| `aarch64` | `<library>.aarch64.o` | the arm64 Android game |
+| `aarch64-translated` | `<library>.aarch64-translated.o` | the Android app (the translated arm64 game; see [Android code mods](#android-code-mods-aarch64-translated)) |
+| `aarch64` | `<library>.aarch64.o` | the fixed-memory arm64 Android game (v0.3.0 and before; now only `build_game32.py --android-memory fixed`); built only with `--target aarch64` |
 | `macos` | `<library>.dylib` | the macOS ARM64 game; built only with `--target macos` (see [Native macOS ARM64 code mods](#native-macos-arm64-code-mods)) |
 | `switch` | none: linked into the `.nro` | the Nintendo Switch homebrew, which loads no code; only the repository's mods, built with the game ([Switch](switch.md#code-mods)) |
 
@@ -1670,9 +2745,14 @@ reads the file with its own loader
 the system's, so the container is the same too. The 64-bit Windows game
 reads its x86-64 object with the same loader (ELF64, the Windows x64
 calling convention); one that has only the 32-bit object stays off there
-with "needs a 64-bit build of this mod" in the Mods window; the arm64
-Android game reads its AArch64 object the same way, and one without it
-stays off with "needs an Android build of this mod". A mod ships
+with "needs a 64-bit build of this mod" in the Mods window; the Android app
+reads its `aarch64-translated` object the same way, and one without it
+stays off with "needs an Android build of this mod" (or, when the mod has
+only the old `.aarch64.o` of the fixed-memory game, "was built for the
+fixed-memory Android game: rebuild this mod"). The notes end with how to
+make the missing object: rebuild the mod with `build_mod.py`
+([Building one](#building-one)), or with nothing installed, the SDK's
+`build-mod.bat` ([One click](#one-click-build-a-mod-with-nothing-installed)). A mod ships
 whichever objects it has beside its `mod.json`; `"library": "card-tweaks"`
 (or `"card-tweaks.o"`) names all of them, and `"libraries": {"x86_64-windows":
 "other.o"}` names one target's file outright. Mod authors supporting every
@@ -1709,7 +2789,7 @@ the player's settings file as `mod.<id>.<key>`, and read from
 `MEMORIES_MOD_<ID>_<KEY>` first when that is set; a key is letters, digits,
 `_` and `-`, and `order` is the manager's), `disc_file_start`/
 `disc_read`, `pad`, and from mod API 2 `now_us` (a clock) and `map_fixed`
-(memory at an address the mod chooses, as 3D Monsters' model arenas need). API 4 adds `hook`/`unhook`/`symbol`, below; API 5 adds `duelist_id`, which resolves an added duelist's identity to the id it has this run as `card_id` does for a card. API 7 adds `card_notes` and `card_tag`, a card's [notes](more-cards.md#notes-on-a-card) and the `<tag: value>` tags in them. API 8 adds `limit`, the numbers the game caps and its other values as the mods' `limits` set them ([Gameplay tables](gameplay-tables.md#values-atk-def-lp-starchips-and-more)): `host->limit(host, "attack")` is 9999 without such a mod, `host->limit(host, "deck_copies")` 3. API 9 adds `menu_item`, the name of an item of the title's menus, and the event `MEMORIES_EVENT_MENU` ([The title's menus](#the-titles-menus)). API 10 adds the event `MEMORIES_EVENT_MONSTER`: a monster summoned, flipped, at its owner's draw, in a battle, destroyed or destroying the monster it battled, for every monster, with `handled` to skip a card's own `monster_effects` ([Monster effects](more-cards.md#monster-effects)). API 11 adds no entry or event; it marks the mod.json features a game of API 10 leaves out ([Which game a mod needs](#which-game-a-mod-needs)). API 12 adds `sound_add`, `sound_play` and `sound_free`, sounds of the mod's own: `sound_add` copies signed 16-bit PCM at any rate and channel count and returns a handle, and `sound_play(host, sound, volume, pan)` plays it once on the channels the audio replacement mixes the game's replaced sound effects on ([Audio](#audio-songs-voices-and-sounds-from-files)), under the player's sound-effect volume, restarting it if it is still playing, as a game sound effect takes its own voice again. Both work only while the mod is applied, not from `MemoriesModInit`: the host frees a mod's sounds when it is turned off, so a mod adds them when it needs them, or in `applied(1)`. 3D Monsters plays its fighters' arena sounds this way (`fight_sounds.c`).
+(memory at an address the mod chooses, as 3D Monsters' model arenas need). API 4 adds `hook`/`unhook`/`symbol`, below; API 5 adds `duelist_id`, which resolves an added duelist's identity to the id it has this run as `card_id` does for a card. API 7 adds `card_notes` and `card_tag`, a card's [notes](more-cards.md#notes-on-a-card) and the `<tag: value>` tags in them. API 8 adds `limit`, the numbers the game caps and its other values as the mods' `limits` set them ([Gameplay tables](gameplay-tables.md#values-atk-def-lp-starchips-and-more)): `host->limit(host, "attack")` is 9999 without such a mod, `host->limit(host, "deck_copies")` 3. API 9 adds `menu_item`, the name of an item of the title's menus, and the event `MEMORIES_EVENT_MENU` ([The title's menus](#the-titles-menus)). API 10 adds the event `MEMORIES_EVENT_MONSTER`: a monster summoned, flipped, at its owner's draw, in a battle, destroyed or destroying the monster it battled, for every monster, with `handled` to skip a card's own `monster_effects` ([Monster effects](more-cards.md#monster-effects)). API 11 adds no entry or event; it marks the mod.json features a game of API 10 leaves out ([Which game a mod needs](#which-game-a-mod-needs)). API 12 adds `sound_add`, `sound_play` and `sound_free`, sounds of the mod's own: `sound_add` copies signed 16-bit PCM at any rate and channel count and returns a handle, and `sound_play(host, sound, volume, pan)` plays it once on the channels the audio replacement mixes the game's replaced sound effects on ([Audio](#audio-songs-voices-and-sounds-from-files)), under the player's sound-effect volume, restarting it if it is still playing, as a game sound effect takes its own voice again. Both work only while the mod is applied, not from `MemoriesModInit`: the host frees a mod's sounds when it is turned off, so a mod adds them when it needs them, or in `applied(1)`. 3D Monsters plays its fighters' arena sounds this way (`fight_sounds.c`). API 14 adds no entry or event either; it marks the [tower](tower-mode.md)'s mod.json features, API 17 a duelist's [bust](more-duelists.md#bust--the-large-character), and API 18 the [card frames](#frame-styles-and-the-rules-that-pick-them)'s keys. API 23 adds the mouse, for a mod that steers with it: `mouse(host, &dx, &dy, &buttons)` gives the motion gathered since the last call, in window pixels, and the buttons held (bit 0 left, 1 right, 2 middle), over the picture only and nothing while a menu is open; `capture_mouse(host, 1)` hides the pointer and holds it in the window so the motion never stops at an edge, and while it is captured the mouse's buttons do nothing in the game itself (the right and middle buttons are otherwise Circle and Triangle). The capture lets go by itself while a menu, a notice or one of the port's windows has the mouse or the window loses focus, comes back after, and ends with `capture_mouse(host, 0)` or the mod being turned off. `capture_mouse(host, 1)` also takes Escape from the port, and `capture_mouse(host, 2)` takes only Escape and leaves the pointer free, for a pause screen where the player has the menu bar and their mouse: while a mod has Escape, pressing it (or whatever key or button the player gave Exit game in Game > Controls) in the game's window, with no menu, notice or port panel up, does not ask to quit; `mouse` sets `MEMORIES_MOUSE_ESCAPE` (0x100) in the buttons once for that press, on the claiming mod's next call. Under 1 the pointer is let go at that press, so the mod can switch to 2 for its pause screen and back to 1 to play on. Escape still leaves fullscreen and closes an open menu first, File > Exit still quits, and `capture_mouse(host, 0)` or the mod being turned off gives Escape back. API 23 also adds `overlay_picture(host, &x, &y, &w, &h, &game_width)`, where the game's picture is on the overlay's canvas and how many game pixels it is across (320, or 426 widened), so an overlay can put something over a point of the game's own picture; `overlay_size` is the whole window, menu bar included. And `draw_text_alpha`, `draw_text` blended in at an alpha (0-255), for text that should not hide what is under it. And `hide_hud(host, mask)`, for a mod that draws a battle of its own over the duel: while the mod is applied the parts of the port's HUD in `mask` are not drawn, `MEMORIES_HUD_FUSION_HELPER` (1) the fusion helper and `MEMORIES_HUD_RANK` (2) the duel rank meter, and `MEMORIES_HUD_FREE_DUEL_PROGRESS` (4) View > Free Duel progress's count over the Free Duel screen. `hide_hud(host, 0)` shows them again, and they come back when the mod is turned off. The player's settings stay as they are. With several mods, a part any of them hides is hidden. And pictures on the overlay: `load_image(host, "path.png", &w, &h)` reads a PNG under the mod's directory into `w` x `h` 0xAARRGGBB pixels (NULL when it cannot; `free_image` frees them), and `draw_image(host, pixels, w, h, x, y, dw, dh, alpha)` stretches such pixels, or any the mod made itself, smoothly over `dw` x `dh` at (`x`, `y`), blended by their own alpha times `alpha`. And `clip(host, x, y, w, h)`, which keeps the overlay's drawing inside a rectangle of the canvas until it is called again with no size or the callback returns (a list scrolling inside its panel). And for speed: `alloc_image(host, w, h)` gives a clear picture of the mod's own to draw into (freed with `free_image`); the host keeps what it made of a picture from `alloc_image` or `load_image` and does not compare its pixels again each time it is drawn, so after writing into one again the mod calls `image_changed(host, pixels)` (a picture made any other way is compared pixel by pixel on every draw). `prefetch_image(host, "path.png")` reads a PNG on another thread so the `load_image` that asks for it soon returns at once. `picture_only_frame(host)`, called from the frame callback, has this frame's full-screen drawing shown only in the GPU's raised-resolution picture and not also rastered by the CPU into VRAM, for a scene nothing reads back from the frame buffer; it lapses when the frame is shown. The frame dumps take the mods' overlays too with `MEMORIES_DUMP_OVERLAY=1`. API 24 adds the mouse as a pointer, for a mod that points with it where API 23's `mouse` steers: `pointer(host, &x, &y, &buttons)` returns 1 with the pointer's place in the game's picture coordinates (320x240; in widescreen x runs from -53 to 372, the 4:3 picture centred in the wider frame, as `rank_art.c` maps them) and the buttons held (bit 0 left, 1 right, 2 middle), whatever else they do in the game (right is Circle and middle Triangle as before; left is still the menu bar's). It returns 0 when the window has no focus, the pointer is a touch's, outside the picture or on the menu bar, or a menu, a notice or a port window has it, or the mod has `capture_mouse(host, 1)`; either pointer may be NULL. And `wheel(host)` returns (and clears) the notches turned since the last call, positive away from the player, with `take_wheel(host, 1)` making the wheel the mod's: until `take_wheel(host, 0)`, the mod being turned off or another mod taking it, notches are kept for it and are no longer D-pad Up or Down presses. Without it each notch is such a press, which a mod cannot tell from the keyboard, and nothing is kept. The control channel's `pointer` and `wheel` commands stand in for the mouse in tests ([Agent control](agent-control.md)). The X11 backend answers no pointer and no notches for now. API 25 adds no entry or event: it marks a frame style's `atk_label`/`dfd_label` picture or `digits` strip on a style that keeps retail's frame ([card frames](#frame-styles-and-the-rules-that-pick-them)). API 26 adds none either: it marks a card's `variant_permille` and `variant_label` ([Variants](more-cards.md#variants-alternate-versions-of-a-card)). API 28 adds typed text, for a mod with a text field of its own (a password, a name): `text_capture(host, 1)` makes the keyboard the mod's until `text_capture(host, 0)`, the mod being turned off or another mod taking it, and `text_key(host)` returns the next key kept, in the order it was typed: 32 to 126 a printable ASCII character (what the player's keyboard layout and input method make of the keys, so the number pad's and the number row's digits are both '0' to '9'; Ctrl+V, Command+V or Shift+Insert gives the clipboard's printable ASCII as if it were typed), `MEMORIES_KEY_BACKSPACE` (8), `MEMORIES_KEY_ENTER` (13) or `MEMORIES_KEY_ESCAPE` (27), 0 when none is waiting. While a mod has it no key does anything in the game (Enter is not Start, Escape asks nothing), keys held when it begins end as they were pressed, and nothing is kept while a menu, a notice or a port window has the keyboard. The pad is not touched. The control channel's `key N` command stands in for the keyboard in tests ([Agent control](agent-control.md)). API 30 adds `draw_text_px(host, x, middle, text, rgb, px, alpha)` and `text_width_px(host, text, px)`, overlay text at any size: `draw_text` and `text_width` take a whole-number `scale` (the menu font at 13 pixels times it, so 13, 26, 39...), these take the size itself in canvas pixels (4 to 512; anything else is held to that), drawn as `draw_text_alpha` draws (`x`, the vertical `middle` of the line, an 0xRRGGBB color, an `alpha` of 0 to 255) and, like it, only in the overlay callback and inside `clip`. The glyphs are rendered at that size, not magnified, and spaced by their own advances, so a text can be fitted to a box exactly (`text_width_px` to measure it). A mod that wants it on a game without it checks `host->api >= 30` and keeps `draw_text`. API 30 also covers text and pictures a mod makes itself for the game's own picture (not the overlay), so they are layered with the game, fade with it and sit under its pop-ups: the port exports `Menu_TextBitmap(text, px, &pixels, &width, &height, &middle_row)`, which renders a string with the menu font at `px` pixels (4 to 512) into white-on-transparent straight-alpha 0xAARRGGBB pixels (`Menu_TextBitmapFree` frees them; `middle_row` is the row of the line's vertical middle, what `draw_text_px`'s `middle` is), and `TexturePack_BankImageFromRgba(id, rgba, width, height)`, which makes a bank sprite image from memory instead of a PNG file, to be named as the `file` of `TexturePack_AddBankSpriteCrop` (the same id is the same picture, so an id has to change with its pixels). A mod looks them up with `host->symbol` (NULL on a game without them). The recipe: write the picture's texels at the console's size (16 bits, 0 transparent) into a free texture bank (`SoftGpu_Bank`, soft_gpu.h lists which are taken), register the same picture at its full size as that rectangle's high-resolution version (`TexturePack_AddBankSpriteCrop`, depth 2), and each frame sort a textured polygon that samples it into a game ordering table (`GsSortPoly`; lower depths are nearer). Above 1x the renderers sample the high-resolution picture a texel to a pixel, so make it exactly the polygon's size in device pixels (its size in game pixels times the internal scale) and put any fraction of a game pixel into the picture's own padding: a picture of another size has texels repeated or skipped, and the polygon itself can only be at whole game pixels.
 A mod that uses an entry newer than API 1 should refuse to start when
 `host->api` is older.
 
@@ -1756,6 +2836,14 @@ own code, the C library, a function of another mod). `host->unhook` removes
 one hook, and `host->symbol("name")` looks a name up at run time, for a mod
 that can do without it.
 
+A mod must not call a game function that **returns a structure by value**
+(`CardLayout_HandGet`, `CardLayout_Get`, `CardLayout_Part`): the structure comes
+back through a hidden pointer the mod's compiler and the game's handle
+differently, and the stack and the locals after the call are wrong (a mod that
+called `CardLayout_HandGet` drew a card as a spell). Its pointer version,
+`void CardLayout_HandPlace(int card_id, int element, int *out)` (five ints:
+visible, x, y, width, height), is the one to call.
+
 How it works: every game unit is compiled with
 `-fpatchable-function-entry=8,6`, which leaves six bytes of `nop` before
 each function and two at its entry. A hook turns the six into an indirect
@@ -1778,7 +2866,25 @@ same with no mod hooking anything (the smoke screenshots are unchanged).
   is the line's middle), `host->text_width` measures it and `host->fill`
   blends a rectangle in. It is drawn at the window's resolution over the
   game picture, under the port's save menu, and only while the mod is
-  applied.
+  applied. While the on-screen touch controls show (a phone, or View >
+  Touch controls), it is drawn under them too, so a full-screen panel
+  never hides where to tap; then the port's HUD (frame rate, fusion
+  helper, rank meter) and the menu bar are over it as well. With no touch
+  controls nothing else changes. The pad's buttons stay see-through, and
+  a mod has no way yet to ask where they are (see "Touch pad's free span"
+  in [PC build](pc-build.md)).
+  When the signature changes, the window draws the overlay again only
+  where its drawing changed: it calls `overlay` once just to list what it
+  draws, compares that with the last time, and calls it again to draw in
+  the rectangles that differ, which is all it clears and sends to the
+  screen. A cursor that moves over a full-screen panel then costs the
+  window the cursor's corner of it, not the window. So an overlay draws
+  from the mod's state, the same thing however many times it is called in
+  a frame, and changes none of that state as it draws (time a movement by
+  the clock, as `now_us` gives it, or by the game's frames, not by the
+  calls); one that draws something else the second time is drawn whole
+  again, which is only slower. A picture drawn with `draw_image` is known
+  by its pixels, so new pixels in the same buffer are seen as a change.
 * **Save slots.** The events `MEMORIES_EVENT_SLOT_SAVE` and
   `MEMORIES_EVENT_SLOT_LOAD` (after only) say that the running game was
   saved to, or loaded from, slot `a` (from 0); `b` is the slot's token and
@@ -1791,11 +2897,136 @@ same with no mod hooking anything (the smoke screenshots are unchanged).
   `srand`, which give the same numbers on Linux and Windows and leave the
   game's own random numbers (and so its duels) alone.
 
+### Packets of the mod's own (API 22)
+
+Every polygon a mod sorts (`GsSortPoly` and the like) is written into the
+game's frame packet buffer, 140 KB a frame (`GRAPHICS_PACKET_BUFFER_SIZE`),
+after the game's own and every other mod's; running past its end breaks the
+next frame. A mod that draws a lot can ask for room of its own instead:
+
+* **`packet_area(host, bytes)`** (check `host->api >= 22`): `bytes` of this
+  frame's share of the mods' packet area, a megabyte past guest RAM. NULL when
+  it is used up this frame, or in a build without one (the translated macOS
+  and Android builds): then draw into the game's buffer as before. The packets
+  link into the ordering tables like any other, so they sort with the cards
+  and the field as before. Sort into the area by pointing the packet cursor
+  at it, and put the cursor back after:
+
+  ```c
+  extern u32 D_800FE240;               /* the frame's packet cursor */
+  void *area = host->api >= 22 ? host->packet_area(host, need) : NULL;
+  u32 saved = D_800FE240;
+  if (area) D_800FE240 = (u32)(uintptr_t)area;
+  /* ... GsSortPoly(...) as usual, at most `need` bytes ... */
+  if (area) D_800FE240 = saved;  /* the game's buffer goes on where it was */
+  ```
+
+  Ask again every frame: the area is free again once the frame's list has
+  been drawn (`DrawOTag`).
+
+### One click: build a mod with nothing installed
+
+No Python and no compiler? The release's `sdk` folder has a script that
+fetches what it needs once and builds every object your mod needs, the
+Android one included.
+
+**Windows.** 64-bit Windows 10 version 1803 (April 2018) or newer, or 11.
+Unpack the release and open its `sdk` folder. Drag your mod's
+folder (the one with `mod.json` and the `.c` files) onto `build-mod.bat`.
+Or double-click `build-mod.bat`, drag the folder into the window when it
+asks, and press Enter. When it ends, its last lines say which objects
+(`<library>.o`, `<library>.x86_64-windows.o`,
+`<library>.aarch64-translated.o`) were built, next to your mod's files and
+ready to play or to send, and which were not, and why. The window waits for a
+key when it was opened by a double-click. A release downloaded with a browser
+carries its mark of coming from the internet, and Windows SmartScreen may ask
+once when you start `build-mod.bat` ("More info", then "Run anyway"); the
+zip's *Properties*, *Unblock* before unpacking avoids the question. Windows 11
+for ARM runs the x64 downloads through its own emulation (not tested). If the
+folder you unpacked into has accents or another alphabet in its path, or a very
+long one, move it to something like `C:\yfm-sdk`: `tar` cannot unpack there.
+
+**Linux.** `sdk/build-mod.sh my-mod`. It needs `python3` (3.8 or newer),
+`curl` or `wget`, and `tar` with `xz`, on x86-64 with glibc 2.34 or newer and
+the libstdc++ of GCC 11 or newer (Ubuntu 22.04, Debian 12, Fedora 35 or
+newer): llvm-mingw's Linux build is made on Ubuntu 22.04 and its `clang`
+asks for exactly that (read from the version names in the program, not run
+on older systems). On Debian 11 or Ubuntu 20.04 the script says that `clang`
+does not start; use a clang 23 of your own through `MEMORIES_SDK_TOOLCHAIN`.
+
+**The first run downloads, once.** The files go into `sdk/toolchain/` beside
+the script, and nothing is installed or changed anywhere else on the
+computer (no registry, no PATH). Delete the folder to remove them; the next
+run fetches them again. After the first run it works offline.
+
+| What | Size | From | Windows | Linux |
+|---|---|---|---|---|
+| llvm-mingw 20260922 (clang, `ld.lld`, `llvm-objcopy`: the toolchain the game is built with) | 191 MB Windows (750 MB unpacked), 84 MB Linux (630 MB unpacked) | github.com/mstorsjo/llvm-mingw | yes | yes |
+| Python 3.14.8, the embeddable package | 13 MB | python.org | yes | no (your `python3`) |
+
+Each download is checked against a SHA-256 written in the script itself
+(and in `sdk/toolchain-pins.json`, which says the same) before it is unpacked,
+and unpacked with the programs Windows and Linux come with (`curl`, `tar` and
+`certutil` on Windows; `curl`, `tar` and `sha256sum` on Linux). The scripts
+are plain text. They run no PowerShell, decode nothing and download one file
+for each tool; the antivirus program that dislikes an unsigned `clang.exe`
+or `python.exe` after the download is the one to tell that you trust it
+(both are the projects' own releases, and the hash proves it).
+
+**If the hash is wrong** the script says `the SHA-256 of the download is
+wrong`, prints both hashes and the address, deletes the file and unpacks
+nothing. Run it again: a download cut short or changed on the way shows up
+like this. If it repeats, do not use the file; download it from the address
+in a browser and put it in `sdk/toolchain/downloads/` (the next run checks it
+and uses it), or use your own tools (below), and tell us. Offline, the same
+folder is where a file copied from another computer goes. Some company
+proxies and firewalls inspect HTTPS and either change the file (the hash
+catches that) or make `curl` stop at its certificate or revocation checks
+before a byte arrives: the script only accepts `https` addresses and does
+not switch those checks off, so the answer there is the browser download, or
+asking whoever runs the network.
+
+**Your own tools** (nothing is downloaded for what you name):
+
+| Variable | Meaning |
+|---|---|
+| `MEMORIES_SDK_PYTHON` | the Python to run `build_mod.py` with (any 3.8 or newer) |
+| `MEMORIES_SDK_TOOLCHAIN` | a folder with `clang`, `ld.lld` and `llvm-objcopy` in it, or in its `bin` (a llvm-mingw you unpacked yourself) |
+| `MEMORIES_SDK_NOPAUSE` | `1`: do not wait for a key at the end (a script that starts the `.bat`, or a terminal that runs it through `cmd /c`, would wait too) |
+
+A clang from your Linux distribution (`sudo apt install clang lld llvm`)
+builds the `i386` and `x86_64-windows` objects but not the Android one:
+the SDK's guest pass is built against LLVM 23 and the clang that writes the
+IR must be of the same LLVM major ([Android code
+mods](#android-code-mods-aarch64-translated)). The script's own download is
+llvm-mingw's clang 23, which does it.
+
+Anything after the folder goes to `build_mod.py`
+(`build-mod.bat my-mod --target i386`; `--out` keeps the objects elsewhere),
+and `build-mod.bat --setup` only fetches the tools, then stops. Running
+`build_mod.py` yourself, as below, is the same build.
+
+*For the SDK's maintainers.* The pins are in `tools/pc/sdk/toolchain-pins.json`
+and written again in the two scripts (a batch file cannot read JSON);
+`test_sdk_launchers.py` keeps them the same and `test_build_mod_toolchain.py`
+keeps them the toolchain the game is built with (`fetch_tools.py`,
+`build_win32_deps.py`). The Windows Python is the embeddable package, which
+starts in isolated mode (`python3xx._pth`): the script's folder is not on
+`sys.path`, so `build_mod.py` puts its own folder there before it imports
+its siblings, and the launcher leaves the `._pth` as it came. `package.py`
+ships the three files in every desktop SDK (`test_package.py` requires
+them), and the release workflow's `sdk-one-click` job runs each launcher on
+the packed SDK on a clean runner with only the operating system on PATH
+(`tools/pc/check_one_click.py` checks what came out); `build-mod.bat` also
+goes to VirusTotal with the shipped programs
+([pc-release.md](pc-release.md#virustotal)).
+
 ### Building one
 
 ```sh
-python3 tools/pc/build_mod.py my-mod            # my-mod/<library>.o, .x86_64-windows.o, .aarch64.o
+python3 tools/pc/build_mod.py my-mod            # my-mod/<library>.o, .x86_64-windows.o, .aarch64-translated.o
 python3 tools/pc/build_mod.py my-mod --target i386   # one target only
+python3 tools/pc/build_mod.py my-mod --target aarch64-translated   # the Android app's only
 ```
 
 `build_mod.py` compiles every `.c` in the directory and merges them into one
@@ -1803,14 +3034,40 @@ object per target. Beside a released game the same script is
 `sdk/tools/build_mod.py`, and it builds against `sdk/include` there. The
 release's `sdk/` also carries `extract_images.py` and `upscale_pack.py` in
 `sdk/tools`, the example mods in `sdk/examples/mods`, and this note with
-`mod-api-3.md` and `more-cards.md` in `sdk/notes`. It needs
-clang (on Windows, the llvm-mingw clang; it builds the Linux object format
-there too) or, on Linux, gcc with 32-bit support. clang is used only with
-lld beside it or on PATH. With clang it builds all three ELF targets unless
-`--target` names some; the 64-bit ones also need `llvm-objcopy` (looked for
-beside clang and beside the file a `clang` link points to, then on PATH and
-in llvm-mingw), and without it the script builds the `i386` object alone
-and says so. gcc builds the `i386` object only. `./build-pc.sh` builds
+`mod-api-3.md` and `more-cards.md` in `sdk/notes`. The tool that moves a
+mod's attacks from MIPS to C (`model_gate.py`, `model_oracle.py` and what they
+import, in `sdk/tools`, with their tables in `sdk/config` and the port's C in
+`sdk/include/native_overlays`) is there too: [Moving a mod's attacks from MIPS
+to C](#moving-a-mods-attacks-from-mips-to-c).
+
+What it needs:
+
+| Targets | Tools |
+|---|---|
+| `i386`, `x86_64-windows` | clang, with `ld.lld` beside it or on PATH, and `llvm-objcopy` (beside clang, beside the file a `clang` link points to, or on PATH) |
+| `aarch64-translated` | the same, with a clang **of the same LLVM as the guest pass**, `memories-guest-ir`, which a release's SDK carries (built for llvm-mingw's clang 23: [Android code mods](#android-code-mods-aarch64-translated)); left out with what is missing when not named |
+| `i386` only | the above, or on Linux gcc with 32-bit support |
+
+The simplest way to have the i386 and x86_64-windows objects is the
+toolchain the game itself is built with, [llvm-mingw 20260922](https://github.com/mstorsjo/llvm-mingw/releases/tag/20260922):
+on Windows `llvm-mingw-20260922-ucrt-x86_64.zip` (its clang builds the Linux
+object format too; it is clang 23, which the guest pass in the SDK is built
+for, so it also builds the Android object: [Android code
+mods](#android-code-mods-aarch64-translated)), on Linux x86-64
+`llvm-mingw-20260922-ucrt-ubuntu-22.04-x86_64.tar.xz`. Unpack it and put its
+`bin` folder on PATH, or set `MEMORIES_MOD_CC` to its `clang`. On Linux the
+distribution's packages do as well: `clang`, `lld` and `llvm` (which has
+`llvm-objcopy`), e.g. `sudo apt install clang lld llvm`. The 64-bit games
+are built with clang 21 or later (clang 12 miscompiles their 4-byte
+pointers, and the versions between are not verified), so prefer a clang
+that new for the 64-bit objects.
+
+With clang, lld and llvm-objcopy it builds all three ELF targets unless
+`--target` names some. Without one of them it builds the `i386` object
+alone (with gcc, or a clang that has lld), then says which of the three is
+missing, that only the 32-bit object was built, and where to get
+llvm-mingw; with none at all it builds nothing and says the same. A 64-bit
+target named with `--target` without them builds nothing. `./build-pc.sh` builds
 every directory under `mods/` this way, once, and copies the same file into
 both games' `mods/` directories. The script keeps what it builds in
 `tmp/pc/mod-build` (beside `sdk/`, or in the repository), under a key of the
@@ -1821,7 +3078,9 @@ any time.
 A mod reaches the game directly. Its undefined names are bound when it is
 loaded, against a table compiled into the game (`mod_exports.c`, generated
 by `tools/pc/build_game32.py`; beside a game, its SDK's
-`exports.<target>.txt`). The table holds every game function and
+`exports.<target>.txt`, one for each target, so every object the SDK's
+`build_mod.py` builds is checked, not only the one for the game beside it).
+The table holds every game function and
 variable, every guest variable pinned to its retail address, and the
 port's own globals. That is what makes something like 3D Monsters possible:
 it borrows the model loader, the software GPU's texture banks and the duel's
@@ -2079,6 +3338,103 @@ Existing x86 objects do not run on ARM64; other source mods still need
 compilation and individual validation. The optional `test_arm64_life_points.py` runner checks separate
 player/opponent LP, campaign/free-duel scope, both sound timings, sound
 disabled and fresh-process save-state replay against a supplied source mod.
+
+## Android code mods (aarch64-translated)
+
+The Android app's game is the translated one (since 2026-10, [pc-build.md,
+"Android arm64"](pc-build.md#android-arm64)): guest memory has no fixed host
+address, so a mod's code goes through the same guest pass as the game's
+own, as on macOS, and comes out as an ELF object the game's own loader
+reads (`<library>.aarch64-translated.o`; an Android app cannot load a
+library from the mods folder). `build_mod.py` builds it by default with
+the other two objects, or alone:
+
+```sh
+python3 tools/pc/build_mod.py my-mod --target aarch64-translated
+```
+
+Each `.c` goes to LLVM IR at `-O0` with the translated game's flags
+(`--target=aarch64-linux-android24`, `MEMORIES_TRANSLATED`, `-fwrapv`,
+`-ffp-contract=off`, freestanding, the SDK's C library), its names are
+renamed as the game's are (the game's aliases, `rand`/`srand` to the mods'
+own generator, the C library calls that take pointers to the runtime's
+wrappers), the game functions it calls are checked against the game's
+`mod_signatures.json`, and the guest pass translates it with the game's
+pinned data (`mod_translation.json`) and a registration routine for the
+mod's globals. The units are compiled at `-O2 -fPIC` and merged with
+`MemoriesModRegisterGlobals` and `MemoriesModUnregisterGlobals`, which the
+loader calls before `MemoriesModInit` and when it frees the mod. The C
+library lends the pointer-free math directly; everything else comes from
+the game's export table. That is every function the SDK's headers declare
+(`tools/pc/test_mod_libc_lent.py` fails when one is not lent): the string,
+number-parsing, `snprintf`, `qsort`/`bsearch` and `fread`/`fwrite`/`fseek`/
+`ftell`/`fgets`/`fclose` calls go to the runtime's guest-pointer wrappers
+(`src/pc/guest/translated_libc.c`, `HOST_LIBC` in `tools/pc/guest_build.py`),
+which check every span a mod hands them, and `malloc` and friends to its
+allocator. The same list serves the macOS ARM64 mods. The game's own
+units are renamed to the same wrappers (`HOST_LIBC`), so a pointer into
+native storage is used where it is (a string is not scanned, a file or an
+array is not copied) and only a guest pointer is checked and resolved. On
+Android and macOS (LP64) `strtol` and `strtoul` return 64-bit values and
+`atoi` saturates at `INT_MIN`/`INT_MAX`; a `long` is 32 bits on Windows, so
+a mod must not depend on a value past 2^31 from them. A function added to
+the SDK needs its wrapper there in the same change.
+
+What it needs, besides `ld.lld` and `llvm-objcopy`:
+
+* **A clang of the same LLVM as the guest pass.** The clang writes the IR the
+  pass reads and compiles the IR the pass writes back, and LLVM reads the IR
+  of its own version or an older one, never a newer: the pass cannot read a
+  newer clang's IR, and an older clang cannot be counted on to read the
+  pass's. Only the same LLVM does both. A release's SDK carries a pass built
+  against LLVM 23, the LLVM of its toolchain's clang (llvm-mingw 20260922):
+  that clang, and no other, goes with it (the Android NDK r29's clang 21 does
+  not, nor does a distribution's 18). A pass built from a source checkout is
+  built against the game's own LLVM 21.1.8 and wants a clang 21: the NDK's
+  (`build_mod.py` takes it when `ANDROID_NDK_ROOT` or `ANDROID_NDK_HOME` names
+  one), not llvm-mingw's 23. `MEMORIES_MOD_CC` names the compiler outright.
+  `memories-guest-ir --llvm-major` prints which LLVM a pass is built against.
+  At your own risk, `MEMORIES_MOD_ALLOW_OTHER_CLANG=1` also takes an older
+  clang (never a newer), with a warning, for a modder who knows their clang
+  reads what the pass writes; the pass's own LLVM is still preferred. Apple's
+  clang numbers its versions its own way, so `build_mod.py` cannot compare
+  it: it tries it, and if the IR does not parse it says so and points to
+  Homebrew's LLVM clang.
+* **The guest pass**, `memories-guest-ir`. Every release's SDK carries it in
+  its `tools` folder (`memories-guest-ir.exe` in the Windows SDK), where
+  `build_mod.py` looks: a Windows modder needs the SDK and its llvm-mingw
+  (the toolchain above) and nothing to build. The game itself is still
+  translated with LLVM 21; the game and a mod meet through the game's
+  tables (below), not through a compiler version. In a source checkout it
+  is built with `python tools/pc/llvm_guest.py`, which prints the file's
+  path (it fetches the official LLVM 21.1.8 release on Linux and macOS; on
+  Windows `MEMORIES_GUEST_LLVM` names an LLVM 21.1.8 build and
+  `MEMORIES_GUEST_CXX` its C++ compiler); `MEMORIES_GUEST_IR` names any
+  pass. In a checkout, `--target aarch64-translated` builds it when LLVM 21
+  is already there; no mod build downloads anything.
+* **The game's tables**: `mod_translation.json` and `mod_signatures.json`
+  with the export list, from the Android game build
+  (`tmp/pc/android-arm64-v8a`, or `--game`) or the SDK, which carries them
+  in every release.
+
+Without one of them, a build that does not name the target leaves the
+Android object out and says which is missing; one that names it stops
+there. A mod made for the fixed-memory Android game (`.aarch64.o`) is
+refused by the app with "was built for the fixed-memory Android game:
+rebuild this mod", also when renamed: the object's `.memories.abi` tag
+names its target.
+
+A mod that stores the address of one of its own functions in a 4-byte
+game slot (a callback table, a field of a game record) is not refused at
+load: the game stops when the store runs, with "unregistered native pointer
+cannot fit guest storage", as on macOS. Its functions are host code above
+4 GB, and only the game's own have guest addresses. Replace or wrap a game
+function through the hooks API instead ([Replacing or wrapping a game
+function](#replacing-or-wrapping-a-game-function-api-4)), and keep the
+mod's own callbacks in the mod's own (8-byte) pointers. The rules of [Native macOS ARM64 code
+mods](#native-macos-arm64-code-mods) hold here too: the game's annotated
+headers for guest records, no constructors, TLS or assembly. The loader
+puts the object above 4 GB, where no host address passes for a guest one.
 
 ## Palette ramps
 

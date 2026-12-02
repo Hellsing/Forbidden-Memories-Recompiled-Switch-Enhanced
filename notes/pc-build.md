@@ -347,14 +347,53 @@ after-hook sees what the game gets ([mod API](mod-api-3.md)).
 
 **View > Touch controls** (`touch_controls`, `MEMORIES_TOUCH_CONTROLS`: 0
 Automatic, the default; 1 Show; 2 Hide) is an on-screen controller for touch
-screens (phones, tablets, touch laptops): a D-pad and the four face buttons
-at the middle of the left and right sides, L2/L1 and R1/R2 above them,
-SELECT and START below (`platform/touch_pad.c`). It is drawn with the game's
-own pictures, cut off the disc from the boot package the game keeps in VRAM
-(`touch_pad_art.c`, `cards/disc_art.h`): the round Cross, Circle, Triangle and
-Square, START, the L1/L2/R1/R2 tabs and the boxed arrows (Left is Right's,
-turned round); SELECT is set in the game's text font. A button let go is
-see-through; held, it is solid and a little smaller. Automatic shows it once
+screens (phones, tablets, touch laptops) (`platform/touch_pad.c`), in one of
+two styles, **View > Touch controls > Style** (`touch_style`,
+`MEMORIES_TOUCH_STYLE`):
+
+- **Game** (0, the default): a D-pad and the four face buttons at the
+  middle of the left and right sides, L2/L1 and R1/R2 above them, SELECT
+  and START below. It is drawn with the game's own pictures, cut off the
+  disc from the boot package the game keeps in VRAM (`touch_pad_art.c`,
+  `cards/disc_art.h`): the round Cross, Circle, Triangle and Square, START,
+  the L1/L2/R1/R2 tabs and the boxed arrows (Left is Right's, turned
+  round); SELECT is set in the game's text font. A button let go is
+  see-through; held, it is solid and a little smaller. **MENU**, in the
+  game's font under L2/L1 (the D-pad below it), opens the menu bar's first
+  menu as it is touched (`TouchPad_TakeMenu`, taken in the event pump): the
+  way to the menus where the bar is hidden, as in fullscreen or on a phone.
+  The D-pad and the face buttons take a touch two buttons from their
+  middles.
+- **Simple** (1): laid out as a handheld's: L2, L1 and SELECT down the top
+  left corner and R2, R1 and START down the top right, each a frame 1.6
+  buttons wide; the D-pad in the bottom left corner, its arrows in a ring
+  3.2 buttons across, and the four face buttons in the bottom right, each
+  ring taking a touch only inside what is drawn of it; the picture's middle
+  is left clear, and on a phone the corners fall in the black bars beside
+  the 4:3 picture. It is drawn in one grey scale (`touch_pad_simple_art.c`):
+  frames and the face buttons' discs are dark with a light edge; the
+  D-pad's arrows are solid triangles in dark discs inside a light ring; the
+  face buttons' marks are outlines (triangle, circle, cross, square), with
+  none of the PlayStation's colours. Everything is drawn (no picture of the
+  game's), and each part is drawn whole into a layer first, so its edge,
+  fill and mark fade together. L1/L2/R1/R2, SELECT and START are words in
+  the game text's font (`overlay_text.h`). A column's frames take a touch
+  between them by the nearer middle. **The top row**, three frames in the
+  middle of the top edge, presses no pad button; each takes its tap as the
+  finger lifts on it (so one brushing SPEED changes nothing, and a touch
+  the system cancels, `TOUCH_FINGER_CANCEL`, taps nothing), in the event
+  pump (`TouchPad_TakeMenu`, `TouchPad_TakeStates`, `TouchPad_TakeSpeed`):
+  **MENU** (a cog) opens the menu bar's Game menu and **STATES** (a
+  triangle pointing down) its File menu, Save state, Load state and the
+  state slot (`Menu_OpenAt`); **SPEED** (two triangles and the speed, x1 to
+  x4) steps Game speed through 100% to 400% a tap, back to 100% after 400%
+  or from any other speed, and saves it as the menu does.
+
+Either style is laid over the picture at **View > Touch controls >
+Opacity** (`touch_opacity`, `MEMORIES_TOUCH_OPACITY`): 0, the default, is
+the style's own (Game's 59%, as it always was; Simple's 25%); 25%, 50% or
+75% from the menu, any 1-100 in the file; a button held is twice as solid.
+Changing the style lets go of what the pad held. Automatic shows it once
 the screen is touched (that touch presses nothing) and hides it when a key or
 a controller button is pressed. Several fingers work at once; a finger that
 lands on the pad stays the pad's while it slides (the D-pad goes by the angle
@@ -362,10 +401,9 @@ from its middle, so between two arrows presses both), and one that lands
 elsewhere is the mouse SDL makes of it (the menu bar). It presses the button
 it shows: its bits join the pad state beside the mouse's, which View >
 Japanese buttons does not exchange, and a tap shorter than a frame counts
-once. Hidden, it draws nothing and takes no touch.
-**MENU**, in the game's font under L2/L1 (the D-pad below it), opens the
-menu bar's first menu (`TouchPad_TakeMenu`, taken in the event pump): the
-way to the menus where the bar is hidden, as in fullscreen or on a phone.
+once. Hidden, it draws nothing and takes no touch. `MEMORIES_SDL_SCRIPT`'s
+`tap:x:y`, `fdown:x:y` and `fup:x:y` put a finger there, which is how both
+layouts and the top row were checked in a window.
 While a menu, a notice or a bar drawn over the picture is up, the pad
 steps aside (`TouchPad_Block`: it draws nothing, takes no touch and lets
 go of what it held), so their rows and buttons are the finger's; it is
@@ -377,14 +415,50 @@ the top of the screen shows a hidden bar under it. Where the window is
 always the whole screen (`Platform_HasWindowModes` 0, an Android app) the
 bar is drawn over the picture instead of pushing it down. Where the system
 gives the density (Android), a button is 48 to 80 dp wide (13% of the
-short side otherwise, and never above 16% of it), and SELECT, START and
-MENU take a touch a button tall. The save slot and deck slot menus, which
-the pad plays, keep between its columns while it shows
-(`TouchPad_FreeSpan`, `Menu_SetOverlayArea`); narrower than their one-row
+short side otherwise, and never above 16% of it; with Simple, nor so big
+that the columns would reach the D-pad's ring: 6.4 buttons tall in all),
+and SELECT, START, MENU and Simple's frames take a touch a button tall. The
+save slot and deck slot menus, which the pad plays, keep between its
+columns (and below Simple's top row) while it shows (`TouchPad_FreeSpan`,
+`TouchPad_TopRowBottom`, `Menu_SetOverlayArea`); narrower than their one-row
 layout, a slot's details go on lines under its name and the hints wrap
 (`saves/flow_text.h`); the deck slot menu's messages break at spaces where
 the box is narrower than them (`centred_words`, `deck_menu.c`); the text
 gets smaller only when even that does not fit.
+
+The mods' overlays (`MemoriesMod.overlay`) are drawn under the pad while it
+shows: `draw_overlay` (`sdl.c`) calls `Hud_DrawMods` first, then
+`TouchPadArt_Draw`, then `Hud_Draw` (which leaves the mods out that frame
+and still counts their rectangle in `Hud_Bounds`) and `Menu_Draw`. A mod's
+full-screen panel (a drop list on Triangle, say) used to cover the pad, so
+the player could not see where to tap; the pad's touches always reached it
+(`TouchPad_Finger` runs in the event pump, and mods take no touch). So,
+with the pad, the order from the bottom is: picture, mods, pad, then the
+HUD (frame rate, fusion helper, rank meter, Free Duel progress, title
+text) with the save/deck slot menus over it, and the menu bar (over the
+HUD while a menu is open or the full statistics show, under it otherwise,
+as before). Without the pad (`TouchPad_Shown` 0: a desktop unless View >
+Touch controls is Show, or Automatic after a touch on a touch screen) the
+mods keep their place in `Hud_Draw`,
+over the HUD and under the slot menus: window shots of the 32-bit build
+with a full-screen test overlay at the title (`MEMORIES_WINDOW_SHOT`,
+deterministic, stepped by `yfm_control.py`) are byte-identical to
+origin/master's with the HUD off, and differ only in the frame-rate digits
+with `MEMORIES_SHOW_HUD=1` (the mod over the box, as before). The x11
+backend has no touch pad and is unchanged.
+
+**Touch pad's free span (proposed, not done).** `TouchPad_FreeSpan(&left,
+&right)` gives the columns between the pad's two sides, which the save and
+deck slot menus keep to (`Menu_SetOverlayArea`). A mod has no such call,
+so its panel either spans the pad (now under it, the buttons see-through
+over it) or guesses. A host entry at the end of `MemoriesModHost` (a new
+API number), `overlay_free_span(host, &left, &right)`, valid inside the
+overlay callback and giving the whole width when the pad is hidden, would
+let a mod lay out between the pad's columns. The pad showing, hiding or
+moving already recomposes the overlay (`menu_dirty`), which runs every
+overlay callback again, so the span read there is always current; only a
+mod that keeps a layout worked out outside the callback would need to
+watch it.
 
 Esc quits (it closes an open menu first): it is the default key of Game >
 Controls' **Exit game**. With **File > Confirm before quitting** on (the
@@ -432,6 +506,10 @@ stored volume and applies headless too), `MEMORIES_SETTINGS` (another
 settings file), `MEMORIES_HEADLESS=1`,
 `MEMORIES_DUMP_FRAME=N` with `MEMORIES_DUMP_PATH` and optional
 `MEMORIES_DUMP_VRAM=1` (write frame N as PPM and exit),
+`MEMORIES_DUMP_FRAMES=<first>:<step>:<count>` (frames first, first + step,
+... as PPMs, `MEMORIES_DUMP_PATH` a printf pattern of the frame number such
+as `/tmp/x/f%05d.ppm`, and exit after the last; selects the virtual clock as
+`MEMORIES_DUMP_FRAME` does),
 `MEMORIES_DETERMINISTIC=1` (the virtual clock for the whole run, headless
 or in a window, with no frame dump needed: two runs with the same input
 give the same frames; in a window the frames are shown at the game speed
@@ -440,8 +518,13 @@ and pause and frame step work, headless runs flat out; see
 `MEMORIES_DUMP_FRAME` and `MEMORIES_SPEED=-1` still selects it too),
 `MEMORIES_RECORD=path` (the pad bits of every VBlank, a frame hash at
 every frame and, with `MEMORIES_RECORD_STATES=N`, a state every N VBlanks,
-as text; `src/pc/debug/recorder.h`), `MEMORIES_PLAY=path` (play such a
-file back instead of the live pads, ending the game at its end; replays
+as text; `src/pc/debug/recorder.h`; `MEMORIES_REPLAY_PACK_HOLD_MS` and
+`MEMORIES_REPLAY_PACK_WAIT_MS` are the tests' knobs for the pack thread, see
+[replays](replays.md)), `MEMORIES_PLAY=path` (play such a
+file back instead of the live pads, ending the game at its end; a
+`.yfmreplay` is played as File > Play replay... plays it,
+[replays](replays.md); either turns the virtual clock and the stepped
+mixer on; replays
 are made and checked with `tools/pc/replay.py`, and `python3
 tools/pc/replay.py run` checks those in `tests/pc/replays/` before a PR,
 like `smoke.py`: a local gate, since CI has no disc),
@@ -487,13 +570,27 @@ entries), and
 `MEMORIES_TRACE_MENU=1` (menu-bar clicks) and
 `MEMORIES_TRACE_MODEL_MODULES=1` (MODEL bridge commands) and
 `MEMORIES_TRACE_DUEL_EFFECTS=1` (WA effect requests and payloads). Without an audio device
-(or headless) a silent sink still runs the SPU: the game polls envelopes and
-the disc service waits for CD-input room, so a stopped SPU hangs the game
-after the movie.
+(or headless) a silent sink still runs the SPU: the sound driver reads
+voice status and envelopes, and only the mixer drains the CD/XA input (a
+full ring drops the decoded sectors' samples; the disc service does not
+wait for room). The sink is a thread that mixes 256 frames every 5.8 ms of
+real time, except under `MEMORIES_DETERMINISTIC=1` (not on Android): there
+the game thread mixes 44.1 frames at each 1 ms step of the virtual clock,
+before the step's tick runs the sound driver (a step the interrupt clock's
+handler takes only owes its frames, mixed at the next step on the game
+thread), and writes
+`MEMORIES_DUMP_AUDIO` from there, so the dump is as long as the game's
+virtual time. The thread mixed as much as real time allowed while the game
+ran flat out, so a voice finished its release at another game instant in
+each run and the driver reused its note records in another order: two
+lockstep runs differed in up to a few hundred bytes of the driver's memory.
+The fraction of a frame still owed is saved in the state
+(`platform-mixer`).
 
 Key-on and key-off requests are applied by the mixer at its next 256-frame
-period (5.8 ms), but the hardware answered `SpuGetKeyStatus` and
-`SpuGetVoiceEnvelope` at once, and the sound driver relies on that: it picks
+period (5.8 ms; 1 ms when the game thread mixes), but the hardware answered
+`SpuGetKeyStatus` and `SpuGetVoiceEnvelope` at once, and the sound driver
+relies on that: it picks
 a free SFX voice by envelope 0 and spins on status after a key-off. So both
 reads answer from the request (`keyed_mask`; a pending key-on reads as full
 attack), not from the mixer. Before that, two sounds keyed within one mix
@@ -511,9 +608,10 @@ Two kinds of duel code were loaded as MIPS bytes from the archives:
   id 23;
 - the per-monster MODEL control modules the loader swaps into
   `0x8013A000`/`0x8013B000` (slot A) and `0x8017A000`/`0x8017B000` (slot B)
-  with each monster: a primary module (`return 2` in every record seen) and
-  a variant module holding that monster's attack choreography and impact
-  particles. MODEL.MRG has 621 records and 1,181 distinct variant modules.
+  with each monster: a primary module (`return 2` in all but ten records,
+  and the disc calls only those ten's) and a variant module holding that
+  monster's attack choreography and impact particles. MODEL.MRG has 621
+  records and 1,181 distinct variant modules.
 
 Translating those one by one was the earlier plan; the default now runs the
 loaded bytes through the interpreter in `src/pc/guest/mips.c` (integer MIPS I
@@ -543,6 +641,32 @@ of MODEL, WA and SU found no other variadic callee: `printf` is handled in
 `call_native` itself, and `FntPrint`, `sprintf` and
 `Model_SetSlotProperties` are never called from them.
 `tests/pc/mips_varargs_test.c` runs such a call through the interpreter.
+
+Retail module code reads stack words it never wrote, as on the console,
+where they hold what earlier code left at that depth. Variant module 128
+(record 330, slot A; 258 in slot B) sets only the colour bytes of the two
+`CVECTOR`s it hands `Model_QueueTintRequestForParts` (`0x8013B474`-`0x8013B4D4`:
+`lbu` of `sp+0x3BB` and `sp+0x3C3`; `Model_QueueTintRequestForParts`
+overwrites the start colour's fourth byte with the draw mode, and nothing
+reads the end colour's, so neither shows); it also reads the corners of a `POLY_FT4` that only `SetPolyFT4` touched
+(`sp+0x80`/`0x82`, `0x8013C0AC`) for a `ratan2`. Those are the only reads
+whose values differed between the two histories below (an instrumented
+interpreter, 2026-11-02). The bridge forwards eight stack words to every
+native call, written or not; every callee that got an unwritten one in those
+battles takes fewer parameters than that word's place, so it is not among
+them. On the console the words are game RAM and a
+save state holds them; the port's interpreted code runs on its own stack, and
+since "Port: save states carry the interpreter's stack" a state holds it too
+(chunk `mips-stack`, all 256 KiB; the translated build already kept it with
+its mappings). Before, a battle started from a state looked different after
+other battles in the same game: record 330's second-star battle drew other
+sparks from 679 frames in after record 320's (the model oracle;
+`tests/pc/replays/state-load-mips-stack`). A state from before the chunk
+clears the stack. Within one game the words still hold what earlier
+interpreted modules left (the console's would hold what its native code
+left, which the port's native frames on the host stack cannot give).
+`tests/pc/mips_stack_test.c` checks the stack the states carry is the one
+the interpreter runs on.
 
 Checked from `slot1.state`: the AI's attack (card clash, damage lettering,
 burn destruction: ids 2 and 3), the player's attack committed with Square
@@ -581,11 +705,603 @@ is retail (the reference for comparisons); `MEMORIES_DUEL_EFFECTS=skip`
 (called `native` before the bank ran as native C; `native` now means the
 default) restores the bring-up behaviour
 (ids 1-3 interpreted, others complete at once); `MEMORIES_FRAME_HASHES=<file>`
-writes a hash of VRAM per presented frame for comparing two runs; `MEMORIES_MODEL_MODULES=native`
-uses the resident spark burst instead of the monster's module; an effect or
-module the interpreter cannot run is reported once on stderr and falls back
-the same way. `MEMORIES_TRACE_MIPS_PRINTF=1` prints the modules' own
-`printf` format strings.
+writes a hash of VRAM per presented frame for comparing two runs;
+`MEMORIES_MODEL_MODULES=interpreter` interprets every battle model module
+even one native C stands in for (the reference, as the duel effects'
+switch);
+`MEMORIES_MODEL_MODULES=spark` puts the resident spark burst in place of
+every monster's module (it was called `native`; `native` now means the
+default, as for the duel effects: the decomp's C for the shapes the gate
+table ports, the interpreter for the rest; any other value is the default
+too, and says so once on stderr);
+an effect or module the interpreter cannot run is reported once on stderr
+and falls back the same way. `MEMORIES_TRACE=model` logs every call
+of a model module with the module's identifier, its slot and what ran it
+(`variant slot=0 command=1 module 418 in A: native`, or `interpreter` or
+`stand-in`; `slot=` is the active model, `D_8009AFA0`); with
+`MEMORIES_TRACE=mods` each slot logs once, when its module's code changes,
+whether it is the retail code of a native shape (`model variant module 418
+in slot A: retail code, native C`) or what else (`the disc's code, interpreted
+until the port has its C`, or a mod's: `the disc's code with other tables`,
+`changed code`, `code no disc module has`; `model_module_class.h`).
+`MEMORIES_TRACE_MIPS_PRINTF=1` prints the
+modules' own `printf` format strings.
+
+**The model modules in native C** (the gate, `src/pc/overlays/model_modules.c`).
+Upstream matched every variant module (2,362 distinct images, #8531); the
+port links the decomp's C for the shapes `config/pc/model_gate.csv` lists
+as `native` and interprets the rest. A **shape** is a code layout: the
+first word of the slot A image names one (418 is one; slot B's image of the
+same code is linked at `0x8017B000` and its first word is 568), and the disc
+has 324 of them, 183 on more than one image. A row has the shape, its
+`backend` (`native`; `interpret`, the default of a shape not ported yet;
+`keep`, a shape that must stay interpreted, with the reason in its note;
+none is left), its `span`, the SHA-256 of the first `span` bytes of each
+slot's image, and the images and identifiers it was written from, the
+decomp's `data_start` and, for a module made of the C of two headers, the
+`sources` (header numbers separated by `;`; empty: the shape's own).
+`span` is where the hash stops. **By default it is the data start** (where the
+decomp's layout starts the module's data): the hash then covers code and
+constants only, so a mod that changes a model's tables or textures
+(`MODEL.MRG` data, #398/#399) still runs the C, and one that changes the
+code is interpreted. **A batch widens it** to cover any word of the slot's
+data that the C divides by, takes a remainder by, or indexes with: the
+interpreter survives a zero divisor (`divu` leaves lo = `0xFFFFFFFF`,
+`break 7` is a no-op) where native C faults on x86 (and gives 0 on arm64),
+so a mod that zeroed such a word must get the interpreter. The batch's
+reviewer greps the shape's C for `/`, `%` and `[` on values derived from the
+slot, and the row's note says which words the widening covers. `check --disc`
+fails when the images of a row differ anywhere inside its span, and
+`problems` when a span is wider than the data start with no note. The rows
+are written from the disc by `tools/pc/model_gate.py update --disc` (never by
+hand; only `backend`, `note`, `data_start`, `sources`, `command_table` and a
+native or kept row's `span` are kept from the row), which also writes the
+table the game is built with, `src/pc/overlays/model_gate_table.inc`;
+`check` verifies the table, that file and the address sections against each other, and
+against the disc with `--disc` (the images of a shape must agree over its
+span; the report says how far beyond it they agree). Shape 418 is the
+example of a widened span: its data start is `0x396C`, but
+`variant418_bands.c`, `variant418_sheet.c` and `variant418_quad.c` divide by
+the timing words of the attack's config entry (`+0x28..+0x3C` of the entry at
+`D_8013E96C + 0xFC + cmd * 0x44`), so its span is `0x3F60`, the common prefix
+of its 11 (slot A) and 12 (slot B) retail images: a mod that changes
+those 1,524 bytes runs the interpreter, and one that changes anything after
+them (the model's tables and textures) still runs the C.
+
+**A table picked with `command % 100`.** Shapes 72, 104, 118 to 121, 156
+and 164 pick their entry with `D_...[command % 100]`, and the hundreds digit
+is another attack's number. Their retail commands reach 100 to 303, which made
+the scan count 100 entries or more past what their images share, where only
+the entries below 100 are ever read. The `command_table` ends in `mod100`
+(after the four numbers, never with an `indexN`: the updates of an index row
+compare the stored command itself), the header's `modulus` field carries it
+(`MODEL_GATE_ROW` and `MODEL_PRIMARY_ROW` have the same fields), and
+`ModelGate_CommandCoveredModulo` covers a setup whose `command % 100` entry is
+in the table. Each row covers the entries its images share, which hold every
+entry retail picks (72 has 13 and uses all but 0, 2, 3 and 11; 119 has 12 and
+uses all but 5 to 7),
+and every covered entry's divisors are nonzero in every image, the unused ones
+too. Shape 72's entries keep its grid to 8 columns of its parts and at least
+2 rows (it divides by rows - 1), so at most 72 of its 192 points and 16 of its 24
+rows.
+
+**Code the linker left behind.** Shapes 402 and 668 each have one image with
+a `c` file the others lack after their data: one slot B image of 402 has
+`variant552_strand`, one slot A image of 668 `variant685_rings`. Nothing in
+those images reaches it from outside it, at any of its addresses (no `j` or
+`jal` into it, no word holding one, no `addiu`/`ori` of one's low half after a
+`lui`), so the shared C stands in for
+every image: `model_gate_port.py`'s rule 7 takes the shortest layout when the
+others add only such files, and checks the disc for it. 402's setup also keeps
+its entry as `(T *)D_8013CD44 + command`, a form `command_sites` now counts
+(`COMMAND_CAST`), so `check` holds a row to it as to `D_...[command]`.
+
+**The primary modules in native C.** A record's primary module is `return 2`
+in all but ten records (8, 116, 141, 150, 167, 320, 344, 366, 607 and 615,
+models 8 to 715), and the disc calls only those ten's: the oracle's
+battles over every record call no other. They are five shapes of upstream's
+`spanish_model_primary` C (every region's): `copy` (first word 38 in slot A,
+two records), `effect` (39, five records), `primary62` (45), `primary63`
+(46) and `primary64` (47). `config/pc/model_primary_gate.csv` is their
+table, with the variants' columns, and `model_primary_gate_table.inc`
+(`MODEL_PRIMARY_ROW`, `MODEL_GATE_ROW`'s fields) what the game is
+built with; `model_gate.py port --primary` copies their C, `update --disc`
+writes their rows from the disc (`read_primary_shapes`), `check` holds them
+as it holds the variants'. `model_modules.c` gates them as the variants, with
+a verdict per slot of their own:
+- `copy` and `effect` share their code over several records and differ in
+  their data. Their spans end at their tables' last entries (`0x148`,
+  `0x10C`), which every image shares.
+- `effect` picks its entry with `command % 100` (and waits for the animation
+  `command / 100 + 3`): its `command_table` ends in `mod100`, and
+  `ModelGate_CommandCoveredModulo` covers a setup whose entry is in the table.
+  The retail commands are 0, 1, 101 and 102.
+- `primary62`, `primary63` and `primary64` have one image each, hashed whole
+  (the textures they upload are described inside the module). Their tables
+  have one entry the commands may pick: `primary63`'s second is zeros, a
+  divisor of 0.
+
+A `return 2` primary, which the disc never calls, a mod's record may: two
+word compares per call give it `native_primary`, which returns 2 as it would,
+and `model_module_class.c` counts it as the disc's.
+
+**What the disc's modules are, for a mod's.** `update --disc` also writes
+`config/pc/model_retail.csv` (and `write` its table,
+`src/pc/overlays/model_retail_table.inc`):
+- `code` rows: each shape's code in each slot, the SHA-256 of its first
+  bytes. For a native row the first min(`data_start`, `span`) bytes; for
+  any other row its span, the code its images share (the row's own hash);
+- `primary` rows: the same for the primary shapes
+  (`config/pc/model_primary_gate.csv`, below).
+
+`check` holds the list to the table without the disc (one code row per slot
+of each shape, with the row's identifier and size, and a non-native row's
+own hash) and, with `--disc`, to the disc.
+`src/pc/overlays/model_module_class.c` uses it to tell a module from the
+disc's:
+- native C;
+- the disc's code of a shape the port still interprets, whatever data
+  follows it (the port's to port, not the mod's);
+- or a mod's MIPS:
+  - the code of a native shape with other bytes between `data_start` and
+    the span, which the C reads (`TABLES`);
+  - other code (`CODE`);
+  - a first word no disc module of the slot has (`NEW`). The mods' loader checks every module a mod brings
+(`models`) or changes (`MODEL.MRG` data over a record's sectors 180 to 223),
+and warns in the Mods window ([Attack code: C, not
+MIPS](modding.md#attack-code-c-not-mips)). The battle's verdict log says the
+same. `tests/pc/model_module_class_test.c` checks it against the disc
+(`MEMORIES_DISC`): no disc record has a mod's MIPS, and one byte changed past
+the span, in the tables, in the code or in the first word is told as such.
+
+**A span may end inside a word.** The bytes right after a module's last
+table can differ per record, so the word that holds a table's last bytes may
+not be common to the images. The last entry ends at its stride (the C
+element's sizeof), so `model_gate_scan.py` stops the span at that byte (or
+past it, where a read takes more bytes than the member it starts at: the
+scan keeps each table read's width) and
+rounds it up to a whole word only when the images agree over the word;
+`check --disc` compares the images byte by byte (`Shape.common(slot, 1)`);
+and `model_modules.c` hashes `span` bytes and keeps the verdict's words
+rounded up, so a module that differs only past the span in that word is
+hashed again, and passes. Shape 60's command table (5 entries of `0x16` from
+`0xC44`) ends at `0xCB2`, where its slot B images start to differ: its span
+is `0xCB2`.
+
+**The command is an index too, and the caller chooses it.** The setup of a
+variant module is called with a word of the record `% 1000`
+(`model_control.c`, `model_load_step.c`), which a MODEL.MRG mod controls, and
+418's setup takes `D_8013E96C + 0xFC + command * 0x44` as its config entry
+without a bound. The retail table has 18 entries (commands 0 to 17, ending
+at `0x3F30`, inside the span). A native row therefore has a `command_table`
+(`table:stride:count:field[:indexN]`, or `none` when its C takes no command
+index; for 418 `0x3A68:0x44:18:0x1B74`): `problems` fails when the entries are
+not inside the span, and `model_modules.c` sends to the interpreter a setup
+whose command is `>= count` and any update whose entry (the work area's word
+at `field`, which the setup left) is not one of the `count` entries. The
+setup leaves it in one of two forms. **A pointer** (no fifth part):
+`work->config = &D_...[command]`, and the update's word must point at an entry
+of `stride` bytes from `table`. **An index** (`index8`, `index16`, `index32`):
+`work->command = command`, which every update then indexes the table with
+(`D_8013C800[work->command]`), so there is no pointer to check; `field` is the
+offset of that member and the suffix is its type's width (take both from the
+record layout of the state struct, `clang -Xclang -fdump-record-layouts`),
+and the update's index, zero-extended, must be `< count`. A narrow member
+truncates a setup command >= 256 that the interpreter took, but the truncated
+index is accepted only when it is itself a covered entry, so the table read
+stays inside the hash (so `problems` fails an index row whose `count` exceeds
+what its width can name). What each form guarantees differs. A **pointer** must
+equal the address of an exact entry, which a stale or foreign value almost never
+does, so the work area alone decides: an attack the interpreter set up stays
+with it, so does one a saved state resumes, and an update with no setup before it
+(a zeroed pointer is no entry). An **index** is weaker evidence: any small
+number passes, a zeroed work area reads as index 0 (so an update with no setup
+before it is NOT kept from the C by the index), and the stand-in does not write
+its work area the way a native setup does (the stand-in's first bytes are random
+sparks, `func_8006F1B4` writes `sparks[0].vx` on its setup and on every update).
+What is guaranteed for an index row is that the table read stays inside the
+hashed entries; whose attack it is comes from elsewhere: `model_control.c` runs
+the setup (`handler(secondary, request % 1000)`, state 7) before the first
+update (state 8) of every attack, and `model_modules.c` keeps a flag per slot,
+`ModelVerdict.stand_in`, set whenever the stand-in runs a call of the slot's
+variant module (a setup the interpreter could not run, or an update it failed in
+the middle of an attack: the stand-in writes its sparks over that work area too)
+and cleared by the next setup or by a new module in the slot.
+While it is set no update of that slot goes native, whatever the work area
+holds, for pointer and index rows alike; writing a sentinel into the stand-in's
+work area instead would not do (the stand-in overwrites it, and a byte it holds
+lands below `count` once in `count/256` updates). A pointer row's word is also
+cleared to 0 when the stand-in takes the setup, because the work area outlives
+the flag.
+The first such call of a slot's code is logged under
+`MEMORIES_TRACE=mods`; the model trace shows `interpreter` for each. The
+batch reviewer therefore greps the shape's C for an index taken from the
+command or the work area, as well as from slot data, and sets `command_table`
+by hand from the C (`count` is where the retail table ends; the gated oracle
+fails a retail record whose command or entry pointer a wrong `count` or
+`field` would send to the interpreter). `model_gate.py check` does the greps:
+it finds each table of the slot's data that the shape's C indexes with the
+command (`D_8013xxxx[command]`, `&D_8013xxxx[command]`,
+`D_8013xxxx[work->command]`, `D_8013xxxx[(work)->command]`, `D_8013xxxx[command % 100]`,
+`(T *)(D_8013xxxx + 0xFC) + command`, through the `#define` aliases of the
+wrappers) and fails a native row whose `command_table` is `none` or does not
+cover that table inside the span: `none` is only for C that never indexes with
+the command. The scan (`model_gate_scan.py`) does not propose an index row (it
+knows the work offset the setup keeps the command at, not the member's
+width), so `check` is what catches a `none` that should be one. The gate only
+matches the US disc's modules: the other regions' 418 images differ and are
+interpreted. **To port a shape**, `python tools/pc/model_gate.py port <shape>...
+--disc <disc>` (tools/pc/model_gate_port.py) copies its C from the `upstream`
+remote (`--upstream`, default `upstream/master`), never by hand. The upstream
+layout of each US module (config/slus_01411/overlays/<module>.yaml, its `c`
+subsegments) names the files; the file names do not say the shape (shape 59
+is french_model_variant/variant76_entry.c, 433 has two of header 450's
+through a wrapper of spanish_model_variant's, 79 is variant96_entry_usa.c), so
+the module's list goes to `config/pc/model_gate_sources.txt`, which
+`build_config.py` compiles (a shape the list lacks falls back to
+`variant<sources>_*.c`). The copies are upstream's bytes but for these
+rules: (1) every file the layout names and every file it includes goes to
+the same folder under `src/native_overlays` it has under `src/overlays` (not
+`src/overlays`: every C file there must be a subsegment of a split, which
+these modules do not have here; the folders are one level below `src/` in
+both, so `../../types.h` stays right), and a header outside the overlay
+folders the port lacks is copied (src/game/model_copy_slot_position.h: one
+the port has stays the port's); (2) an include that reaches another overlay
+folder through `src/` is written relative to `src/native_overlays`; (3) slot
+B's files (`#define`s of the `0x8017Bxxx` names around an include of slot A's
+C) go to `<folder>_slot1`, an include of a file beside them written
+`../<folder>/`; (4) G32 on every cast `check_x64_casts.py` reports in a copied
+unit (a `widened` one too, as `T *G32`); (5) a copied file that calls a
+resident function its headers do not declare under that name includes
+src/native_overlays/model_gate_names.h first, which includes the port's
+header that declares it and, for a function the port names otherwise (the
+same address in upstream's symbol files: upstream's
+`ModelTexture_PackPageClutCopy` is the port's `func_80059A50`), `#define`s
+upstream's name as the port's. Upstream's names of those addresses are also
+in `config/pc/model_gate_names.txt`, which `build_game32.py` and
+`build_arm64.py` resolve to the port's name at the address, and a name a
+model module uses that no table places stops the build (it would be a
+stub). Regenerating shape 418 gives the committed files byte for byte.
+`port` refuses a shape whose images' layouts name different files (668: one
+image has `variant685_rings.c` at `0x3520`, past its data start; 552, 402's
+slot B, one with `variant552_strand.c`), and reports a unit that does not
+compile against the port's headers (a member upstream renamed in
+`ModelTintColor` or `ModelSlot`). It sets the row's `data_start` and
+`sources`; backend, span and command_table come from the scan:
+**`python tools/pc/model_gate_scan.py --disc <disc> --commands <counts.json>
+--out <report.json>`** walks clang's AST of each slot A unit for every `/`,
+`%` and index whose operand is not a constant and follows it back, through
+locals (a loop counter takes its bound's sources), the module's functions'
+parameters and the work area's fields (by byte offset, from clang's record
+layouts, so `work->config` and `MODEL_VARIANT_WORD(work, 0x1B74)` are one
+field), to a slot word at a fixed offset (the span covers it), a field of
+the entry of a slot table the command picks (`&D_8013C31C[command]`,
+`(T *)(D + K) + command`: the command table; the work field holding the
+entry's address is its `field`), the command itself, or nothing of the
+slot's data. Upstream does not size the tables (the data after the last
+named object is one symbol to the end of the image: `D_8013E96C`, 0x1694
+bytes), so `count` is the retail commands' (`max + 1` of the setup commands
+a full oracle run's traces show for the shape, both slots). A site from a
+slot word or entry where the retail images differ makes the row `keep`; one
+the scan cannot follow is listed for review. For 418 it finds table
+`0x3A68`, entry size `0x44` and field `0x1B74`, and the seven divisions of
+spiral, sheet, bands and quad by the entry's timing words. Then
+`update --disc` and a build, and **`python tools/pc/model_span_words.py`**,
+which rewrites `config/pc/model_span_words.csv`: each word of a native row's
+span past the data start and outside the command table, classed by how the
+row's C uses it (`texture`, `value`, `divisor`, `index`, `bound`,
+`pointer`, `shift`, `address`, `copy`, `unknown`, `unread`; the same
+AST walk, followed forward from every read of the module's data). Every
+class is a label: it describes what the module's own C does with the word,
+and is not a proof, so no class makes C by itself (mod-migrate's report gives
+each changed word its label; the word needs a port by hand or
+`--accept-data`). Not even `unread` ("not read by this module's own C") is a
+safety class, because modules share memory: slot 0's variant work area
+starts at `0x80136000` and the primary module's image at `0x8013A000` (slot
+1: `0x80176000` and `0x8017A000`), so a variant whose work record is larger
+than 0x4000 bytes reaches into the primary's image. Variant 446's work
+record is 0x4AC4 bytes, and its C reads work fields at +0x4724..+0x4AC4,
+which are offsets the primary rows 45, 46 and 47 label `unread`; variants
+433, 462 and 799 reach +0x4000..+0x430C. The walk is not sound in general;
+known gaps, which affect labels only:
+- a GTE out-parameter (`RotTrans`'s output after `SetRotMatrix` from the
+  data) is not tagged with the matrix the data set;
+- the setter rule misses a setter whose result is used, a getter that
+  returns a pointer to what the game kept, and a kept value read at an
+  absolute address;
+- `rand` is on the pure list though `srand` can seed it from the data;
+- the texture packing handed a copy of a header (a local, the work area)
+  carries no pointee;
+- the known-pointer filter drops the game's memory from a pointer that may
+  also point into it;
+- the width lock checks plain stores, not compound ones (`|=`);
+- `&&` and `||` are not branches.
+
+The labels fail closed where they can. A construct the walk does not model
+(a call through a function pointer or a callback of the module's, `memcpy`,
+the command plus or minus a constant, a work-area store wider than its
+member or, with no record, than 16 bytes, a divisor, index, shift or address
+a game function returned in a module that hands the game its data) makes
+every word of the row `unknown`, the reason as the evidence, and a branch on
+the data, a pointee a game call writes and a store through a pointer or a
+cast read back by another name are followed conservatively. Each row's line
+carries a digest of its C (its units and the files of `src/native_overlays`
+they include, which declare its work-area records, line ends made `\n`),
+and every line a digest of the tool (`model_span_words.py` with its list of
+pure game functions, `model_gate_scan.py`, `model_gate_port.py`'s flags and
+compiler, `model_gate.py`'s rows and names, and the game's headers the rows
+include from outside the overlays, `src/game`, `src/psyq`, `src/types.h`,
+`src/port_ptr.h`, `src/pc/overlays/model_stale_locals.h` and the forced
+`src/pc/compat/pgxp_game.h`, computed from the includes, and the texture
+packing's sources `src/game/model_texture_upload.c` and
+`src/game/func_80059A50.c`, since the gaps after a header are labelled
+`unread` because of the fields it reads); the lines also record the check
+compiler's version, reported when another one runs, not a failure.
+`model_gate.py mod-migrate` gives each changed span word its label in the
+report, and says the labels are stale when the row's digest, or the tool
+digest, is another (notes/modding.md, "Moving a mod's attacks from MIPS to
+C"). **When a row's C
+changes** (an upstream sync retyping a model's C, say), `pc_model_span_words`
+**warns** (on stderr, naming the rows and the tool digest) and prints the one
+command that regenerates the table, `python tools/pc/model_span_words.py`: it
+needs only the repository and clang as `model_gate_port.CHECK_CC` on PATH
+(llvm-mingw's `i686-w64-mingw32-clang`, which `tools/pc/fetch_tools.py`
+fetches; about 4 minutes), no disc, overlay build or game. A stale table does
+not fail the test or a release: labels describe what a module's C does with a
+word and gate nothing (no label makes C), and only Windows with clang can
+regenerate them, so the warning is the whole cost until someone does. What
+still fails is coverage: a native row without labels, or a span that changed
+size. Linux's `CHECK_CC` is gcc, which cannot dump the AST:
+regenerate on Windows. `--check` regenerates and compares (a few minutes), and
+`tools/pc/test_model_span_words.py` (CTest `pc_model_span_words`) checks,
+with no compiler, that the table covers every row (and warns when a digest is
+not the tree's C or tool); with clang it also runs the analysis on a few rows and on made-up
+modules. The check that model_gate_scan.py's own fixed-offset slot words
+come out unsafe covers zero words today: every native row's span was widened
+over its command table only.
+`build_config.py` makes two gated modules of it (`model_variant_<shape>` and
+`_slot1`, banks `0x8013B000` and `0x8017B000`, every name prefixed as for the
+effect bank), and their entry is the function at the slot base + 4. These
+modules have no retail ELF, so `config/pc/guest_addresses.txt` gets their
+sections from the C's own names (`func_8013B004`, `D_8013E96C`: the decomp
+names things by address), which `build_game32.py` writes after the ELF-derived
+ones whenever it runs; the committed file has them, and
+`tools/pc/test_model_gate.py` fails when it does not. At run time a slot's
+verdict (native entry or none) is kept with a copy of the words it was taken
+from and stands while the slot holds them: the gate costs one pass over the
+span a call (about 4,060 words for 418's `0x3F60` bytes), and sees every way a
+module arrives. Shape 418 was
+ported first: 13 records have it (Dark Magician, Cocoon of Evolution, Faith
+Bird, Ancient Jar, Lucky Trinket, Ray & Temperature, Protector of the
+Throne, Millennium Shield, Magical Ghost, Hoshiningen, Takuhee, Morphing Jar
+and Invader of the Throne), on the first guardian star's image for nine of
+them and the second's for four (records 166, 275, 419 and 540).
+
+**The model modules' oracle** (`tools/pc/model_oracle.py`): before native C
+replaces any variant module, every MODEL.MRG record's 3D battle run two
+ways, frame for frame. A record holds four variant images: one per guardian
+star of the card (the "alternative": `D_800EF658`'s last byte, set by the
+duel from the card's `DUEL_CARD_FLAG_USE_GUARDIAN_STAR_2`) in each slot
+(stages 7-10 of the load, `func_80056D7C`: alternative 0 slot A, 0 B, 1 A,
+1 B; ten sectors each from sector 180 of the record). On the disc that is
+1,181 distinct images per slot (595 and 602 per alternative in slot A, 595
+and 600 in slot B). The script drives one battle per alternative with the
+record's monster on both sides, no duel needed: from a state saved at the
+debug menu (`goto("debug")`) it pokes the two model records into
+`D_800EF658`, the mode to come back to into `D_8009B269` and the animated
+battle (1) into `D_8009B26C`, as the duel's phase 5 does
+(`duel_scene_battle.c`), and steps until the mode byte leaves 1. Each battle
+starts from that state, so none depends on what ran before it. Which slot
+runs: the attacker's (A) always; the defender's (B) only when the attacker
+does not win (`field_02`: 1 is the side that wins), so the default outcome
+is a tie (both modules run; `--outcomes attacker,defender` adds the other
+paths). Every battle runs twice, by default the build's default against
+`MEMORIES_MODEL_MODULES=interpreter`, in games of their own (`--jobs`), and
+the two must agree on every frame hash and every module call the trace logs
+(setup commands by frame, updates by count). A battle where either run did
+not call the variant module of a slot its outcome runs (A always, B unless
+the attacker wins) is an error, not a match: two battles that never started
+would agree on everything. Slot B's images are asked for only from battles
+that run it. The report gives per record
+identical or the first differing frame counted from the battle's start, the
+modules that ran (identifier and slot) and those that cannot run. **What ran
+each module is checked, not assumed:** the trace names the backend of every
+call (`native`, `interpreter`, `stand-in`), and a default-mode side must have
+run native C in exactly the slots whose disc image is a native row's code of
+`config/pc/model_gate.csv` (its first `span` bytes by SHA-256), and the
+interpreter in the others; a reference in `interpreter` mode that ran native C
+is as much an error as a gated shape that ran interpreted, so a gate that
+silently stopped matching cannot pass as "identical". The summary counts the
+battle slots by backend (`backends ...: subject interpreter 65, native 65`),
+and `--records gated` selects the records that have a native image
+(`tools/pc/test_model_gate.py` holds the check's cases). **A code mod's own C
+(mod API 29, notes/modding.md):** `--mod DIR` (repeatable) runs both sides
+with that mod on, copied into each game's own mods folder (never the
+build's `mods/`), and the trace widened to `model,mods`. The images the
+checks use are then the disc's with the mods' `data` patches of MODEL.MRG
+(the only data `--mod` reads; anything else is refused). The rows the mods
+logged (`model_module ... sha256 H`) say where a default-mode side must have
+run `mod:<id>`, the trace's name for a mod's C: an `OVER_DISC` row before the
+disc's rows, the others after them. A mod's C anywhere else is an error.
+`--no-mod-c` runs the subject with `MEMORIES_MODEL_MOD_C=0` and expects no
+mod's C. `--models NAME,...` battles models of the `--mod` mods' `models`:
+each fights in both slots by its model id (what D_800EF658 holds for a card
+that names it: 0x8001 plus its place among the `--mod` mods' models, in the
+order given), and the checks use the model file's module stages. `tools/pc/model_gate.py mod-migrate` prints the oracle command for
+the mod it made C for (notes/modding.md, "Moving a mod's attacks from MIPS
+to C"), and `tools/pc/test_model_migrate_all.py` runs every native shape's
+C so made against the interpreter, record by record.
+The tool and the oracle are also in every release's SDK, so a modder needs no
+clone: `build_game32.py`'s `write_sdk` copies what `tools/pc/model_sdk.py`
+computes (the Python the entry points import, the files of
+`config/pc` they name, the C of every native row with its includes) to
+`sdk/tools`, `sdk/config` and `sdk/include` (`model_layout.py` maps the
+repository's `tools/pc`, `config/pc` and `src` to those, so the tools name
+every file the repository's way and the span-word digests are the same in
+both), and writes `sdk/config/model_sdk.json`: the SHA-256 of every file the
+tools depend on (the headers `write_sdk` copies for every mod among them: an
+altered header changes what mod-migrate copies into a mod), the number of
+native rows, and whether the span-word labels were current when the SDK was
+made. `model_gate.py mod-check` (no disc) holds an SDK to it: a missing or
+altered file fails, and so does a file the tool would use (a row's C, a header
+it includes) that the SDK was not made with; stale labels only warn. The
+step is incremental: `<build>/model_sdk_inputs.json` (beside the SDK, not in
+it) holds the size and time of each checkout file it read and of the folders
+that could hold another, and a build in which none changed does nothing but
+compare them (a few thousand stats; about 20 s of closure and digests
+otherwise). Stale labels never stop a build or
+a release (`pc_model_span_words` warns too): `write_sdk` and `package.py` print
+a WARNING, the stamp says so, and the SDK's report calls the labels stale; they
+describe and gate nothing, and only Windows with clang regenerates them. A file a tool starts to name
+is shipped by the next build, and `test_model_sdk.py` fails when one of the
+tool's entry points needs something an unpacked SDK lacks (the C every native
+row includes, a module the tool imports). `model_gate.py check`, `update`,
+`write` and `port` need the repository and refuse in an SDK.
+`tools/pc/test_model_mod_c.py` (disc-gated) patches a shape-54
+record from the disc, builds the port's own C for it into a mod and checks
+the three cases: the mod's C, the data without it (interpreted and warned),
+and `MEMORIES_MODEL_MOD_C=0`. Coverage:
+the script steps a VBlank at a time while the two models load and peeks
+each slot's 0x5000 bytes once its transfer has landed (the slot's load step,
+`field_E14`, past 0) and before step 9, the first that can call the module;
+it hashes them against the disc's image for that record, alternative and
+slot. An image counts when its slot held the disc's bytes, hashed before its
+module's first call, and its module was called there on both sides, and
+every distinct image of the records asked for must count. Hashing after the
+battle is not enough: record 40's second-star modules (762 in slot A, 859
+in B) write six bytes at +0x1FFC inside their own image. The primary
+modules are reported too: 10 of the 605 distinct ones in slot A (604 in B)
+are called in these battles, the ten that are not `return 2`, and the trace
+names their backend as the variants', which the oracle holds to
+`config/pc/model_primary_gate.csv` in the same way. The VRAM hash covers the frame being drawn, so
+it differs a frame before the screen does: `--shots N` pictures the first
+differing frame, the one before and the one after.
+
+Checked on Windows (i7-8700K, 6 cores): all 621 records, both
+alternatives, tie, the default against `interpreter` (on master the same
+code, so this is the determinism check at scale): 1,242 of 1,242 battles
+identical, 1,181 of 1,181 distinct images covered in each slot, in 40 min
+with `--jobs 11` (a battle is 1,053 to 2,544 frames, 1,559 on average,
+about 7 s alone; 1.2 s a battle and side with eleven games at once). It catches a difference where
+it is: a build whose default skipped the 200th update of module 418 in slot
+A (that call at frame +836 of record 34's battle) was reported "first
+differing frame +838" for that battle only, and its pictures differ from
++839 on (the stand-in: +639, its first update at +637). With shape 418
+linked as native C (the gate above): all 621 records, both alternatives, tie,
+the default against `interpreter`: 1,242 of 1,242 identical in 41 min with
+`--jobs 11`, 1,181 of 1,181 images covered in each slot, native C in the 26
+battle slots that hold shape 418's code and the interpreter in the other
+2,458 (the 13 records, all three outcomes, 78 battles: 78 identical, native in
+65 slots, on the 32-bit and the 64-bit Windows game). **Battles are only comparable with
+the same history:** the interpreter's stack (`0x9FF00000`, mips.c) is not in
+save states, and a module that reads a stack word it never wrote sees what
+the battle before left there. With `--reverse-reference` (the reference
+runs the battles in the opposite order) record 330's second-star battle
+differed at +679 (a few sparks) whenever record 320's second-star battle
+came just before it, and was identical with the interpreter's stack zeroed
+before each outermost call (a diagnostic build). The sweep's two sides run
+the same battles in the same order, so they compare alike; native C for such
+a module would read the host's stack instead, and differ.
+
+**A shape's C can read a local before writing it too** (the scan does not
+see it): shape 84's (`variant101_entry.c`) first particle loop tests
+`flags[i]` before `RotTransPersN` fills it, so it takes what the earlier
+call left on the stack. The plain sweep showed it only because record 130's
+second-star battle came out a pixel apart at +716; another battle's garbage
+can happen to agree. **`--poison 0x00` and `--poison 0xFF`** make it
+systematic: the subject (a build with test hooks) fills 32 KiB of its stack
+below `run_module`'s frame with the byte before each native module call
+(`MEMORIES_MODEL_STACK_POISON`), so such a read takes the byte, and for one
+byte or the other differs from the interpreter. Every batch runs both over
+`--records gated`; a shape that differs under either is `keep` with the
+read in its note, until its C writes what it reads or rule 6 (below) keeps
+the local.
+Shape 783 (`variant783_entry.c`) was the second: the spray loop sorts a box
+at `screen[0]`, which only the particle branches' `RotTransPersN` fills, so
+the plain sweep differed in five battles (records 252, 279, 350, 577, 590, a
+pixel in the white flash). Shape 169 (`variant169_entry.c`) was the third:
+the `ratan2` that aims the trail reads `vertices[0].vy/.vz`, which only the
+waiting branch fills, so records 197 and 550 differed from frame +696 on
+(under both poison bytes too).
+
+**When the read takes the slot's own previous call, the port keeps the
+local.** Shape 169 is native: what its retail stack slot holds at that read
+is what the same function wrote there on the slot's previous call (the
+waiting branch's part position, or a moving frame's). Rule 6 of
+`model_gate_port.py` (`STALE_LOCALS`) replaces the local with per-slot
+storage, `gModelVariant169Vertices[Model_GetActiveSlotIndex() & 1]`
+(`src/pc/overlays/model_stale_locals.h`), and with it records 197 and 550
+match the interpreter, plain and under both poison bytes. The storage is a
+game unit's (`src/pc/game/zzz_model_stale_locals.c`, after
+`zz_tower_storage.c` so no variable moves), so it is in every save state as
+the game stack is. It is zero at boot, and is not cleared at setup, which
+retail does not do to its stack either. Both retail images of each slot
+wait 65 frames (`delay`) before the trail moves, so the first read takes
+this attack's position; a mod's row with `delay` 0 reads the slot's
+previous attack's instead, where retail read whatever its stack held. The
+rule is a model of these battles, not of the stack: retail's two slots run
+their modules at one stack depth, so storage per slot matches it only
+because in 197 and 550 the two slots' 169 animations do not run at the same
+time. `check`
+fails a native row whose C lacks the rule, so a copy without it cannot
+pass for native. Shapes 89, 137 and 163 take the rule for a struct: they
+submit `quad` in frames that do not write its colour, so the packet carries
+the colour of the last frame that did, and `quad` becomes a pointer to
+per-slot storage. Shape 102's dome cap reads `depths[109]` and `flags[109]`,
+one past the 109 points its `RotTransPersN` writes: per-slot storage nothing
+writes stays zero, and with it record 380 matches under both poison bytes.
+These four are one battle each (records 121, 328, 380, 435), all matched by
+the oracle; in each, the frames that write `quad`'s colour come before those
+that read it stale, so the zero at boot is never read. As for 169, storage
+per slot is a model of these battles: a mod's row that runs one of these
+shapes in both slots at once keeps each slot's colour, where retail's shared
+stack depth would show the other slot's. A file may take more than one
+local, and `check` reads the files a native unit includes as well as the
+unit (shape 772's unit is a wrapper of image31368_entry.c, the French header
+789's body). Shape 831's halo reads `points`, which only the gathering frames
+write. Shape 769 and image31368_entry.c submit `quad` after the burst
+without writing its UVs, which every frame before the burst writes, and
+their spray reads `screen[0]`, which only the gathering frames and the
+burst's first frames (while `burst_level` is not zero) write. Records 301,
+189 and 113, one battle each, match with the rule under both poison bytes.
+Shape 84's `flags` and shape 783's `quad` and `screen` take the rule too:
+783 has 769's two reads (one path submits `quad` without its UVs, and the
+spray reads `screen[0]`), and with the rule records 130 (84) and 252, 279,
+350, 577 and 590 (783) match the interpreter, plain and under both poison
+bytes. Shape 448's fan never names its `col[6][16]`: it reaches it as
+`(s32)&rot + 240..331`, where the MIPS frame keeps it, so native C would write
+over its own frame. A rule may also rewrite such uses (a fourth field): `col`
+takes storage per slot, `(s32)&rot` becomes `((s32)col - 240)`, and the
+storage's 32-bit address is what the casts need. Shape 128 reads what no call of its own writes, which on the PS1 is whatever
+other code left at that depth (the other slot's module, a palette pass): no
+value is the retail one. Its `quad` takes storage per slot that nothing
+writes, so the `ratan2` reads a defined zero (as 102's), which is what the
+interpreter read there too once no other module ran interpreted; its tint
+colours are declared zero, their fourth bytes unused (above). The oracle's
+poison passes show no host stack is read; they do not show the value is the
+PS1's, which none is. Its table is picked with `command % 100` (4 entries).
+`test_model_gate.py` fails, in CI, when a shape of the disc, variant or
+primary, is not native.
+
+**A frame past a page calls the Windows stack probe.** Shape 439's C
+(`variant456_sprays.c`, about 12 KB of arrays) makes the Windows compilers
+call the toolchain's probe before the frame is used: `__alloca` on i686,
+`___chkstk_ms` on x86-64 (Linux, Android and macOS probe inline or not at
+all). The probe is not a guest name, so build_game32.py's `STACK_PROBES`
+keeps it out of the pinned names and the stubs and the link takes it from
+the toolchain's runtime (the exe's `___chkstk`). It touches each page of
+the frame in turn, and the game stack (state.c, 8 MiB at
+`MEMORIES_GAME_STACK_BASE`) is mapped and committed at start, its guard
+page at the far end, so a frame of a few pages costs a few touches.
+
+**A module's `printf` format string is covered by the span.** The
+interpreter only logs a module's format string (`mips.c`, `LOG_MIPS_PRINTF`);
+native C calls the host's `printf` with it, so a mod that changed the string
+past the span could make it read or write anywhere (`%s`, `%n`).
+`model_gate.py check --disc` therefore finds each `printf(D_8013xxxx, ...)`
+of a native shape's C and fails when the string, through its NUL, is not
+inside the span; 643's and 672's spans are widened by 24 bytes over theirs
+(their data start was the string's first byte).
 
 ### Credits
 
@@ -659,6 +1375,7 @@ under it:
 | `states/slot1.state` ... | save states (`MEMORIES_STATE_DIR`) |
 | `screenshots/` | F12 and **File > Screenshot** (`MEMORIES_SCREENSHOT_DIR`) |
 | `mods/` | mods the player installed (`notes/modding.md`) |
+| `mods-folder.txt` | the path of a mods folder the player chose, read but never written to (`MEMORIES_MODS_FOLDER` names another for one run; `notes/modding.md`, "Your own mods folder") |
 | `mod-data/<id>/` | whatever a mod stores, the only place one may write |
 
 Portable mode: when a file named `portable.txt` sits beside the executable
@@ -720,6 +1437,48 @@ antivirus heuristics. Help > System info opens `system-info.txt` before it
 reads the facts, so what it shows answers the question when nothing had been
 saved yet.
 
+### Settings: the stored value and the one the game sees (`platform/settings.c`)
+
+`stored[]` is what `settings.txt` holds, the player's; `values[]` is what
+`Settings_Get` says. They are the same except where something is laid over the
+stored value without being the player's choice: a `MEMORIES_<KEY>` variable
+(it sets `values[]` at every `Settings_Load`, and never what is saved) and a
+replay's value (`Settings_Override`, settings.h; `notes/replays.md`, Playing).
+The override layer is a table (`overridden[]`, `override_value[]`) that
+`Settings_Load` applies last, so a Game > Reload settings keeps it, and that
+may be filled **before** the first load: a replay is read in
+`Recorder_Prepare`, which `main()` calls before `Platform_Open` loads the
+settings (nothing before it loads them, or keeps a value: `GameFiles_Setup`,
+the Windows monitor, `Paths` and the loading screen read none; the monitor
+returns from `Monitor_Main` before `Recorder_Prepare` runs). While a setting is
+overridden:
+
+- `Settings_Get` gives the replay's value, and `Settings_Line` (the settings
+  fact, a recording's `F settings:`) too;
+- `Settings_Set` stores the player's value (`stored[]`, and `base[]`, what the
+  setting goes back to) and changes nothing the game sees, and no observer is
+  told;
+- `Settings_Save` writes `stored[]`: the overrides are never saved;
+- an environment variable loses to it, with a line on stderr, once;
+- `Settings_DropOverrides` ends it all, and tells the observers of each value
+  that changed: the replay stopped driving the game and the game goes on in
+  this process (`release_settings`, recorder.c).
+
+A recording can **hold** a change of a setting (`Settings_Hold`, settings.h): `Settings_Set` clamps the value, puts
+it in `stored[]` (the player's choice is saved at once), and asks the recorder, which for a game or picture setting
+(`Settings_InReplay`, not the language) keeps it until its next safe point and answers 1; then `values[]`
+and the observers do not change until the recorder calls `Settings_SetNow` there (`notes/replays.md`, "Host actions in
+the file"). So `Settings_Get` reads the old value until the recording's next safe point after a click (a frame, or longer while the game is paused); the menu's rows and steps read `Settings_GetPending` instead, which gives the held value while one waits (a row ticks at once, a second click undoes it, two slider steps are two); nothing
+else about how settings apply changes. A play never holds (its settings are overridden, whose `Settings_Set` never
+asks), and a play's `P` lines go through `Settings_Override`.
+
+Only the port sets one (`Settings_Override` and `Settings_DropOverrides` are in
+`NOT_LENT_TO_MODS`, tools/pc/build_config.py). `Settings_InReplay` says which
+settings a replay carries (the game's and the picture's, not the host's: the
+table is in `notes/replays.md`, What is not in a replay). The menu dims the row
+of an overridden setting with "set by the replay" (`item_locked`, menu.c),
+computed at each draw, so the rows come back when the overrides go.
+
 ### Window and menu bar
 
 Two window backends exist under `src/pc/platform`, chosen at build time
@@ -747,7 +1506,13 @@ clock stays on the main thread; Windows will still need the clock replaced
 (`platform_common.c`). `MEMORIES_SDL_SCRIPT="200:click:20:13,260:move:60:69,
 420:key:escape"` pushes pointer and key events at presented frames for
 tests: synthetic X input does not reach SDL correctly (XI2, and XTest is
-refused by this compositor), so the menu was verified that way.
+refused by this compositor), so the menu was verified that way. For a mod
+that steers with the mouse (mod API 23), `rel:dx:dy` moves it by dx, dy over
+the middle of the picture and `mdown:left` / `mup:left` (`right`, `middle`)
+hold a button; key names (`w`, `a`, `d`, `e`, `q`, `f`, `v`, `space`,
+`lshift` and the rest) match whole, so `f` is F and not F10. With
+`SDL_VIDEODRIVER=offscreen` the window is never shown, and the events and
+`shot` work the same.
 
 **X11** (`x11.c`, `audio_alsa.c`, `gamepad_evdev.c`) is the Linux-only
 fallback with no dependency beyond Xlib: it is plain Xlib. The frame it shows is one ARGB32 buffer the port
@@ -778,7 +1543,7 @@ move, Enter activates, Esc closes (with no menu open it is Exit game, asking fir
 | Video | Window scale and Menu size submenus, window mode, scaling/aspect/filter/VSync choices |
 | View | Fusion helper (`fusion_helper`, [notes/fusion-helper.md](fusion-helper.md)), Card passwords, Library: show every card, Free Duel progress (see [View > Free Duel progress](#view--free-duel-progress)); Duel rank submenu: Off, Rank, Rank and score (`rank_meter` 0/1/2, see [Duel rank](#duel-rank)); Opponent's name for COM; Japanese buttons |
 | Game | Game speed, Frame rate and Cheats submenus (see [Cheats](#cheats)), Card drops, Deck slots, card browsing, Restart game |
-| Mods | opens the mods window, which lists every mod found in `mods/` beside the executable and in the user directory (`notes/modding.md`) |
+| Mods | opens the mods window, which lists every mod found in `mods/` beside the executable, in the player's mods folder if they chose one, and in the user directory (`notes/modding.md`) |
 | Debug | HUD levels, pause/step, frame and VRAM dumps |
 | Trace | Live frames, disc, SPU, input and state log-channel switches |
 
@@ -820,6 +1585,121 @@ send a key with Left Alt held (`alt+return` is Alt+Enter; `kp_plus` and
 key across frames (a `key` is pressed and released in one pump, before the
 game reads the pad; `s` is Circle and `x` Cross by default), which is how
 Japanese buttons was checked through the keyboard; `f8` is one of the names.
+
+### Loading screen (`platform/loading.c`, `Platform_ShowLoading` in `sdl.c`)
+
+A big mod makes the start take long (More Cards 1.61: about 13 s on Windows,
+minutes on a phone), and until now the window stayed empty all that time.
+When the start-up has taken more than half a second (`LOADING_DELAY_US`) the
+window shows a dark screen with one line of what is happening ("Cards 432 of
+1588", "Fusions 2000 of 9000", "Reading mods 1 of 4") and, when the total is
+known, a progress bar; a start under half a second shows nothing, not a frame,
+so it is as before. There is no setting; `MEMORIES_LOADING_DELAY_MS=<ms>`
+(0: from the first step) replaces the half second to look at the screen on a
+quick start.
+
+- **Two-phase load.** `Menu_LoadSettings` is two halves now,
+  `Menu_LoadSettingsWithoutMods` and `Menu_LoadMods` (`Mods_Load`: scan,
+  `Mods_CheckManifest`, `apply_overrides`, `activate`). `Platform_Open` (sdl.c)
+  does the first, opens the window and the renderer, then `Menu_PrepareFont`
+  (the font the screen needs, which `Menu_Init` then keeps), `Loading_Begin`,
+  `Menu_LoadMods` and `Menu_Init`. Without a window (headless) it reads the
+  mods at once, in the old order; the settings reload (`ACT_RELOAD_SETTINGS`)
+  and the x11 backend call `Menu_LoadSettings`, both halves. What reads mod
+  state was checked: `Menu_Init` (language items read language packs and the
+  disc, not mods), `Menu_SetHdPicture`, `GlPicture_Init` (the texture packs
+  are mapped by generation, as for a live change) and `create_window` do not.
+  `Mods_SetPointer`, `Mods_SetMouse` and `Mods_SetOverlaySink` are set before
+  the mods are read now instead of after; a mod reaches them only once the
+  game runs.
+- **Steps.** `Loading_Step(what, done, total)` is called from the loops the
+  start-up already runs on the main thread, before the game's own stack:
+  `scan` (per manifest, before and after the parse, since one huge `mod.json`
+  has no loop inside to step from: the label stays while it parses and the
+  events are pumped on both sides), the apply loops of `Mods_Load` ("Checking
+  mods", "Preparing mods", "Starting mods"), `Cards_Build` (per card entry,
+  with a total counted first, then Duelists, Tables, Stars, Packs, Tower), the
+  duelist, portrait, drop and deck folders, the fusion and equip lists. With
+  nothing due it is a clock read (the Windows one reads the counter's
+  frequency once). `loading.c` only decides when to draw (`LoadingPace_Due`:
+  nothing before the delay, never within 50 ms of the last draw, a new `what`
+  at once past that, the same one at most every 100 ms); the drawing is the
+  sink's, so `tests/pc/loading_test.c` runs it with a fake clock. A stage
+  label skipped for the 50 ms floor is not drawn later by itself, and a stage
+  with no step inside (`Text_Build`) shows only its label.
+- **Before the delay.** A manifest over 1 MB is one blocking parse with no
+  loop to step from, so `read_manifest` calls `Loading_Show` ("Reading mod
+  <folder>") before it: drawn at once, whatever the delay (50 ms floor
+  only), and the delay is over from then on. Nothing else uses it, or a quick
+  start would flash the screen. The window's mode (`apply_display_settings`:
+  a phone's immersive fullscreen, a desktop's fullscreen or borderless) is
+  applied before the screen's first draw, so it is not drawn in bars and then
+  moves; the screen takes the window's size each time it draws. That call
+  comes before `Menu_Init` and the one after it stays: it is idempotent, so a
+  fullscreen or borderless desktop (and always Android) runs it twice.
+- **Drawing.** `Platform_ShowLoading` draws into a picture of a fixed size
+  (960x540 pixels for a 16:9 window, the same area in the window's shape
+  otherwise), in the Mods window's colors and the menu font, stretched to the
+  window by a texture of its own: desktop GL (the same quad as `show`) or the
+  SDL renderer (Android's OpenGL ES). It does not touch the picture, the
+  overlay or the layout, none of which exist before the first frame;
+  `Platform_EndLoading` frees it and the game's first frame replaces it.
+  On Android the window's surface comes a moment after the window, and again
+  after the immersive-mode change, and a frame presented before that never
+  reaches the display, so the first draw first pumps events until the window
+  is shown and its size has held for three checks (15 ms apart), at most
+  500 ms, then presents the first frame twice. Not while the app is in the
+  background (nothing is drawn then, and no wait). The first draw logs one
+  line, `memories-pc: loading screen: first draw, WxH (window WxH): "<line>"`,
+  once per start, to tell from a log that the screen was up.
+  Headless runs never begin it; the x11 backend's `Platform_ShowLoading`
+  answers -1.
+- **Events.** Each draw calls `SDL_PumpEvents`, which keeps Windows from
+  calling the window not responding and Android from waiting on input, and
+  leaves the events queued for the game's own pump. `app_event` (the watcher
+  that sees every event) notes the close button, `SDL_EVENT_QUIT` and a
+  phone's Back, and a render device reset, while the screen is watching.
+  A quit leaves by the game's own exit (`quit_while_loading` in `main.c`:
+  the exiting flag, `Platform_StopTimers`, `Mods_Shutdown`, `exit`) without
+  the quit question, nothing being lost yet. After a reset the screen's
+  texture is dropped, not destroyed, and made again on the next draw; the
+  event stays queued for the game's pump (`reset_renderer`). While the app is
+  in the background nothing is drawn. `Platform_EndLoading`, when a draw
+  happened, drops the key, text, mouse (not the device events), finger,
+  joystick and gamepad input of the wait so a tap or a stick's drift is not
+  replayed into the first frame; window, quit, device and background events
+  stay. A Back pressed after the last draw and before `Loading_Finish` is
+  dropped with the keys, so it has to be pressed again.
+- **Windows.** The window now exists while the mods are read, where before it
+  did not. Events are pumped only when a step draws, so a long stretch with no
+  step in it (one huge HD pack, a slow code mod's init) can still make Windows
+  call the window not responding after about five seconds.
+- **Names.** `Loading_Begin`, `Loading_Step`, `Loading_Show`,
+  `Loading_Finish`, `Loading_SetQuit`, `Platform_ShowLoading` and
+  `Platform_EndLoading` are port globals, so a code mod
+  can bind them like every other.
+
+### Screenshots
+
+**F12** (and File > Screenshot) saves the source picture, **Shift+F12** the
+composed window (menu and HUD included), as `<yyyy-mm-dd-hhmmss>-<frame>.bmp`
+in `MEMORIES_SCREENSHOT_DIR` or the user folder's `screenshots/`. The
+picture is the frame at the internal scale (320x240 at 1x, 640x480 at 2x,
+1280x960 at 4x; the widened picture in widescreen), before the filter, the
+colour settings and the menu. At 1x and on the software GPU the frame is in
+`picture_pixels`, which F12 saves as it was presented. With the OpenGL pass
+(`gl_picture.c`, internal scale 2x and up) the picture lives only in GPU
+textures and `picture_pixels` is never filled, so F12 read it black at 2x
+and 4x until `Platform_Screenshot` read the shown area back from the texture
+(`GlPicture_ReadShown`, the picture's or the widescreen target's) when the
+key is pressed. Nothing is read per frame: each present only notes which
+texture and area it showed (`pass_shown`). Shift+F12 is taken by the next
+`show()` from the back buffer before the swap, so it was always right at
+every scale. `tests/pc/screenshot_scales_runtime.py` drives the game in a
+window at 1x, 2x and 4x (the OpenGL pass and `MEMORIES_GL_PICTURE=0`) and in
+widescreen at 2x, presses F12 and the script's `shot` at one frame, and
+checks each file against the control channel's own picture of that frame
+(size, not black, 40x30 thumbnail within a few levels).
 
 ### Rewind (removed)
 
@@ -1276,7 +2156,33 @@ second at fewer game frames.
 
 The HUD (F3) shows game frames a second and shown frames a second; with
 `MEMORIES_TRACE=frames` the same appears every 120 frames with the clock
-rate, VBlank rate and sequencer rate.
+rate, VBlank rate and sequencer rate, and the spread of the time between
+two `VSync(0)` returns (`frame interval`); every 600 VBlanks how late they
+came against when they were due (`VBlank lateness`).
+
+Where a frame's time goes, from the same channel (Debug > Trace > Frames
+turns it on while the game runs; on Android the lines go to `adb logcat -s
+memories`), every 120 frames: `game ... present ...` (libetc.c: the game's
+code with the software GPU, which rasterizes every primitive into the
+console's VRAM at 1x whatever the internal resolution, against
+`Memories_PresentDisplay`); `draws:` (the software GPU's share of the
+game's time, per `DrawOTag`); `OpenGL picture: ... per replay` (the CPU
+side of the OpenGL picture's replay) with what it costs the GPU and what
+goes up to it (`uploads per replay`: VRAM whole after each replay, the
+texture pack's two maps whenever they changed); and `present phases`
+(sdl.c: the events and menu, the picture's copy into the window's texture,
+and the swap, which waits while the GPU is behind or, with vsync, for the
+display; and the texture pack's PNGs read on the main thread, which the
+frame they are read in waits for); and `interpreter:` (mips.c: the share
+of the game's time spent interpreting MIPS, mostly the battle models'
+control modules: calls, instructions and microseconds a frame and the
+worst frame's, the instructions by where they ran, slot A's and slot B's
+modules, other overlay code, the credits, and the modules that took the
+most, by their identifier word; outermost runs only). A long swap is the
+GPU (the internal resolution, anti-aliasing, widescreen); a long game is
+the CPU, which the internal resolution does not change. A 3D battle on
+Windows x64 interprets one call a frame, some 10,000 instructions, about
+0.1 ms (Dark Magician's variant module).
 
 **Software OpenGL on Wayland.** The 32-bit build on an NVIDIA Wayland
 desktop gets Mesa's `llvmpipe` through EGL (there is no 32-bit NVIDIA EGL
@@ -1303,13 +2209,43 @@ profiler takes its samples from that timer, so `MEMORIES_PROFILE` without
 `MEMORIES_CLOCK` chooses it too, and the log says so. The console's interrupt
 work (the VBlank callback, the sequencer's root counter, disc delivery,
 MDEC, memory card) is run on the main thread where the game calls in to
-wait or to read the time: every `VSync`, `Platform_WaitVBlank` (which wakes
-every 0.5 ms and runs what is due) and `Platform_PollTime`. The game's
+wait or to read the time: every `VSync`, `Platform_WaitVBlank` (which sleeps
+between services and runs what is due; see "The wait's sleeps" below) and
+`Platform_PollTime`. The game's
 interrupt code therefore never runs in the middle of anything, which is what
 the SIGALRM holds and, on Windows, the suspend-and-redirect clock thread and
 its repairs exist for; in this mode that thread only watches for stalls.
 It is the model the deterministic runs (the smoke fixtures) have always used,
 with real time instead of synthetic steps.
+
+The watching thread (`Win32_StartWatch`) has no 1 ms timer: it waits on its
+stop event for 100 ms at a time, checks the heartbeat and goes back to
+sleep, at `THREAD_PRIORITY_HIGHEST`, which is above the main thread's and
+so still runs while the main thread spins. Until 2026-10-11 it kept the
+interrupt clock's 1 ms high-resolution timer at `TIME_CRITICAL` and only
+skipped the tick, waking about 700 times a second for nothing. Measured in a
+duel on Windows (60 s of real-time VBlanks through `tools/pc/yfm_control.py`,
+two to five runs of each; thread figures from `NtQuerySystemInformation`):
+
+| build | watch thread before | after | process context switches/s, before / after |
+|---|---|---|---|
+| 32-bit | 695-698 wakeups/s, 3.4-5.0 ms CPU/s, priority 15 | 10.0/s, under 0.3 ms CPU/s | 1254-1322 / 505-747 |
+| 64-bit | 694-698 wakeups/s, 2.5-6.4 ms CPU/s, priority 15 | 9.9-10.0/s, under 0.3 ms CPU/s | 1171-1292 / 539-810 |
+
+A stall is still reported about 5 s after the last VSync
+(`MEMORIES_CRASH_TEST=hang` and `spin`, both builds, `hang-<pid>.txt` and
+`.dmp`): 5.06-5.11 s against 4.99-5.01 s before, at most about two
+periods (0.2 s) later.
+Frame pacing does not depend on that timer: `Platform_WaitVBlank`'s 0.5 ms
+`nanosleep` returns at once with winpthreads (it sleeps whole milliseconds,
+rounded down), so the main thread polls the time; and an armed 1 ms
+high-resolution timer does not change what a `nanosleep` sleeps (checked in
+a test program: 2 ms sleeps took 15.7 ms with or without one). VBlanks
+stayed at 59.94 a second and the sequencer's mean lateness at 52-175 us
+either way (the worst single values are the busy machine's).
+`MEMORIES_CLOCK=interrupt` keeps the 1 ms timer at `TIME_CRITICAL` (its
+thread at about 2600 context switches a second, as before, suspending the
+main thread on each wakeup).
 
 Why it holds: every loop in which the game waits for something its interrupt
 code sets goes through one of those calls (`Main_AdvanceFrame`, the VBlank
@@ -1341,6 +2277,50 @@ the duel cases do not, with either clock, from one real-time run to the
 next: the deck is shuffled from time-dependent state, so the scripted
 presses meet a different hand (checked on the hand camera case: three
 clocks, three hands).
+
+**The wait's sleeps.** Between two services `Platform_WaitVBlank` sleeps.
+On Linux, macOS and Android that is `nanosleep` for 0.5 ms (a little more
+with the kernel's timer slack). On Windows `nanosleep` is winpthreads',
+which counts whole milliseconds: 0.5 ms came out as 0 ms and returned at
+once without even yielding, so until 2026-10-11 the main thread polled the
+clock flat out, a whole core (about 980 ms of CPU a second in a duel, 32-
+and 64-bit alike), and a 1-5 ms `nanosleep` sleeps to the 15.6 ms system
+tick, 10-15 ms late. The Windows wait now naps with a high-resolution
+waitable timer (`Win32_Sleep`; Windows 10 1803 and later, else
+`timeBeginPeriod(1)` and `Sleep`). It asks for at most 0.5 ms, as on Linux,
+since the disc's plain reads (2 sectors a service), its completions and
+the MDEC move a piece at each service; Windows' 0.5 ms timer tick makes
+that about 1 ms. A high-resolution timer wakes 0.3-0.6 ms after the time
+asked, about 1 ms at worst, so the wait does not sleep in the last
+`Win32_SleepMargin` (1 ms; 3 ms on the fallback, where `Sleep(1)` took
+1.0-2.7 ms) before the next VBlank or the sequencer's next tick (`Platform_SetTickDue`, from libetc's
+`run_tick`), and polls through it as before. The virtual clock's pacing in
+a window uses the same sleeps. The interrupt clock still polls.
+
+Measured in a real-time duel (`MEMORIES_TRACE=frames`, the control client
+stepping 3600 VBlanks; five interleaved 60 s runs of each, medians; the
+machine runs Process Lasso, which lowered the polling builds to below
+normal priority in every run):
+
+| build | main thread CPU | process CPU | VBlanks/s | sequencer lateness, mean / worst | VBlank lateness, mean / worst | frame interval deviation | menus to duel |
+|---|---|---|---|---|---|---|---|
+| 32-bit, polling | 978 ms/s | 102% of a core | 59.94 | 91 us / 8.4 ms | 4 us / 3.8 ms | 184 us | 17.3 s |
+| 32-bit, sleeping | 208 ms/s | 24% | 59.94 | 105 us / 4.3 ms | 25 us / 7.7 ms | 179 us | 17.2 s |
+| 64-bit, polling | 968 ms/s | 101% | 59.94 | 89 us / 23 ms | 47 us / 43 ms | 396 us | 17.2 s |
+| 64-bit, sleeping | 187 ms/s | 23% | 59.94 | 83 us / 3.7 ms | 11 us / 2.0 ms | 101 us | 17.2 s |
+
+The worst cases on both sides are the machine's stalls (a present or a
+game frame of 50-450 ms, in the log as `spike`); in the quietest runs a
+sleeping build's worst VBlank was under 1 ms. The sound is mixed on SDL's
+audio thread, apart from the wait; the HUD's underrun count came out the
+same in a 60 s duel run of each build (one about every 2 s, with polling
+and with sleeping, 32- and 64-bit; that counter was "the stream is empty at
+a callback", which is the normal state, and it now counts late callbacks,
+so the figure means nothing), and so did the audio queue (2.8-3 ms).
+Loads did not slow: the control client's jumps to Library, Build Deck, the
+map, the title and a duel, and the duel's deal, took the same VBlanks with
+either wait (377, 184, 184, 2, 132 and 688, within a frame or ten), two
+real-time runs of each build.
 
 Not yet: Linux has only been compiled with it (its stall reports come from
 the crash monitor process, since no tick runs); the sampling profiler
@@ -1889,7 +2869,7 @@ ones loaded after it.
 
 ### Internal resolution
 
-View > Console resolution / Internal 2x, 4x (the `internal_scale`
+Video > Resolution > Console resolution / Internal 2x, 4x, 8x (the `internal_scale`
 setting, `MEMORIES_INTERNAL_SCALE=N`, 1, 2, 4 or 8) shows a picture of the
 whole of VRAM at N x N pixels per VRAM word in 24-bit color instead of
 VRAM. VRAM itself stays exactly what the console's would be: the game reads
@@ -1906,7 +2886,23 @@ HD text. The function now also calls `Memories_PictureCapture` (under
 when the record reaches it, and 16-bit texels in the rect take their color
 from the copy while their word still decides transparency and
 semi-transparency. A load, copy or fill over the rect, a resync or a new
-scale drops the copy. The software picture and 1x keep VRAM's texels there. A line is the console's one-pixel line made N
+scale drops the copy. The software picture and 1x keep VRAM's texels there.
+A story scene's image change is the same case: `Script_OpShowImage`
+copies the displayed 320x160 frame (MoveImage) to 448,256 and a sprite draws
+that snapshot while the screen fades to the next image. It now calls
+`Memories_PictureCapture` for the copy, so the snapshot takes its pixels from
+the scaled picture (with xBR or HD text on, the detail the picture had)
+instead of from VRAM's 1x copy. In the first-duel replay at 4x that is the
+fade of frames 1322-1342 only; the steady frames of the scene are drawn
+straight and were never affected. Only one capture holds at a time: the
+card's area (320,256, 0x8C by 0xC4) and this one share x 448-460, and a load
+or move over either drops the other, as the later one is what VRAM holds. A
+card burn and a script scene are not on screen together. It is the only
+display-to-texture MoveImage that needs one: the others in the game copy
+texture to texture (the model animations, texture tints) or shuffle the
+movie's frame to 0,256, and a capture for each of them would evict this one.
+
+A line is the console's one-pixel line made N
 times thicker, one quad covering each picture pixel once (`line_quad` in
 both renderers), so a semi-transparent line blends once per pixel as on the
 console. Drawing it as an N x N block per picture step blended the Library's
@@ -1929,6 +2925,31 @@ What a primitive draws is not sampled by a later one of the same frame
 (the game never renders to a texture); across frames VRAM is uploaded
 whole after each replay. A duel with 3D Monsters replays in 1.5-2.5 ms a
 frame at 2x and 2.5-4 ms at 4x on the development machine.
+
+A run of consecutive uploads in a record (`apply_loads`; a 3D battle sends
+some 235 of them, models and palettes, as it starts, up to 68 in one replay)
+is applied in two passes, every upload into VRAM's texture first and then
+each one's copy into the picture and the widescreen targets, in the record's
+order; one upload and one copy at a time, each upload changed the texture a
+copy queued just before it still reads. On a Samsung A22 (Mali, OpenGL ES)
+that cost 1.5-2 ms an upload (timers around them, one run at 2x; 0.3 ms in
+two passes; a desktop GPU takes 8 us an upload, no stall): the worst frame at
+the start of a battle took 106-153 ms at 2x and 102-172 ms at 4x (three runs
+of two battles each, median 135 and 159 ms; the game's own frame log, mods
+off, no pack), and 38-43 ms at 2x and 58-69 ms at 4x with two passes (median
+40 and 68 ms). The likely cause is the driver waiting for the queued copy, or
+copying the texture; it was not looked at. At 4x the entry still has a frame
+of about 60-70 ms. The picture is the same: the copy shader reads only its
+own word of VRAM's texture, so where two loads overlap the later one's words
+are in the picture either way. Checked on the desktop with the whole scaled
+picture hashed after every replay: three battles at 2x and at 4x, a synthetic
+record of overlapping, edge-clipped, odd-sized and empty loads, widescreen,
+the HD pack with HD text and a state load inside a battle came out the same
+before and after (with anti-aliasing, 2x to 8x, the hash of the picture
+differs in a few frames from run to run, as much between two runs of the
+same build as between the two builds; where that comes from was not found).
+The attack effect's frame inside the battle (200 ms and more on the phone,
+growing with the scale) is another cost and is not changed by this.
 
 Without that (the X11 backend, `MEMORIES_GL_PICTURE=0`, an older GL) the
 software GPU draws every primitive a second time into the picture
@@ -2027,6 +3048,1138 @@ is identical to the 4:3 picture, with it on or off.
 
 It changes nothing at 1x, and nothing in the software picture.
 
+#### Internal 8x
+
+Video > Resolution offers Internal 8x on the desktop builds (Windows, Linux,
+macOS) with "needs a strong graphics card" beside it; the Android menu does
+not list it, as OpenGL ES refuses it (below). The picture covers all of
+VRAM, 8192x4096 RGBA: 128 MiB, and its scratch copy another 128 MiB, so the
+colour targets alone are 256 MiB and 8 samples of anti-aliasing add 1 GB.
+The texture is 8192 pixels on a side, so `GL_MAX_TEXTURE_SIZE` must be at
+least that (most cards give 16384; one that gives exactly 8192 fits).
+`internal_scale` 8 (the setting or `MEMORIES_INTERNAL_SCALE=8`) was always
+accepted; the menu now offers it.
+
+The row is for the OpenGL picture pass. With no pass (the X11 backend,
+`MEMORIES_GL_PICTURE=0`, a GL older than 3.0) the software GPU would draw
+every primitive 64 times, far too slow to play, so the row is dimmed with
+"needs OpenGL 3" (as HD text is) instead of offering it with a hint that
+does not fit. It is dimmed, not hidden, so the menu keeps its shape and says
+what is missing; a saved or scripted 8 still works there, slowly, as before.
+
+When the picture cannot be made, the game does not stop and does not show a
+black frame: a texture the driver cannot allocate (a GL error, an
+incomplete framebuffer), a size past `GL_MAX_TEXTURE_SIZE`, or OpenGL ES's
+4x limit makes the pass say so on standard error ("OpenGL picture: no room
+for the 8x picture"), free what it made and report the scale and why
+(`GlPicture_TakeRefusedScale`: `MEMORIES_REFUSED_ROOM`, `_SIZE` or `_ES`).
+The presenter then calls `Memories_ScaleRefused(8, why)`, which caps the
+internal resolution at the next scale down, 4x, for the rest of the session
+(`Memories_SetInternalScale` applies the cap to the setting, the Video menu
+and `MEMORIES_SCALE_AT` alike; the cap is the highest scale that works), and
+the frame in flight is shown from VRAM, as when the scales differ. A
+software picture that cannot allocate 8x falls back the same way (`_ROOM`).
+If 4x is refused too (a GL failure there, or no room for the software
+picture) the cap goes to 2x, and so on down to the console's resolution.
+
+The menu follows the cap (`Menu_ScaleRefused`). Every refused scale, and
+every one above it, is dimmed in Video > Resolution with the reason beside
+it: "no room on this graphics card" (`_ROOM`), "too large for this graphics
+card" (`_SIZE`, past `GL_MAX_TEXTURE_SIZE`) or "not with OpenGL ES" (`_ES`,
+on a desktop with `MEMORIES_GLES=1`). The row that is checked is the scale
+that runs, 4x after a refused 8x, while the saved setting stays as it was.
+One notice, "Internal resolution lowered", says what was refused and what
+runs instead ("This graphics card has no room for Internal 8x, so the game
+runs at Internal 4x for now. Your setting stays, and the next start tries
+again."), shown when no other notice is up; if 4x is refused before the
+notice is shown, it says "could not make Internal 8x or 4x".
+
+The saved `internal_scale` stays 8: nothing depends on it being the scale in
+force (the duel code clamps it, the menu shows the scale that runs), the
+next start tries again, which is right after a driver update or with another
+program closed, and a failure that may have been temporary does not cost the
+player their choice. A start with the card still too small shows the notice
+again; picking 4x in the menu ends it.
+
+Anti-aliasing is the extra, not the scale: a multisampled buffer that does
+not fit (a GL error, or a size beyond `GL_MAX_RENDERBUFFER_SIZE`) is dropped,
+as it always was ("no room for 8x anti-aliasing at this resolution" on
+standard error, drawn without until the setting or the scale changes), at
+the same scale; only the colour targets failing drops the scale. So 8x with
+8 samples on a card with room for 8x alone gives 8x without anti-aliasing,
+not 4x. The samples the driver allows for the setting are kept
+(`samples_given`), so a lower scale, made again by a refused 8x or by the
+menu, tries them again: after an 8x that had to go without, 4x has its
+anti-aliasing back. A widescreen target that cannot be made shows the 4:3
+picture between black sides, as before.
+
+`MEMORIES_GL_FAIL_8X=1` makes the 8x targets fail as an out-of-memory
+driver's would (after they are allocated, so the clean-up runs), and
+`MEMORIES_GL_FAIL_8X=msaa` only the 8x multisampled buffer, and
+`MEMORIES_GL_FAIL_SCALE=4` (2, 4 or 8) the picture at that scale and above, so
+that a refused 8x is followed by a refused 4x, to see the fallback, the
+anti-aliasing coming back and the cascade without a weak card. They need the
+OpenGL picture pass, so a window: the headless runs (`MEMORIES_HEADLESS`) use
+the software picture.
+
+### Settling VRAM before it is read
+
+At 2x and above with the OpenGL picture, the GPU draws the picture the
+window shows, yet the software GPU still rasters every primitive into VRAM
+at 1x, which nothing shows: on the Windows PC that raster is 75-88% of the
+game thread's time in a duel (phones not measured yet). The way out is a
+raster that keeps a frame's primitives back in the two 320x240 drawing
+areas and draws them only when something reads what they would have
+drawn, or drops them when the game's clear covers the area two frames
+later. That needs every reader of rastered words to say what it reads
+first. `soft_gpu.h` has it:
+
+- `SoftGpu_Settle(x, y, w, h)`: what has been drawn in the rectangle
+  (wrapping as transfers do) is in VRAM when it returns.
+  `SoftGpu_SettleTexture(depth, page_x, page_y, clut_x, clut_y)` settles a
+  primitive's page (64, 128 or 256 words wide by depth, 256 rows) and, below
+  16 bits, its palette row.
+- `SoftGpu_Vram()` settles all of VRAM, so a reader that says nothing (a
+  code mod: it is lent to mods) is safe. `SoftGpu_VramRaw()` settles nothing,
+  for a reader that settled its own rectangle.
+- `SoftGpu_VramRaw` and `SoftGpu_SettleObserver` are the port's own: not
+  lent to code mods (`NOT_LENT_TO_MODS` in `tools/pc/build_config.py`, used
+  by both export tables, so enforced at build time only: see the mod's VRAM
+  binding below) and declared only outside `MEMORIES_MOD`, so the SDK's
+  `soft_gpu.h` does not offer them and no release pins them.
+- Settling calls `SoftGpu_SettleObserver` (tests) and rasters what the
+  deferred raster holds there (below, "The deferred raster"). With that off,
+  the default, the raster is immediate and nothing a frame draws or a run
+  hashes changes. A new scale or recorder settles all of VRAM before
+  anything changes.
+
+Readers that settle, by what they read:
+
+- All of VRAM: `SoftGpu_Vram()` (dumps and shots, `displayed_picture` after
+  its flush; `Memories_VramHash`, the replays' and `hash`'s; the pack's
+  rediscovery after a state load, `texture_pack.c` `rediscover`), save
+  states (`SoftGpu_StateData(0)`), `SoftGpu_PictureFromVram` (scale changes,
+  state loads), a new scale or recorder (`resync_recorder` relies on its
+  two callers having settled), `resync` in `gl_picture.c` (also on an
+  overflow of the record), and the software picture (`SoftGpu_Picture`,
+  when it is drawn here).
+- The display area: the 1x present, `Memories_ShowStill` and widescreen's
+  4:3 fallback, through `display_words` in `libgpu.c` (a 24-bit row is half
+  as many words again); the x11 backend's screenshot and window redraw,
+  which read the last presented frame again later (`last_words` in
+  `x11.c`). The SDL backend copies the frame as it is presented. Headless
+  (`MEMORIES_HEADLESS`) `display_words` settles nothing: neither backend's
+  `Platform_Present` reads a word without a window.
+- A rectangle: `SoftGpu_Store` (StoreImage), a move's source (not the 2x1
+  move onto itself without the mask that the game makes every frame), the
+  destination of a load or move while the mask bit is checked, a capture's
+  source, a widened target and its picture while the software GPU rasters
+  them (`SoftGpu_WideFrame`, `SoftGpu_WideFrameView`, `SoftGpu_WidePicture`;
+  with a recorder at 2x and above the target's words are not shown and
+  nothing is settled), with the texture dump on, a primitive's texture
+  before `TextureDump_Primitive` reads it through its `source` pointer, and
+  the life-point panel's palette, which `name_over_panel` reads at 1x (the
+  panel is always rastered at once, which settles it already, and the
+  game's palettes there lie outside the drawing areas; settled all the
+  same, so no reader goes without).
+- Host lookups a primitive makes, each its own rectangle: `hd_text.c`
+  (`HdText_Cell` the font's page; the card title's words in
+  `HdText_TitleUploaded` and `HdText_TitleCard`; the life-point panel's page
+  in `HdText_NameBox`; the primitive's texture in `HdText_Hud` and
+  `HdText_FieldWord`, only once the sprite is found to be the panel, a label
+  or a digit sheet (`gl_picture.c` asks them for every textured sprite and
+  quad, and a settle of a page that reaches into a buffer would raster held
+  work for nothing), another label's page in `read_label`, each palette
+  entry in `color`), `glyphs.c` (`read_cell`'s cell, `copy_palettes`' rows),
+  `star_icons.c` (the stars' palette and page), `card_layout_art.c`
+  (`CardLayoutArt_TitleCell`'s source page), `battle_models.c` (`textures`,
+  the three rectangles it copies into the slot's bank) and `menu_letters.c`
+  (each sprite's texture).
+
+`upload_vram` in `gl_picture.c` reads VRAM raw on purpose: settling at
+every replay would raster both drawing areas every frame. So the OpenGL
+copy of VRAM misses what the deferred raster holds when it is taken, and
+gets it back as patches ("The deferred raster", "At 2x and above with the
+OpenGL picture"): a move out of a drawing area (`apply_move` copies
+inside the copy) and a primitive sampling one read it, and their CPU
+counterparts settle what they read, which makes the patch. The raster
+checks each textured primitive's texels against the held areas as it
+comes (`texture_rects`), so a primitive sampling held work is seen.
+
+The checks, and how far they go:
+
+- `pc_soft_gpu_settle` (`tests/pc/soft_gpu_settle_test.c`) covers the
+  readers inside `soft_gpu.c`: its observer stands in for a raster that
+  holds words back and writes them at the first settle that crosses them,
+  so a reader that reads before it settles, or never settles, reads the
+  old words. Each settle in `soft_gpu.c` taken out alone fails it (checked
+  one by one when it was written), with the texture dump off and on; a new
+  scale and a new recorder must settle before the scale or recorder
+  changes. It checks that drawing, fills, unmasked loads, banks and a
+  recorder's widened targets settle nothing.
+- `pc_vram_readers` (`tools/pc/check_vram_readers.py`, which tests itself
+  on each bypass first) reads `src/`, `mods/` and `examples/` (`.c`, `.h`,
+  `.inc`): a function that calls `SoftGpu_VramRaw()` must be listed and,
+  unless it says why not, settle in its own body; `SoftGpu_VramRaw` named in
+  a macro or taken as a function pointer fails, as does writing through
+  either pointer; `resync` must settle before it uploads; a function that
+  calls `SoftGpu_StateData` (whose index 0 is VRAM, settled as it is handed
+  out but writable) must be listed with why its use is safe (the save
+  state's, which reads or writes it whole in the same call), and
+  `SoftGpu_StateData` named in a macro, taken as a function pointer or
+  called in an initializer outside a function fails as `SoftGpu_VramRaw`
+  does (its self-test has each of these, and a listed user that passes;
+  each rule taken out alone fails its own case). It cannot tell
+  whether a rectangle is the right one, or whether a listed reader settles
+  before it reads (only that it settles); it does not see a settled
+  pointer kept and read after later drawing (the x11 backend's last frame
+  was one, fixed by hand), a pointer handed to another function
+  (`Platform_Present`), or `soft_gpu.c` itself.
+- Frame hashes (`Memories_VramHash`, the replays) settle all of VRAM, so
+  hashes that match prove nothing once work is kept back: they would match
+  however late the settle. The deferred raster's poison mode
+  (`MEMORIES_DEFERRED_POISON=1`) fills held work with magenta until a
+  settle, so a reader that does not settle shows the poison in a frame dump
+  or, if what it read goes back into VRAM or the game, in a hash.
+
+What the change that keeps work back had to get right (see "The deferred
+raster" for how it does):
+
+- The game clock's tick (`MEMORIES_CLOCK=interrupt`, SIGALRM) can call a
+  LoadImage or StoreImage while a batch is being rastered (see
+  `vram_pixel` in `soft_gpu.c`): a real settle must not re-enter a raster
+  in progress, or must run with the tick held.
+- The widened targets follow VRAM (`wide_mirror`) and need nothing of their
+  own only if work is kept back while a recorder draws the picture at 2x and
+  above, where the software GPU does not raster them (`wide_rastered`).
+  Keeping work back without a recorder at 2x and above (at 1x, with or
+  without one) has
+  to hold the targets' second pass too; the first version keeps nothing back
+  in an area that has a target.
+
+What changes what a primitive draws without going through `load_words`,
+`move_words` or `fill_words` (which a kept-back raster sees), with the
+lines of the commit that added settling:
+
+| Writer | Where | What a kept-back raster must do |
+|---|---|---|
+| The raster itself, `plot` (and `name_over_panel` through it) | `soft_gpu.c:706` | it is the raster; `plot` also clears the pack's tags and shadow cells it draws over (`:720`), which must happen as the primitive comes |
+| A state load through `SoftGpu_StateData(0)`'s pointer | `state_subsystems.c:221`, then `SoftGpu_PictureFromVram` at `:227` | drop what is kept back (StateData settles first) |
+| Texture banks through `SoftGpu_Bank()`'s pointer (sampled, never drawn into) | `field_models.c:452`, `:2242`, `field_art.c:167`, `:349` (3D Monsters); `glyphs.c:996`, `:1020`, `:1077` (and `copy_palettes`, every call); `card_layout_art.c:185`, `:312`, `:487`, `:550`, `:696`; `battle_models.c:180` (copies VRAM in every call); `attribute_icons.c:123`; `duel_ui.c:322`; `type_icons.c:110`; `star_icons.c:165` (palettes copied every call) | a held primitive reads the bank's frozen copy, compared with the bank as each primitive that reads it is held (the writers rewrite the same bytes every frame, unseen: "Banks and the pack's shadow" below) |
+| The pack's shadow cells and tags | `texture_pack.c:1343` `paint` (every cell, the between-frames repaints at `:2821` and `:2828` included), `:1627` `tag_block`, `:2847` (unload); `texture_dump.c:356`, `:398`, `:450` (with each transfer), `:505` (a state load's tags) | the same, with the shadow's frozen copy (no hook in any writer) |
+| State taken when the list is flushed | `SoftGpu_PanelName`/`SoftGpu_PanelCut` (`libgpu.c` `flush_drawing`), `SoftGpu_PictureOnlyFrame` (`soft_gpu.c:1200`), `SoftGpu_PictureOnlyClut` (`:1176`), `SoftGpu_SetPrecise` (`:1444`) | keep the value each primitive came with |
+| Code mods | `SoftGpu_StateData` and `SoftGpu_Vram` are lent to mods, and a mod may keep VRAM's pointer and write through it whenever; `SoftGpu_Bank` is lent too (the bank row above covers it) | raster at once while a loaded mod imports `SoftGpu_StateData` or `SoftGpu_Vram` (mods must just work); a mod's bank writes are met by the bank's frozen copy |
+
+Measured with the target load (an HD pack, HD text, a translation and every
+code mod in `mods/`), headless at 1x on an instrumented build (not in the
+tree) that simulates the kept-back raster beside the real one: a raster
+that rasters bank and shadow primitives at once skips almost no duel field
+or menu frame (the pack's shadow is sampled in every duel frame, a texture
+bank in 78%), while one that also keeps them back skips 99.6-99.9% (an
+upper bound: banks were taken as changed only when their bytes changed,
+compared at the end of each frame). Copying the texels a move overwrites
+matters only in a 3D battle whose background animates its texture with a
+move every frame (`func_8004E9A0.c`, the background record's kinds 1 and
+4): 12% of its frames skipped without the copies, all with them; the 3D
+battle samples neither banks nor the shadow.
+
+### The deferred raster
+
+The deferred raster keeps back what is drawn into a full-screen drawing
+area until something reads it, and drops it when the game clears the area
+first. `MEMORIES_DEFERRED_RASTER` (read once, at the first `ResetGraph`):
+unset, it is on while the OpenGL picture draws at internal 2x and above
+(`SOFT_GPU_DEFERRED_AUTO`), where nothing shows VRAM's words and the CPU's
+raster at 1x is drawn only for what reads it back; `0` turns it off;
+any other value turns it on at every scale (1x included, where a window
+shows the words every frame: for tests and measurement). Android takes the
+same default: its OpenGL ES picture at 2x and 4x holds, and
+`MEMORIES_DEFERRED_RASTER=0` in `environment.txt` (the player's folder,
+read at start) turns it off. `SoftGpu_SetDeferred(mode, poison)` in
+`soft_gpu.h` is the switch, which settles everything when it changes.
+
+What is held, and how:
+
+- A polygon, sprite or line whose drawing area is at least 256x192 words
+  (the game's two 320x240 buffers) is copied, words and all, into that
+  area's queue, with the drawing state (`GpuState`, the save state's
+  struct) it is rastered with; equal states are stored once. Two areas can
+  hold at once; a third rasters the older one.
+- What the primitive does as it comes is still done then: the state it
+  leaves (its palette, page, blend, depth: later primitives and
+  `SoftGpu_StateData(1)` see it), `TextureDump_Prepare` and
+  `TextureDump_Primitive`, the recorder's copy of the batch and its PGXP
+  vertices, the picture-only checks. A queued primitive is rastered later
+  by the same `polygon`, `rectangle` or `lines` with `replaying` set, which
+  skips all of that, samples what it sampled as it came (VRAM, even if a
+  bank of its number has been made since, or its bank's frozen copy; the
+  shadow's frozen cells if it took from the shadow: "Banks and the pack's
+  shadow" below), and clears no provenance tags (it was held only if they
+  were clear, below).
+- It is rastered at the first settle that crosses its area (any
+  `SoftGpu_Settle`, and so every reader in "Settling VRAM before it is
+  read"), in the order it came, area by area; or dropped when a fill covers
+  the whole area, which overwrites every word whatever the mask (the game's
+  clear, two frames after it drew there).
+- A write rasters it first: a load, a move's destination (not the game's
+  2x1 move onto itself, which writes nothing), a fill that does not cover
+  the area, a primitive rastered at once, into its area or into the texels
+  or palette row it samples, unless every word the write would write is
+  already there (the game uploads the same texels and palettes frame after
+  frame; checked under the mask state, only for what is sampled, never for
+  a held area itself). A load, move or fill into the texels or palette row
+  it samples (not into its area) keeps the words it overwrites in the
+  area's undo log instead, while the log has room ("Writes into what held
+  work samples" below). Each area keeps 48 such rectangles; past that a new
+  one is merged into the one it grows least, as long as that does not
+  reach into an area held now or before (the buffers); failing that the
+  two that grow least are merged to make room (a menu's strips below the
+  buffers fill the 48, then a glyph from the right half comes); else any
+  write rasters the area.
+- What a primitive samples is the part of its page its texture
+  coordinates span, not the whole page (`texture_rects`): the game keeps
+  textures in pages that reach into the drawing areas' rows (a 256-row page
+  at y 0 covers both buffers), and whole pages made a duel field's
+  textured primitives look as if they read the buffers. A polygon samples
+  within its vertices' least and greatest u and v (`polygon_uv`: each
+  pixel's are a mix of them, and the raster's 2^-8 bias outweighs its
+  steps' rounding); a sprite from u, v to u + w - 1, v + h - 1; all of the
+  page's width or height if that runs past 255 (it wraps) or the texture
+  window folds it. No margin: a texel past them would reach row 239 from
+  the game's strips at 240 and tie the two buffers together. A sliver whose
+  texture spreads so fast across it that the raster's 32-bit steps could
+  overflow (range x 4 x width x height >= 768 x twice its area) takes the
+  whole page; the check found no sliver that reads outside its range, so
+  this is caution, not a case seen. An 8-bit palette from x 768 on runs
+  past VRAM's edge into the first buffer's columns (the game's at 896 hold
+  128 colours): it counts up to the greatest index the texels it reads
+  hold, found by reading them as the primitive comes (they are then not
+  held, or it would be rastered at once, which reads the whole palette).
+- So that areas can be rastered one by one, held areas never overlap and
+  none samples another: before an area starts a queue, the areas that meet
+  it or sample it are rastered.
+
+Rastered at once instead (after what it draws over and what it reads has
+been rastered), with the cause counted (`SoftGpuDeferredStats.now`):
+
+- it samples a texture bank (`SoftGpu_Bank`) or the texture pack's shadow
+  (`TextureDump_Prepare` said 1) and that source's frozen copy could not be
+  made: no memory for it, or the clock's tick is running ("Banks and the
+  pack's shadow" below: otherwise it is held);
+- the texels it samples or its palette lie in a held area or in its own;
+- its area's provenance tags or shadow cells are not all clear
+  (`TextureDump_Clean`, checked again whenever `TextureDump_TouchCount`
+  moves), so drawing would clear some;
+- it is the life-point panel's page while the opponent's name is drawn over
+  it at 1x (`SoftGpu_PanelName`, which the host answers as the panel comes);
+- a loaded code mod bound `SoftGpu_Vram` or `SoftGpu_StateData`
+  (`Mods_VramUsers` counts it in `Mods_Lookup`, which `resolve` and
+  `host->symbol` both use, and any object the system's loader loaded,
+  whose bindings are not seen; never down again, as code stays linked).
+  The software GPU is told as each binding is made (`Mods_VramUsersChanged`,
+  which the first `ResetGraph` points at `SoftGpu_SetModVramUsers`, telling
+  it of the bindings made before; `flush_drawing` tells it again), so what
+  is held is rastered before the mod can keep VRAM's pointer or call
+  `SoftGpu_Gp0` itself; told only at the next non-empty flush, it could see
+  held or poisoned words until then (`pc_mods` checks the call). The hook
+  is not lent to mods, but only at build time: `NOT_LENT_TO_MODS`
+  (`tools/pc/build_config.py`) keeps it out of the export table (the 32-bit
+  table has no `Mods_` names at all; the arm64 one would have lent this one),
+  and the official mod build (`build_mod_arm64.py`) rejects an import that
+  `exports.txt` lacks. Nothing checks at run time: a macOS dylib built by
+  hand could still bind it, as it could `SoftGpu_HoldClock` and
+  `SoftGpu_SetDeferred` already, and a mod that set it would keep the
+  software GPU from hearing of its VRAM binding;
+- a scaled picture is drawn here (the software picture at 2x and above),
+  or a recorder draws it at 2x and above that keeps no copy of VRAM the
+  patches can reach (`patch` NULL, or its copy not taken yet since it was
+  set: below), or the switch is AUTO below 2x;
+- (these two are not counted: while either holds, `holding()` is false and
+  a batch neither holds the clock nor calls `hold`, so then drawing costs
+  and times what it does with the switch off;)
+- the area has a widescreen target the software GPU rasters (its second
+  pass is not held; with a recorder at 2x and above the recorder draws the
+  targets, and the area holds as any other);
+- an area's queue passed 4M words, or memory ran out;
+- a primitive was rastered at once into its area, for one of the reasons
+  above but the last two, since the area's last whole clear: until the
+  next, the area holds nothing (`given_up`). When banks and the shadow went
+  at once, a duel frame with a texture pack or a mod's bank could not be
+  held whole, and holding the rest only to raster it at the next such
+  primitive cost 20% more raster time than not holding at all (the copies,
+  and the palette scan of `texture_rects`).
+- the area met the panel, or a bank or the shadow with no frozen copy made
+  for it, in its last cycle (clear to clear; the game's second clear
+  right after the first ends none): it is still given up after that clear
+  (`again`), until a cycle that meets none, after which it holds again.
+  When banks and the shadow went at once, a duel frame with the pack and
+  the mods met one nearly every time (about 14 primitives in), so with
+  `given_up` alone each held those 14 only to raster them at the first such
+  primitive: 4% more raster time on the duel field than not holding
+  (measured below). A cycle given up for the other reasons (a texture in
+  held work, tags) is not carried over.
+
+The rules that need no rectangles (the area's size, `holding()`, the
+panel, given up) come first; a polygon's span
+(`polygon_uv`), `texture_rects` and its palette scan are taken only for a
+primitive that passes them (or, rastered at once while work is held, for
+the texels it reads), so none of them costs anything with the switch off
+or in an area given up. That the switch off costs nothing is measured, not
+only read from the code (below). A bank's or the shadow's frozen copy is
+made last, for a primitive every other rule has let hold, so one rastered
+at once never allocates a copy it would not read.
+
+The game clock's tick (`MEMORIES_CLOCK=interrupt`) is held off, not let in:
+`SoftGpu_HoldClock`, which `platform_common.c` sets when it starts the
+interrupt clock (NULL with the cooperative clock, the default), blocks
+SIGALRM (on Windows, `Memories_SigProcMask`, which the clock thread obeys)
+through each `SoftGpu_Gp0` while work can be held (`holding()`: the switch
+on, no mod's VRAM, no software scaled picture, no recorder at 2x and above
+without its copy, not AUTO below 2x) or is
+held, through every load, store, move, fill and settle while anything is held, and through every
+change of `given_up` (a clear changes it with nothing held, and a fill from
+the tick in the middle of a removal would leave the count at -1 and the
+next addition writing outside it), and puts the mask back
+as it found it; `soft_gpu.c` counts the nesting, so only the outermost call
+blocks. A tick then never finds a queue half made or half rastered, or
+`gpu` swapped for a held primitive's state. Re-entering instead was turned
+down: a tick that settled in the middle of an append would leave the queue
+with entries of a frame already drawn. With deferral off nothing is held
+and the clock is never held; nor with it on while `holding()` is false
+(the cases above). At 2x and above the OpenGL picture also takes its copy
+with the tick held off (below).
+
+#### Banks and the pack's shadow (frozen copies)
+
+A primitive that samples a texture bank or the HD pack's shadow is held
+too. Their writers (the table above: the 3D Monsters mod and the port's own
+bank users through `SoftGpu_Bank`'s pointer, the pack's `paint`, transfers'
+`TextureDump_Loaded`/`Moved`/`Cleared`, the pack's unload) write unseen, at
+any time, and most write the same bytes again every frame, so neither a
+hook in each writer nor a write count can say when what a held primitive
+reads has changed. Instead each source (`frozen[0]` the shadow's cells,
+`frozen[b]` bank b) has a VRAM-shaped frozen copy, and held work reads
+only that:
+
+- a held entry records the bank it sampled as it came (0 for VRAM; a
+  sprite's comes from E1, which is not in `GpuState`) and whether it took
+  from the shadow; `settle_area` sets `texture_source` (and `set_page`
+  inside a replayed polygon) to the bank's copy, and the sampler's cells
+  (`Sampler.cells`) to the shadow's copy;
+- as a primitive that reads a source is held (`frozen_sync`, with the clock
+  held), the words it reads are compared with the copy: its texel
+  rectangle (`texel_rect`, wrapping past x 1023, the whole page on an axis
+  the window folds or that wraps), for a bank below 16 bits also its
+  palette row in the bank (16 or 256 words, wrapping), for the shadow the
+  four cells of each of those words. If no held area reads that source
+  they are just copied; if they are the same, nothing happens (a rewrite
+  of the same bytes is no change); if they changed, every held area that
+  reads the source (`HeldArea.sources`) is rastered first, from the copy
+  as it still is, counted as `why[WRITE]`, and then the copy takes them;
+- so the copy changes only while no held work reads it, and whatever
+  settles a held area, whenever (a reader, the tick, a state, a scale, the
+  OpenGL replay's lookups), it reads what its primitives read as they
+  came. Nothing in the writers changes, and nothing a mod does through its
+  bank pointer can break it;
+- a bank's rectangles found or made the same are remembered for the rest
+  of the `SoftGpu_Gp0` batch (`verified`, 16 of them), and one within them
+  is not compared again. A duel frame is one batch, and the 3D Monsters
+  model reads the same 8-bit page (128x256 words) and palette rows from its
+  bank in hundreds of polygons: compared each time, that was 3.5 MB a frame
+  and made the duel field with every mod 28% slower than not holding. It is
+  exact because nothing writes a bank inside a batch: the writers are the
+  game's and mods' code, which runs between batches; the clock's tick is
+  held off through any batch that can hold; and what a batch calls back
+  (the recorder, the pack's and the dump's hooks) writes no bank. The
+  panel's name (at 1x) forgets what was remembered, as the host may answer
+  it through code that writes a bank (a fixed case: its callback changes
+  the texels a held sprite read, and a second sprite in the same batch
+  must draw the new ones). It is forgotten too whenever a copy is made,
+  freed or poisoned. The shadow is not remembered: the pack's prepare
+  paints it inside the batch;
+- a bank's primitive reads no VRAM word (its palette is the bank's), so
+  VRAM's rules (`texture_rects`, the held-area meet, `add_sampled`, the
+  immediate path's `before_read`) are not applied to it: a bank's texture
+  coordinates often lie inside a drawing area. A shadow primitive keeps
+  all of them (it reads the word's semi-transparency bit, and the word
+  itself where no cell replaces it) besides its cells;
+- the copies (a bank 1 MB, the shadow 4 MB) are made in `hold` the first
+  time a primitive that reads the source is held, never in the clock's
+  tick: with `MEMORIES_CLOCK=interrupt` a `LoadImage` from the game's
+  interrupt code flushes the pending batch there (`flush_drawing`), inside
+  the SIGALRM handler (on Windows, the redirected main thread), where
+  nothing may be allocated. `platform_common.c` counts `on_tick`'s run of
+  the interrupt code and lends it as `SoftGpu_InTick`, set with
+  `SoftGpu_HoldClock` and, like it, not lent to mods. In the tick, or with
+  no memory, the primitive goes at once (`NOW_BANK`, `NOW_SHADOW`) and
+  `again` applies; a primitive whose copy exists holds from the tick too.
+  A settle, the tick's too, only reads the copies. They are freed when the
+  switch goes off. What `hold` still allocates in such a tick is the
+  queues' own growth, as before banks were held: `grow`'s reallocs of an
+  area's words, entries and states when they need more room, and with
+  poison the area's `before` copy in `held_area`. Where the tick is a
+  signal handler (Linux, macOS) that is a realloc inside it, which
+  deadlocks if the tick came while the main thread was inside malloc; on
+  Windows the tick never interrupts the C runtime, so it cannot come there. Only the interrupt clock (not
+  the default, and not in the 64-bit Windows build) and a tick-level
+  `LoadImage` flushing a batch that holds reach it. With poison, a copy is magenta when
+  it is made (or the poison switched on) wherever it has not taken words
+  yet, so a replay that read what was never frozen would show. Once only:
+  refilled each time no held work read it, every rectangle not compared
+  since would differ at the next hold and settle the readers, and a poison
+  run held far less long than AUTO (the first duel at 2x with the pack:
+  183688 rastered against 27160);
+- nothing new is lent to mods and no shared struct grows
+  (`SoftGpuDeferredStats` counts a change as `why[WRITE]`).
+
+Measured (Windows, headless, internal 2x with the OpenGL picture, the HD
+pack, HD text, a translation and every code mod in `mods/`; CPU raster
+time a frame = draws plus settles outside them, each frame's best of 3
+interleaved runs; a scratch build, not in the tree; the PC was in use, the
+off runs' A/A spread is given):
+
+| Scenario | Off | AUTO | A/A |
+|---|---|---|---|
+| Duel field | 1.68 ms | 0.40 ms (-76%) | -11% |
+| 3D battle | 2.81 ms | 0.86 ms (-69%) | +1% |
+| Menus | 1.42 ms | 0.12 ms (-91%) | +9% |
+| All | 2.05 ms | 0.52 ms (-75%) | -5% |
+
+Measured again after the copies were made only for what holds and never
+in the tick (the same load and method), at 2x and at internal 4x:
+
+| Scenario | 2x off | 2x AUTO | 2x A/A | 4x off | 4x AUTO | 4x A/A |
+|---|---|---|---|---|---|---|
+| Duel field | 1.35 ms | 0.32 ms (-77%) | -15% | 1.27 ms | 0.31 ms (-76%) | -5% |
+| 3D battle | 2.28 ms | 0.67 ms (-70%) | -21% | 2.09 ms | 0.67 ms (-68%) | +1% |
+| Menus | 0.87 ms | 0.09 ms (-90%) | +31% | 0.83 ms | 0.10 ms (-88%) | -22% |
+| All | 1.62 ms | 0.40 ms (-75%) | -14% | 1.50 ms | 0.40 ms (-74%) | -3% |
+
+The software GPU rasters VRAM at the console's size whatever the internal
+scale (the OpenGL picture draws the scaled one), so 4x saves what 2x does.
+
+Before this, AUTO held nothing on the duel field with that load (0 held
+a frame, the same raster time as off); now 423 primitives a frame are held
+and 98% of field frames hold all their full-screen work. Without the
+batch's remembered bank rectangles the field was 28% slower than off. The
+copies cost about 15-30 MB (the game's private memory in a full duel,
+AUTO against off).
+
+#### Writes into what held work samples (undo logs)
+
+Some 3D battles animate their background with a `MoveImage` outside any
+draw batch every frame (`func_8004E9A0`, switching on byte 0xA0 of the
+battle record `D_80091008[D_800F5678[0] * 0xB2]`): kind 1, the Normal
+terrain's (where a duel starts: all 39 opponents of Debug > Jump to's
+duels do; a field card changes it), moves one
+of three 16x64 strips to 704,448; kind 4, the Sea's (the Umi card), 32x24
+words to 544,360. Three frames in four the words are the same (the
+`write_same` check above); every fourth they change, and the texels belong
+to what both held buffers sample, so that one move rastered both: whole
+frames of primitives that their clears would have dropped two frames
+later, about 80% of the CPU raster left in those battles.
+
+Such a write now keeps the old words instead (`undo_save`): a load, a move
+or a fill that would change texels a held area samples saves the words it
+overwrites there, cut to the area's sampled rectangles (pieces that do not
+wrap), at the end of that area's log, oldest first, and the area stays
+held. Both areas sample the strip, so each saves its own copy.
+
+- At the area's settle (`settle_area`) each entry's words are swapped
+  with VRAM's, last entry first, so every texel holds the words it had
+  before the first saved write to it; the queue is rastered; then every
+  entry is swapped back, first entry first. A swap is its own inverse, so
+  VRAM and the saved words come back exactly, however the entries overlap
+  (a texel written twice, three loads of the same words). The entries are
+  sampled texels, which lie outside every held area, so the swaps touch
+  neither the area being rastered nor the other one, and nothing else
+  reads VRAM in between: the clock is held, a replay calls nobody back,
+  and a patch for the OpenGL copy is made from the area's own words, which
+  the replay drew from the words swapped in.
+- What makes that the words the held work sampled as it came: every
+  other writer of those texels still rasters the area first (a primitive
+  rastered at once, a write with no room in the log, a write while the
+  area keeps no rectangles, `sampled_all`), and a primitive held into the
+  area after a write that samples any texel the log saved
+  (`undo_meets`) rasters the area first too (counted as `why[WRITE]`): it
+  needs the new words, the held work the old. A primitive held after the
+  write that reads only other texels needs nothing: whatever is written
+  there after it is saved in turn.
+- Outside a settle VRAM holds the new words, as it would rastered at once:
+  readers of all of it (a state, `SoftGpu_Vram`, the frame hash, a dump)
+  settle first, which swaps and swaps back, and `SoftGpu_VramRaw`'s readers
+  see the words as written. A settle, a drop by a clear (the common path:
+  the log goes with the area), a reset and the switch forget the log.
+- Bounded: 32 entries and 64K words (128 KB) an area. Past either the
+  write rasters the area, as before. The buffers are made as the switch
+  goes on (`SoftGpu_SetDeferred`, the main thread) and freed when it goes
+  off with the clock held from the settle to the last free (a tick landing
+  between them could hold a primitive or save a write into a buffer about
+  to be freed), never where a write is saved: a `LoadImage` from the clock's tick
+  saves into the buffer already there, and without one (no memory) the
+  write rasters as before. Banks and the shadow's cells are not VRAM and
+  keep their frozen copies; a shadow primitive's words are saved like any
+  other, its cells come from the frozen copy at the settle.
+- `SoftGpu_UndoSaves` counts the writes saved (one an area a write),
+  apart from `SoftGpuDeferredStats`, which does not grow; it is not lent to
+  mods (`NOT_LENT_TO_MODS`). The frame trace's deferred line prints it.
+  With `MEMORIES_DEFERRED_RASTER=0` nothing is held, nothing saved and no
+  buffer made.
+
+Measured (Windows, headless, the OpenGL picture, the HD pack, HD text, a
+translation and every code mod in `mods/`; CPU raster time a 3D battle
+frame, the game's mode 1 = draws plus settles outside them, each frame's
+best of 3 interleaved runs; four Square battles against Simon Muran, on
+the Normal terrain and with Umi played first; a scratch build, not in the
+tree; the PC was in use):
+
+| Battles | Scale | Off | Before (the frozen copies) | Undo logs |
+|---|---|---|---|---|
+| Normal (kind 1) | 2x | 1.94 ms | 1.08 ms | 0.16 ms (-86%) |
+| Sea (kind 4) | 2x | 2.00 ms | 0.94 ms | 0.17 ms (-82%) |
+| Normal (kind 1) | 4x | 1.91 ms | 1.05 ms | 0.15 ms (-85%) |
+| Sea (kind 4) | 4x | 1.98 ms | 0.92 ms | 0.17 ms (-82%) |
+
+Per battle frame, before and after: settles by a write 0.49 and 0.40 ->
+0, patches to the OpenGL copy 0.24 and 0.20 -> 0, and held work dropped
+by its clear half of it (325 of 650 primitives, 372 of 626) -> all of it;
+0.49 and 0.39 undo saves. What is left is the primitives' front end and
+`hold`'s bookkeeping, at or below the 0.26 ms the investigation measured
+by skipping the settle outright. The other terrains' records (Forest,
+which the full duel plays, kind 6; Wasteland 3; Mountain 5; Sogen 0;
+Yami 2) move nothing, and their battles gain nothing.
+
+Checks and tools:
+
+- `pc_soft_gpu_deferred` (`tests/pc/soft_gpu_deferred_test.c`): 600
+  random frames (one in five busy, a few hundred primitives; three in four
+  calm, sampling and writing only right of the buffers, a page or 8-bit
+  palette that would wrap past x 1023 into the first buffer's columns
+  taken from rows below them), three seeds, played immediate, deferred and deferred with
+  poison; two 320x240 areas cleared in turn (now and then one at 0,256),
+  polygons, sprites and lines sampling VRAM pages, the other area, a bank
+  and the "pack's" pages, between loads, moves (the 2x1 self-move too),
+  fills, stores, the same texels uploaded again (one word changed now and
+  then, under any mask state), settles, tags and shadow cells painted,
+  save states, a mod
+  binding VRAM and a scale change; a `TextureDump_Prepare` that loads and
+  stores in the middle of a batch, as the tick can. Every store, settled
+  rectangle, state, a present of the area just drawn (one frame in four)
+  and the final VRAM, tags, shadow and drawing state must match, the clock
+  hook must be called balanced and never nested, nothing may be held while
+  the mod binds VRAM, and each immediate cause but the panel's,
+  `OTHER`'s, `BANK`'s and `SHADOW`'s must have occurred (the last two must
+  not: their copies are always made here; a fixed case where the
+  allocator is wrapped makes them fail). Calm frames sample bank 3 and the
+  shadow's page too, polygons fade, E1 words name bank 3, and bank 3's
+  texels and palette rows and the shadow's cells are written between
+  batches, and the shadow's also by the prepare stand-in inside a batch (as
+  the pack paints), the same words mostly and changed now and then; bank
+  primitives' pages (calm frames' too) and the bank's writes lie anywhere
+  in it, as they read no VRAM word. Fixed cases for the frozen copies: a sprite from
+  bank 3 (named by E1) and one from the shadow, held, then the same words
+  written again (nothing rastered, by the counters), changed (the held
+  ones rastered first), changed again; a polygon naming bank 17 with a
+  fade whose palette entry changes after it is held; 8-bit sprites whose
+  bank palette at x 960 wraps to x 36, changed between two; a bank's
+  texels at coordinates inside the drawing area (held, its pixels the
+  bank's, changed between two sprites, as rastered at once); the panel's
+  name rewriting a bank's texels inside a batch between two held sprites
+  of another area (pixels as rastered at once); a bank's change read by
+  held work in both areas, both rastered first (the second area's pixels
+  the old words); at 2x, a bank
+  sprite held across a take, the bank changed, the patch made from the
+  copy and the other area reading it; the tick stand-in (`SoftGpu_InTick`)
+  flushing a bank and a shadow sprite, held from it while the copy exists
+  and rastered at once with nothing allocated when it would be made there;
+  and, with the allocator wrapped, no memory for a copy: rastered at once,
+  the area given up past the game's two clears, still with no copy made
+  for what goes at once, and held again after the next. `OTHER` has two fixed cases of its own:
+  widescreen on at 1x (a sprite and a quad into a full-screen area are
+  rastered at once, VRAM and the widened picture equal the immediate run's,
+  and with widescreen off the same two are held) and 2.2 million two-word
+  dots, which pass the 4M-word queue limit once (the first dot is in VRAM
+  before any settle, the end equals the immediate run's); they fail with
+  the `SoftGpu_WideMargin` arm of `hold` or the re-settle at the limit
+  taken out. A fixed case checks that with a mod's VRAM
+  or at 2x a batch holds nothing, counts nothing and never holds the clock,
+  and the `again` case that a clear of an area given up, with nothing held,
+  holds the clock. Each of these taken out alone fails it:
+  the load's, the move destination's and the immediate primitive's settles,
+  the sampled-rectangle check, the snapshot of the state, the settle before
+  a new area, the drop only on a whole cover, the poison's restore, holding
+  bank primitives, clearing tags in a replay and the clean check (a fixed
+  case each: tags painted over held work, and tags painted in the area
+  before a primitive; the random frames alone catch neither), and a
+  sampled rectangle one word wide, without its palette or without a
+  sprite's wrap (a fixed case: a sprite past u 255 reading the other,
+  held, area), an upload taken as unchanged when it is not, or when it
+  sets the mask bit (a fixed case: zeros uploaded again under E6's mask
+  bit while a held sprite reads them; the random frames as they are now
+  do not meet it), a merged rectangle not grown (a fixed case: 60 sprites
+  reading 60 texels, the last one uploaded anew), two merged to make room
+  and not grown (a fixed case: 48 strip texels and one from the right half,
+  each strip texel uploaded anew in a run of its own), a rectangle taken as
+  within another when it is not, an 8-bit palette counted short or not
+  past VRAM's edge (a fixed case: index 140 of a palette at 896, read at
+  12,100 and uploaded anew), or a polygon's range short by a texel (a
+  fixed case: 900 mirrored quads, turned ones and slivers, every texel of their page
+  outside their range, and their greatest u's column and v's row, uploaded
+  anew while they are held), or the settle before a new area (a fixed
+  case: an area holds a sprite reading words of the other area, which then
+  starts holding over them with no clear first and is settled first; the
+  random frames clear first, which settles the reader, so only this case
+  catches it). A fixed case checks `again`: an area that met the panel
+  holds nothing after its next clear (made twice), nor after the one after
+  a cycle with the panel, and holds again after a cycle without, or after
+  one given up for its own texture (a bank before banks were held). Calm frames come four or five at a time
+  (two cycles of each area or so), or with `again` too few held areas
+  would be dropped for the test's own check; four or five so that a busy
+  stretch starts on either area, and the test requires that each area's
+  held work was still held when a busy frame's load, move, fill, store,
+  settle, tags or state came (`SoftGpuDeferredStats.queued` says what each
+  queue holds). Before, the stretches came four at a time and so always
+  began on the first area, and calm frames' textures past x 1023 and 8-bit
+  palettes wrapped into it and gave it up every cycle: the first area held
+  no calm queue while a busy frame ran, which is where the x wrap, the
+  8-bit palettes at x 768 on and the 2x1 self-move land; held primitives
+  rose from 15-18 thousand a seed to 24-29 thousand. (Not
+  checking a primitive's texture against its own area is not caught, and
+  needs not be: the queue rasters in order, so a held primitive that reads
+  its own area reads what the ones before it drew.) Of the 27 removals a
+  scratch mutation script (not in the repo) makes, on this test: 15 fail
+  the random frames' equality (two of them, holding bank primitives and
+  the clean check, fail their cause counts first, and the equality
+  without those); 10 only a fixed case (the settle before a new area,
+  `again` three ways, the batch's clock gate, the clock around a clear of
+  `given_up`, forgetting `given_up` at a state load, clearing tags in a
+  replay, the mask bit's upload, an 8-bit palette counted only to VRAM's
+  edge); one, `queued` left empty, only the count of held work busy frames
+  met; and one, the own-area check above, nothing.
+- The undo logs (same test): the random frames move a battle background's
+  strip over the same 16x64 texels after each frame (now and then twice,
+  at another place), and must have saved more writes than frames and still
+  settled some by a write. Thirty-seven fixed cases (`soft_gpu_deferred_test
+  fixed` runs only them), each played at once, kept back and with poison,
+  all of VRAM and every store compared, and each checking its undo saves and
+  settles by a write (the later ones also the settles by a slot given up, a
+  primitive at once and all of VRAM): one load; three loads of
+  the same texels with three different words; a load, a move and a fill
+  over parts of each other, then loads under the mask; a load then the
+  clear (a sprite after the clear reads the new words); sprites held after
+  a load, one reading other texels (held with the log) and one reading
+  saved ones (the area rastered first); a load and a move from the tick
+  stand-in, nothing allocated; a full log by entries (the 33rd write) and by
+  words; `SoftGpu_VramRaw` (the new words), a state and `SoftGpu_Vram` with
+  a log outstanding; the shadow's sprite with its cells repainted and with
+  them the same; both areas saving the same write; a bank's sprite (nothing
+  saved); a 4-bit palette entry; 49 wrapping texel rectangles
+  (`sampled_all`: the write rasters); a write wider than what is sampled
+  (only that saved); writes wrapping past x 1023 and y 511 (a load, a fill
+  and a move, each in two pieces); a textured polygon reading saved texels;
+  partly overlapping sampled rectangles and writes whose pieces overlap; a
+  write in two pieces whose second does not fit; an 8-bit palette reaching
+  past x 1023; a texture window; one write that settles the other area while
+  this one saves, and one with the other's log full; a primitive rastered
+  at once over saved texels; a slot given up with a log; moves whose source
+  and destination overlap, and one from saved texels; each switch with a log
+  outstanding (copy reach, a mod's VRAM, `SetDeferred` on to on and on to off,
+  the scale, a reset); the queue at `HELD_WORDS_MAX` with a log outstanding
+  (two poly-lines of 3.5M and 0.7M words); and a tick landing as
+  `SetDeferred` settles. Two copy cases at 2x make the patch after a held
+  sprite's replay with the words swapped in, read back through the model
+  copy, at copy reach 0 and 1. A scratch script (not in the repo) makes 25
+  mutations: 20 of the undo code (the swap orders, no swap in or back, the
+  oldest entry skipped, no settle first, the settle first on one entry,
+  without the palette or on the other area, the log kept across a clear or
+  reset for both areas, one sampled rectangle, `sampled_all` unchecked, the
+  duplicate check taken as meeting, a full log taking the write, the caps
+  off by one or ignored, the buffer made in the tick, a wrapped piece one
+  word short, the rows not cut), the review's three (a wrapped piece
+  unsaved, the settle-first check skipped for polygons, the duplicate check
+  dropping any piece that meets one, which is the partial-meeting mutation
+  again) and the two clock holds (`SetDeferred`, the counter's read): all 25
+  fail the fixed cases alone, none needs the random frames.
+- The same test's copy runs (2x): two seeds of the random frames at 2x
+  with a model of the OpenGL picture's recorder and copy of VRAM (loads,
+  moves and fills cut at VRAM's edges as `gl_picture.c` cuts them,
+  primitives that only sample), replayed at the end of three frames in
+  four, with settles of its own in the middle of a replay (the host
+  lookups), widescreen on two frames in three, picture-only frames and
+  palettes, the scale to 4x and back; played off, AUTO and AUTO with
+  poison. Every word of the copy a textured primitive or a move reads in
+  the drawing areas, and everything the 1x runs compare, must match, and
+  held work must have outlived takes of the copy and made patches (about
+  150 areas and 100 patches a seed). Fixed cases: a take between two
+  sprites at one place (the patch is the first: rastered only up to the
+  take), a fill that covers an area only by wrapping past x 1023, a
+  replay's own settle after its last draw (its patch must not come back),
+  a picture-only sprite reading held work the copy missed, a frame and a
+  palette made picture-only while work is held, and what lets work be held
+  (AUTO at 1x, a recorder without `patch`, one before its first take,
+  widescreen). Each of these taken out alone fails it (a scratch mutation
+  script, not in the repo, PR 3's list): the patch, rastering only up to
+  the take, the take's marks, forgetting the patches at a take, the
+  wrapped fill, `picture_only_reads` (both callers, and each), the
+  picture-only checks while replaying (both, and each), `copy_on()` in
+  `holding()` (refused, or unconditional), AUTO at 1x, the widescreen
+  refusal, forgetting the copy at a new recorder, and `patch` in
+  `copy_on()`.
+- `MEMORIES_DEFERRED_POISON=1`: an area's words become magenta (0x7c1f) as
+  its queue begins, and come back (then the queue is rastered) at the
+  settle. A reader that does not settle sees magenta; frame hashes and
+  dumps settle all of VRAM and cannot catch one. Debug only.
+- `MEMORIES_TRACE=frames` logs, beside `draws:`, a `deferred:` line per 120
+  DrawOTags: primitives held, dropped, rastered and rastered at once, areas
+  cleared and settled, and the settles' time, in the draws (a batch's) and
+  outside them (a reader's).
+
+- `MEMORIES_FRAME_HASHES_EVERY=<n>` hashes every n-th frame only. Every
+  hash (and every checkpoint a recording writes, one a frame) settles all
+  of VRAM, so a run hashed every frame never drops anything; a sparse one
+  does, and still sees in its hashes what a wrong drop or a late raster
+  left.
+
+The gate (a scratch script, not in the repo): every replay, headless at
+1x on this Windows PC, played by one build five ways: with the switch off
+and on while recording (a checkpoint a frame) with per-frame hashes, and
+off, on and on with poison without recording, hashed every 7th frame. Each
+run's checkpoints and hashes against those of the run with it off, never
+against the stored ones. On the Windows build of this change, all 16 replays
+(the three scripted state loads included) matched in all four comparisons;
+hashed every 7th frame, the 13 recorded ones kept back 0.06-5.6 million
+primitives each and dropped 68-71% of them (full duel: 3.4 of 4.8
+million; at most 6 frames in 7 can drop), so the drops and the late
+rasters were in what was hashed. (The scripted ones' logs are not
+collected; their hashes matched.) Without `again` the replays with a
+mod's bank held more only to raster it (3D Monsters 0.83 million instead
+of 0.57, the x64 data mods 0.12 instead of 0.06, dropping as many).
+
+The same with the target load (the HD pack, HD text and a scratch folder of
+mods, a translation and every code mod among them), on a full duel's
+session hashed every 7th frame: with it off twice, on, and on with poison,
+the 2114 hashes were the same in all four (held 3.4 million primitives,
+dropped 2.4 million; with `again`). A run on the interrupt clock
+(`MEMORIES_CLOCK=interrupt`, with poison) finished the menus session with
+work held and dropped (0.86 million held); its hashes cannot be compared.
+
+Measured headless at 1x, on this Windows PC only (scratch scripts, not in
+the repo, and a scratch build with a per-frame log keyed by the game's
+main mode, as step A's;
+sessions: Blue-Eyes 3D battles, full duel, menus, first duel; no
+recording, hashes or shots, which would settle), the same frames with the
+switch off and on, each session three times off and three times on,
+interleaved, on this Windows PC while it was in use. "Dropped" is the
+share of areas whose held work ended dropped, never rastered, out of all
+that held any (one run); raster time is the draws (SoftGpu_Gp0) with it
+off against the draws plus settles outside them with it on, per frame,
+each frame's least of its three runs (the PC's own spikes, up to 80 ms a
+frame, otherwise decide a few per cent either way: by their means two
+runs with the switch off differed by up to 10% on the duel field, and by
+far more on the campaign's few frames):
+
+| Scenario | Bare: dropped | Bare: raster off -> on | With pack and mods: dropped | Pack and mods: raster off -> on |
+|---|---|---|---|---|
+| Duel field | 99.5% | 0.89 -> 0.05 ms (-95%) | 53 of 73 areas | 1.10 -> 1.10 ms (-0.5%) |
+| 3D battle | 73.8% | 1.75 -> 0.59 ms (-66%) | 73.7% | 1.83 -> 0.60 ms (-67%) |
+| Menus | 99.1% | 0.71 -> 0.05 ms (-94%) | 99.5% | 0.77 -> 0.58 ms (-25%) |
+| Campaign | 99.8% | 1.17 -> 0.03 ms (-97%) | 98.3% | 1.25 -> 0.27 ms (-78%) |
+| All | 91.4% | 1.16 -> 0.21 ms (-82%) | 80.4% | 1.29 -> 0.77 ms (-41%) |
+
+The build before (no `again`, every primitive's rectangles taken first),
+measured the same way: pack and mods, duel field 1.14 -> 1.18 ms (+4.2%), 3D battle -67%,
+menus -27%, campaign -80%, all -39%; bare as above. The duel field then
+held about 14 primitives a frame and rastered them at its first bank or
+shadow primitive, nearly every frame (0.3% of its areas dropped); now it
+holds in 73 cycles of 17463 frames, and its time with the switch on is
+its time with it off. Menus and the campaign drop as much work as before
+(18.3 thousand and 432 thousand primitives) and hold far less in vain.
+
+With the switch off (`MEMORIES_DEFERRED_RASTER` unset), measured on
+`59ad1683e1` against the change it builds on (`07623c60e4`, settling), headless at 1x on this
+Windows PC only: three interleaved runs of each build, the duel field and
+the 3D battle, bare and with the pack and the mods. The draws'
+(`SoftGpu_Gp0`) time per frame differs by -4.2% to +1.5% between the two
+builds, within the noise (two runs of the same build differ by up to
+5% either way), and the frame hashes of five runs (about 40 thousand
+frames) are identical between them. The off path has changed since only
+where it tests `holding()` instead of the switch, in a clear that
+looks at `given_up` only when something is in it (never, off), in the
+`forget_given_up()` calls (a reset, a state load, a new scale, a new
+recorder, the switch, a mod's first VRAM binding), and in the per-binding
+hook call (`Mods_VramUsersChanged`): the last two return at once with the
+switch off, and none of the changes was measured on its own.
+
+- Bare, what still rasters is the 3D battle's palette move
+  (`func_8004E9A0.c`), which writes texels its held model samples every
+  frame (26% of its areas; step A's "+4", copying the old texels, would
+  keep them), and a few reads.
+- With the pack and the mods a duel frame always has primitives that
+  sample the pack's shadow or a mod's bank (4.3 million bank and 0.8
+  million shadow primitives over 17463 frames), so nearly nothing can be
+  dropped; `given_up` and `again` make it cost what not holding costs
+  (without `given_up` it cost 20% more, with it alone 4%). No loaded mod
+  bound `SoftGpu_Vram` or `SoftGpu_StateData` (the build measured counted
+  such primitives as `OTHER`: there were none). Menus
+  sample the shadow too; the 3D battle samples neither, and saves as much
+  as bare.
+- This is the headless share, which stands in for the OpenGL picture at 2x
+  and above, where nothing shows VRAM. A window at 1x presents (and so
+  settles) the buffer just drawn every frame and saves nothing.
+
+#### At 2x and above with the OpenGL picture
+
+There the CPU's raster at 1x is drawn only for what reads VRAM back (the
+picture is the GPU's), which is why AUTO holds there and only there. What
+it takes:
+
+- The OpenGL copy of VRAM. `gl_picture.c` draws its primitives into the
+  scaled picture only; its copy of VRAM (`vram_texture`, which they sample
+  and `apply_move` copies inside) is VRAM taken whole and raw after each
+  replay (`upload_vram`), then changed by the record's loads, moves and
+  fills. So it misses what is held when it is taken. `upload_vram` calls
+  `SoftGpu_CopyTaken` right after it reads VRAM, which notes for each held
+  area how many primitives it held then (`HeldArea.copied`). When such an
+  area is settled, those are rastered first and the area's words kept as a
+  patch (the area as the copy should have had it), then the rest. The
+  recorder takes the patches (`SoftGpu_CopyPatches`, its `patch` callback,
+  which writes the copy only, never the picture) at the start of its next
+  replay, before anything in the record, and at every `flush_runs`, before
+  it draws and before the transfer that flushes it, whether it drew
+  anything or not (the replay's own host lookups, `HdText_Hud` and the
+  others, settle too, also for a primitive that then draws nothing). Why
+  this is exact, and why not an `OP_LOAD` in the record: a
+  patch is the area as it was at the last take, which is what the copy
+  holds with the switch off from the replay's start until the first write
+  into the area in the record; and every write or read of the area in the
+  record has a CPU counterpart (a load, move, fill or primitive) that
+  settles it first (or drops it, for a whole clear), so the patch exists
+  before the replay reaches it, and an area is patched at most once a take
+  (its next queue starts after it). In the record, a patch would land
+  after its reader: `SoftGpu_Gp0` records a batch whole before rastering
+  it, and loads, moves and fills are recorded before they settle. A
+  patch the recorder has not taken when it takes the copy again is
+  forgotten (the copy then has those words, rastered further). The tick is
+  held off from the copy's read to `SoftGpu_CopyTaken`. A settle can come
+  from the tick (its LoadImage, StoreImage, MoveImage or ClearImage), so a
+  patch is made without allocating: the patches share one buffer of VRAM's
+  size, made on the main thread at the recorder's first take, when nothing
+  can be held yet; it is always enough (the areas held at a take never
+  overlap and lie in VRAM, one patch an area), and without it no copy is
+  kept, so nothing is held. `tools/pc/check_vram_readers.py` checks the
+  calls' places in `upload_vram`, `GlPicture_Replay` and `flush_runs`
+  (`COPY_KEEPING`).
+- The clock and the record: while work can be held or is, a transfer from
+  outside a batch (`SoftGpu_Load`, `Move`, `Fill`) and a batch
+  (`SoftGpu_Gp0`) hold the tick off from their record to the end of the
+  transfer, so record and transfer are one. Otherwise a tick in between
+  records its own transfer after this one but makes it first; with held
+  work that could drop an area the copy missed (a tick's clear) before a
+  move out of it that the record still replays first, from the copy's
+  stale words. With nothing held and nothing holdable the path is as
+  before (a tick there reorders both alike).
+- Only a recorder with `patch` that has taken its copy since it was set,
+  naming itself (`SoftGpu_CopyTaken(&recorder)`), lets work be held
+  (`copy_on()`); so a test's recorder, a mod's or the OpenGL picture
+  before its first replay hold nothing. `SoftGpu_SetRecorder` is lent to
+  mods, and a mod's recorder, made with an older header, ends before
+  `patch`: it is never read that far (`copy_on()` checks `copy_kept`
+  first, and only the recorder that names itself is marked;
+  `SoftGpu_CopyTaken`, `SoftGpu_CopyPatches` and `SoftGpu_SetCopyReach`
+  are not lent), and a translated build resolves a recorder only as far
+  as `capture`. A new recorder or a new scale forgets the copy and its
+  patches (`forget_copy`): nothing is held until the copy is taken again.
+- A fill that covers a held area only by wrapping past VRAM's edge settles
+  it instead of dropping it while the copy misses it (`fill_reaches`):
+  `apply_fill` cuts a fill at the edge, so the copy keeps the old words
+  there.
+- Picture-only primitives (`SoftGpu_PictureOnlyClut`,
+  `SoftGpu_PictureOnlyFrame`) are drawn by the recorder alone and never
+  held; what they sample is settled as they come (`picture_only_reads`),
+  so the copy gets it. A held primitive was not picture-only as it came,
+  so it is rastered whatever the two say when it is settled (the checks
+  are false while replaying).
+- Widescreen: with a recorder at 2x and above the recorder draws the
+  targets and the software GPU's are neither rastered nor shown
+  (`SoftGpu_WideFrame` settles nothing then), so an area with a target
+  holds as any other; `wt->drawn` is counted as a primitive comes.
+- PGXP is the recorder's alone (the raster never reads `precise`); a
+  capture settles its source as it comes; the life-point panel's name is a
+  1x matter (`panel_page`); a new scale or recorder, a state load and a
+  resync settle everything first. A lost OpenGL ES context
+  (`GlPicture_Lost`) keeps the recorder and asks for a resync, which
+  settles everything and takes the copy whole again.
+- The replay's host lookups (`HdText_*` in `gl_picture.c`) read VRAM at
+  replay time and settle what they read, which rasters a held area they
+  cross for nothing but correctness.
+- Reads the OpenGL pass makes beyond the texels the coordinates span, so
+  beyond what the raster settles of a primitive (`texture_rects`):
+  - Texture xBR (`texture_xbr`) does not clamp its centre texel `e` to the
+    primitive's `bounds` (clamping it changed xBR pictures), and clamps the
+    neighbours only to the span of `bounds` and `e`, so it reads as far as
+    `e` leaves `bounds`. Without anti-aliasing a fragment's centre lies in
+    the primitive, so its coordinates lie within the vertices'; `back`
+    moves them on by less than 2 texels and the 1/256 does not carry
+    `floor()` further: `e` is at most one texel past the last u and v,
+    never before the first. With anti-aliasing a pixel's centre can lie
+    outside the primitive and the corner step adds half a pixel, both as
+    many texels as a pixel spans: no bound short of the page, which
+    `texel_word` wraps. `gl_picture.c` tells the software GPU that reach at
+    each replay, before the patches (`SoftGpu_SetCopyReach`: 0 with xBR
+    off, 1 with it, `SOFT_GPU_REACH_PAGE` with xBR and anti-aliasing), and
+    `texel_rect` takes it in while the copy is kept: one more u and v, or
+    all of the page on an axis that would wrap. A change settles
+    everything (what is held was let hold under the old reach). With xBR
+    off (the default) nothing changes.
+  - HD text (flag 16) reads its palette at whatever index its atlas holds
+    under the pixel, 0 to 255, a neighbouring glyph's or label's too where
+    the pixel's centre lies past its own; the raster settled only the
+    entries the console's texels index (16 for a 4-bit glyph). Each HD
+    text primitive settles its palette row whole (`ink_palette`, 256
+    entries, wrapping as `word_at` does) as the replay gathers it, so
+    `flush_runs` hands the patch over before it draws (`HdText_Hud` and
+    `HdText_FieldWord` already settled theirs).
+
+The gate at 2x and 4x (scratch scripts, not in the repo; a scratch build
+with a window that is never shown and a per-frame hash of the scaled
+picture read back from the GPU, which settles nothing): one build, each
+scenario played three ways, `MEMORIES_DEFERRED_RASTER=0`, unset (AUTO) and
+unset with poison, with every frame presented (`fps` -1), no recording
+(its checkpoint a frame settles all of VRAM), and a picture and a VRAM hash
+every 30 VBlanks. Every frame's picture hash, every picture and every VRAM
+hash matched in all of them: menus, the story's first duel, a full duel
+(field and 3D battles) and a duel field with a state saved and loaded
+twice, each at 2x and 4x, bare and with the HD pack and HD text; the menus
+and the full duel at 2x with every mod of the target load (picture-only
+frames and palettes, banks); the menus and the first duel at 2x with
+texture xBR; widescreen (`aspect` 2, its widened picture hashed) on the
+full duel bare and the menus with the pack at 2x; the first duel with
+the scale changed from 2x to 4x in the middle (`MEMORIES_SCALE_AT`); the
+menus at 2x with the texture dump on (`MEMORIES_DUMP_TEXTURES`, its 2082
+files the same too).
+Each AUTO run held and dropped work and made patches (the
+full duel at 2x, bare: 4.8 million primitives held, 4.2 million dropped,
+1302 patches over 14677 frames; with the pack 3.5 million held, 3.0
+dropped, 757 patches). With poison on the interrupt clock
+(`MEMORIES_CLOCK=interrupt`) the menus and the full duel at 2x finished
+holding as much, and their pictures matched the default clock's. Found on
+the way, not the deferred raster's: the HD pack's automatic fast drawing
+(`fast_wanted`) turns on from frame times, so a slower run (one with the
+switch off at 4x) drew differently from frame 11642; the gate pins it
+off (`hd_fast` 0). With xBR and 4x anti-aliasing together two runs with
+the switch off differ from each other. At 1x the gate of "The deferred
+raster" (every replay, headless) also ran with the variable unset, which
+is AUTO and must hold nothing there: its checkpoints and every frame's
+hash matched the run with it off in all 16 replays, as did the runs with
+it on and with poison.
+
+After the review's fixes (the reach, the HD palette rows, the clock, the
+patches at every flush) the gate ran again on one scratch build of them:
+the menus, the first duel and the full duel at 2x and 4x, bare and with
+the pack; the full duel at 2x with the target load; texture xBR alone
+(no anti-aliasing) on the menus, the first duel and the full duel at 2x;
+and the interrupt clock with AUTO and with poison on the menus and the
+full duel at 2x and 4x, against the default clock's run with the switch
+off. Every frame's picture hash, every picture and every VRAM hash
+matched, and with xBR off the deferred raster's counts (held, dropped,
+rastered, settles by cause, patches) were the same as before the fixes
+to the primitive, so the measurements below still hold. The full duel's
+patches (1302 at 2x bare, 734 of them in its 3D battles) are the gate's
+own doing: its VRAM hash every 30 VBlanks settles everything. Played
+without those (the sessions' own pictures only), its battles make none,
+as nothing the game does there reaches held work. So a duel with 3D
+battles that do (Blue-Eyes White Dragon against Simon Muran, four
+attacks; the model's palette move every frame settles held work, 3053
+times) was played three ways at 2x bare without the periodic hashes:
+1527 patches inside its battles, and every frame's picture the same in
+all three (14100 frames). With xBR the full duel
+holds as much (4.71 against 4.77 million primitives) and drops less (3.87
+against 4.22 million): what xBR reads one texel further settles more.
+With xBR and 4x anti-aliasing (the whole page, AUTO only: that picture
+differs from run to run with the switch off too) it still holds 4.67
+million and drops 3.73. On
+the duel field with the pack or the target load nothing is held: the
+area is given up at 99.9% of the frames (152 and 330 primitives a frame
+rastered at once, no settles), not held and settled each frame.
+
+Measured on this Windows PC as at 1x (above: three interleaved runs a
+session with the switch off and AUTO, the per-frame least of the three,
+raster time the draws plus settles outside them), with the window never
+shown and every frame presented, on the gate's scratch build:
+
+| Scenario | 2x bare | 2x pack and mods | 4x bare | 4x pack and mods |
+|---|---|---|---|---|
+| Duel field | 0.94 -> 0.05 ms (-94%) | 1.16 -> 1.18 ms (+1%) | 0.93 -> 0.05 ms (-95%) | 1.15 -> 1.16 ms (+0.4%) |
+| 3D battle | 1.82 -> 0.61 ms (-67%) | 1.91 -> 0.63 ms (-67%) | 1.79 -> 0.60 ms (-67%) | 1.89 -> 0.61 ms (-68%) |
+| Menus | 0.74 -> 0.05 ms (-93%) | 0.80 -> 0.61 ms (-24%) | 0.73 -> 0.05 ms (-93%) | 0.80 -> 0.61 ms (-24%) |
+| All | 1.23 -> 0.25 ms (-80%) | 1.38 -> 0.86 ms (-38%) | 1.21 -> 0.24 ms (-80%) | 1.36 -> 0.85 ms (-38%) |
+
+Two runs with the switch off differed by 2-6% on the duel field (the 2x
+runs overlapped a long build here; the 4x pack runs were made again on a
+quieter PC). The duel field with the pack is the shadow's and the banks'
+(left, below): it holds as at 1x, given up nearly every frame.
+
+On the Samsung A22 (a debug APK of this branch, mods off, the game's own
+frame trace; at 4x three runs each way, interleaved, a 10 s duel-field
+window and two 8 s windows of 3D battles; at 2x two runs each way): on
+the duel field the raster (draws and settles outside them) went from 5.3
+to 0.44 ms a frame at 2x and 4x, and the game's work a frame from 6.7 to
+2.4 ms; the present grew from 5.6 to 7.1 ms (the replay from 2.5 to 3.6
+ms, with no patches there, so the same GPU work), so the two together
+went from 12.3 to 9.5 ms at a steady 60 frames a second. Why the present
+grew (simpleperf on a profileable build of the same APK, and per-thread
+scheduler counters): the replay, the present and the game's own code run
+the same instruction counts both ways but take 35-40% longer with AUTO,
+because with the raster gone the lighter game thread is kept on the
+phone's small Cortex-A55 cores (its run time on the big A75 cores falls
+from 50-57% to 8-10%, the small cluster at about 1.3 GHz). About 0.7 ms of
+the replay's 1.0 ms rise is that, measured; the other 0.35 ms is inferred
+from the thread's run-queue wait rising as much, not measured. AUTO's own
+new code (`SoftGpu_CopyTaken`, `SoftGpu_CopyPatches`, the upload's
+`sigprocmask` pair) costs about 0.02 ms a frame. The CPU time the threads used (`/proc`, 4x, three interleaved
+runs each way) says the same: the game's thread (which also replays)
+14.2 -> 11.7 ms a frame on the duel field, the whole app 22.9 -> 17.6. In
+3D battles little is saved: the raster went from 6.5 and 8.0 ms to 4.5
+and 5.5 (the background's palette move rasters what is held, settles
+caused by a write), the game's thread's CPU time 28.1 -> 27.0 and 44.9 ->
+41.5 ms a frame, the whole app's 42.6 -> 43.4 and 71.9 -> 66.8, at 29 and
+23 frames a second either way (the first battle runs at its own 30 a
+second, the second below it with the switch off too). The battles'
+frame rates differ by no more than runs with the switch off differ from
+each other: in new interleaved windows of the first battle, 26.98 off
+against 26.92 AUTO at 4x and 28.83 against 28.98 at 2x; the second
+battle's window was not run again. With the
+virtual clock (`MEMORIES_DETERMINISTIC=1`), three pictures of a duel taken
+over the control channel were the same with the switch off (twice), AUTO
+and AUTO with poison, at 2x and 4x, and at 2x with the OpenGL ES context
+lost and made again before them (`MEMORIES_TEST_GL_RESET`), off, AUTO
+and poison.
+
+What is left:
+
+- The pack's shadow and the banks: primitives sampling either are still
+  rastered at once, which in a duel with an HD pack is every frame (step A:
+  0.3% of duel frames skip), at 2x as at 1x. Both need a generation that
+  moves only when their bytes do.
+- Move hazards: the 3D battle's palette move (`func_8004E9A0.c`) writes
+  texels held work samples every frame, which rasters it; copying the old
+  texels instead is step A's "+4".
+- The queues are safe from the clock's tick (held off), not from another
+  thread: nothing but the game thread may call the software GPU.
+- The cost of holding where little is dropped (the copies, the palette
+  scan of an 8-bit palette at x 768 on) has been measured on this PC only;
+  on a phone `given_up` and `again` matter more, and the scan may want a
+  cache. `again` costs a cycle's drops where a bank or the shadow comes
+  in one frame and not the next (the first cycle without one is not held).
+- `given_up` is forgotten whenever the switch changes, at a reset
+  (`SoftGpu_Reset`), a state load or a new scale (`SoftGpu_PictureFromVram`),
+  a new recorder and a mod's first VRAM binding: what was given up belongs
+  to frames before them. It only decides what holding costs, never what is
+  drawn (a fixed case checks that the next primitive holds after a state
+  load and after a reset).
+- Mods: a mod that binds `SoftGpu_Vram` or `SoftGpu_StateData` turns
+  holding off for the rest of the run (`Mods_VramUsers` never goes down).
+
 ### OpenGL ES 3 (Android)
 
 On Android the picture pass runs on OpenGL ES 3.0 or later, so internal
@@ -2064,11 +4217,72 @@ ES 3 (or a failed context) gets the renderer SDL picks and the software
 picture, as before, and Video > HD text says "needs OpenGL ES 3".
 
 Limits on ES: internal resolution up to 4x (8x is refused: 128 MiB per
-picture texture), anti-aliasing up to 4 samples (8x is given as 4x). The
+picture texture; the menu does not list it, and a saved or scripted 8 falls
+back to 4x with the notice, "Internal 8x" above), anti-aliasing up to 4
+samples (8x is given as 4x). The
 GL version, renderer, GLSL version and any shader compile log go to
 standard error, which the app forwards to logcat (`adb logcat -s
 memories`: "OpenGL picture: OpenGL ES 3.2 ... on Adreno ..., OpenGL ES
 GLSL ES 3.20", then "OpenGL picture pass on").
+
+**Subtractive blending with framebuffer fetch (Mali).** A subtractive
+(mode 2) primitive is a run of its own, drawn twice (its opaque texels,
+then its semi-transparent ones with `GL_FUNC_REVERSE_SUBTRACT`), and the
+normal stretch after it is another run. A 3D battle's attack effect
+(about 31 frames) draws about 400 subtractive triangles a frame, one at a
+time between normal ones: one flush of about 890 runs and 1,360
+`glDrawArrays`, against 35 runs before the effect. On a Samsung Galaxy A22
+(Mali-G52, OpenGL ES 3.2) at 2x that flush took 42 ms of CPU a frame and
+about 180 ms on the effect's first frame, 27 to 44 VBlanks missed around
+it over the runs measured; the same state and uniform calls without the
+draws took 1.6 ms, so the time is in the draw calls (likely the driver's
+cost per draw; a desktop NVIDIA driver makes the same calls in 0.2 ms).
+Where the driver lists `GL_ARM_shader_framebuffer_fetch`, the pass also
+builds `fetch_program`: the fragment shader with `FRAMEBUFFER_FETCH`, in
+which a semi-transparent texel of mode 2 reads the pixel under it
+(`gl_LastFragColorARM`) and writes `max(dst - src, 0)` with alpha 0, which
+the blend (one, source alpha) passes through as it is: the subtracting
+pass's equation, in the same draw. Reading the picture costs the GPU, so it
+is used where the draws cost more: in a flush with at least 128
+subtractive runs for one target (`FETCH_MIN_RUNS`; counted per target, the
+picture or a widescreen target, since in widescreen a primitive is drawn
+into both: the map's flushes have 128 to 188 subtractive runs in all
+there, 64 to 94 for one target), `fetch_join` joins each stretch of
+runs of one state from its first subtractive run to its last into one run
+drawn with `fetch_program` (`fetch_use` switches programs per run); the
+runs around them, and every other flush, are drawn as before. On the A22
+(OpenGL ES, mods off, no pack), a subtractive primitive is in most of the
+game (the PC's count, 2x: the boot, the menus' fades with 30 subtractive
+runs a flush, the campaign map with 64 to 94 in every flush, Free Duel,
+the duel, 3D battles, the credits), and at 4x the map fell from 46.7 to
+35.3 frames a second when every flush with one used `fetch_program`, 43.8
+when only the span between its subtractive runs did; the steady 3D battle
+(a median of 8 a flush over two whole battles) kept 30 frames a second
+with the GPU busier. The attack effect has about 460 in its flush.
+Not used with anti-aliasing (the color
+read is then not the pixel's), where the extension is missing (desktop
+GL, GPUs without it), where its program does not build (once: "no
+framebuffer fetch" in the log), or with `MEMORIES_GL_FETCH=0` (the
+subtractive primitives then draw in two passes as before). "framebuffer
+fetch on" in the log says it is available; with `MEMORIES_TRACE=frames`,
+"N flushes drawn with framebuffer fetch" counts them every 120 replays.
+The first start after an install compiles one more program: 337 ms on the
+A22 against 6 without; later starts take 5 to 13 ms (the driver keeps
+it). `GL_EXT_shader_framebuffer_fetch` (Adreno, PowerVR) is not used: it
+has not been tried on a device.
+Measured on the A22 (22 November 2026, mods off, no pack, three runs a
+side, `MEMORIES_GL_FETCH=0` against the default on the same APK, the
+game's 120-frame trace windows): in the attack effect at 2x, 38.5 VBlanks
+missed (27 to 40.5) and a worst frame of 101 to 255 ms became 0 missed and
+at most 13 ms; at 4x 45.5 (24 to 47.5) became 37.5 (37 to 38) and the worst
+frame 134 to 252 ms became 47 to 53 ms, the effect still GPU-bound (about
+26 frames a second, the GPU at 80% against 69%). The duel field, the map and
+the steady 3D battle drew no flush with it and kept their frame rates (the
+map at 4x 46.5 against 46.6 frames a second). The picture is the same:
+lockstep frame dumps (`MEMORIES_DETERMINISTIC=1`, `MEMORIES_DUMP_PICTURE=1`)
+of the effect against the two passes, and the scaled picture of every
+replay on the desktop (which never takes this path) against the build
+before it.
 
 **A lost context.** Android may lose the GL context while the app is in
 the background; SDL then makes a new one and sends
@@ -2214,6 +4428,38 @@ strip, or a piece of the turning card) samples the picture instead. Twenty
 titles are kept, the least recently drawn made over. So no pack needs to
 carry names, and a card a mod adds reads like the rest.
 
+### Fast HD pack drawing
+
+Video > Fast HD pack drawing (`hd_fast`, `MEMORIES_HD_FAST`: 0 Off, 1 On,
+2 Automatic, the default) draws a texture pack's images with a shorter
+program at internal 2x and up (`gl_picture.c`, `lean_program`).
+Automatic turns it on once the game falls behind on the GPU's account
+while a pack is drawn: two windows of 120 frames running in which the
+game's work and the present take more than 17.5 ms a frame together, the
+present the longer, a pack drawn in half the frames, and no frame held
+past 40 ms (a screen reading its pack's images). It stays on while the
+setting and the internal resolution stay. A machine that holds 60 never
+sees it: the Samsung A22 turns it on at 4x with the HD pack, not at 2x.
+
+With a pack, nearly all a screen draws can be pack images (the duel field: 2.6 of 2.7 Mpx a frame at
+4x), and the picture's program spends about ten cycles a pixel on each,
+finding the texel's entry and place in the pack's maps; on a Samsung A22
+(Mali-G52) a duel ran at 47 fps at 4x with the Forbidden Memories HD pack,
+60 without it.
+
+A primitive that samples one entry's image within the words the entry
+covers, without perspective, semi-transparency or HD text, has its image
+pixel on a straight line of its texel coordinate, so the shorter program
+reads the image once from the interpolated texel, with the same clamp and
+the same sums (about 1.9 cycles a pixel); the half-pixel moves the
+picture's program makes at each pixel are made once per triangle instead.
+Anything else draws as before, in the same order. With it on the A22
+holds 60 fps at 4x. It is nearly the same picture, not the same: the
+texel coordinate moved once rounds a little differently from one moved at
+each pixel, so now and then a pixel on a texel's edge takes its
+neighbour (15 of the 1,228,800 pixels of the duel field at 4x on the A22,
+2 of 1,262,080 on Windows). Off, the picture is exactly as before.
+
 ### HD numbers and labels
 
 HD numbers and labels come with HD text (the same item; they had one of
@@ -2307,6 +4553,27 @@ and up without the picture pass ("needs OpenGL 3 or 1x").
   (`gDuel_bWinnerSide`): the player's name, or the opponent's when the
   computer won, ending where the game's YOU or COM would; a name that
   cannot stay You, or the game's own COM. 2P duels keep 1P and 2P.
+  A translation with result strings of its own (`40`-`45`: the pt-BR mod
+  has them, the shipped languages do not) gets the same, by the same
+  rules, in `unit_results_copy` and `unit_results_target`: its calls are
+  indices of the unit's targets (`listing.h`), so a call is for a side when
+  it lands on the translation's string `3E`, `3F` or `3D`, the label
+  `L050E`, `L051C` or `L0504` somewhere, or the game's own place. The
+  columns move by the width of its word, not by three (VOCÊ is four: the
+  letters of the string a 1P duel takes, following `{f8 17}` and `{f8 18}`),
+  in a copy of the span of its data from the first of `40`-`45` to the next
+  string (`TextUnit.results_from`/`results_to`, up to 16 KB; the unit's
+  `controls` and `target_calls` find the `{f8 02 NN}` before a call without
+  taking the second byte of an added letter, F1 F8, for a step). A name that
+  cannot be shown (a letter the small font has no plain one of, no room
+  before COM, a player with no name of their own, a step that cannot move)
+  leaves the translation's own word, not You or COM. The steps before a
+  side's calls move together or not at all. With the setting off these
+  functions are still called but answer as before (the same string, the same
+  jump), so the screen is the translation's, pixel for pixel. A span past
+  16 KB is said once in the log and the Mods window, and shows no names. No
+  shipped language redefines `40`-`45` (only the pt-BR mod does), so the
+  shipped languages are unchanged by construction.
 
 Not covered yet: the sword and shield icons (pictures, not lettering).
 
@@ -2508,6 +4775,76 @@ loaded menu on SAVE, and the game is saved to slot 1.
 
 The option is read when the Library opens: switching it while the Library
 is open takes effect the next time it opens.
+### Library: variants in one entry
+
+View > Library: variants in one entry (`library_fold_variants`,
+`MEMORIES_LIBRARY_FOLD_VARIANTS=0`, on by default) gives a retail card and its
+[variants](more-cards.md#variants-alternate-versions-of-a-card) one cell of the
+Library's grid. Without a mod that has variants nothing differs: the setting
+is read, no cell is folded, and every number the Library uses is the one it
+had.
+
+`Cards_LibraryBegin` (`src/pc/cards/cards.c`) works out the cells as the
+Library opens: every card but the variants, in card order. A cell is then a
+card by `Cards_LibraryEntry(cell)`, and the grid's rows follow
+`Cards_LibraryEntryCount()` in place of the card count
+(`src/game/card_grid.h`). The grid's cursor (`Library_GetGridCursorCardId`),
+its drawing (`Library_DrawCardGrid`), the panels past the disc's and the
+heading's total ask the same two functions, each in a `MEMORIES_PC` block; the
+retail branches are as they were. With the variants folded and no other card
+added, the grid is the retail one.
+
+What a save keeps stays by card (owned, seen); the entry is a view of it. In
+`func_8002BFCC` an entry is seen once its card or any variant is, owned once
+any is, and counted once in the heading's "seen". In its card view
+(`func_8002ACA4`), L3 and R3 (the stick clicks: L1/R1 and L2/R2 scroll the lists) step through the entry: the card, then each
+variant seen (every one while View > Library: show every card is on). The new
+card's picture, frame, stars and text are made again as the view makes them
+and set where the opening's slide leaves a card (state 1's end), and the
+view's own fade (state 3) shows them; a small line under the card says which
+(`Cards_LibraryVariantNote`, "L3 < 2/3 Rainbow foil > R3", a string of its own,
+`LIBRARY_VARIANT_TEXT_ID`). The entry's own card stays the one the cell, the
+record and the closing slide use. The 3D model view is not stepped.
+
+### Build Deck: variants in one row
+
+View > Build Deck: variants in one row (`build_deck_fold_variants`,
+`MEMORIES_BUILD_DECK_FOLD_VARIANTS`, on by default) gives the chest one row for
+a card and its variants (notes/more-cards.md, Variants), as the Library has one
+entry. It changes nothing while no mod adds a variant, and the save is by
+card as ever: the chest's counts and the deck's cards.
+`src/pc/cards/build_deck_fold.c` keeps, per Build Deck workspace, which card of
+an entry the row shows (the card itself at first); everything else is in
+`MEMORIES_PC` blocks of the Build Deck's own code:
+
+- the chest's rows are built in `func_800323F8`: a variant's row has no flag
+  (not shown), the card's row has the entry's (`on` for any copy in the chest,
+  `held` for a copy only in the deck, none otherwise) and takes the latest
+  drop's rank of the entry, so the sorts see one card;
+- `BuildDeck_GetActiveCardID` (the viewer, the add) and the row's name box
+  (`CardList_CreateSlotTextBox`: the name, the type icon, the Guardian Stars)
+  answer for the card on show; `func_80031874` draws its number, its ATK and
+  DEF, its own count and, dim above it, the whole entry's copies in the chest
+  when they are more; the deck's count is the entry's, red at the limit, which
+  the entry shares (`Cards_FamilyCopies`);
+- L3 and R3 step through the cards of the entry the player has (L1/R1 and
+  L2/R2 are the list's pages); the deck pane stays one row a card, and a card
+  returned from the deck is the one the chest's row shows; they step the
+  card viewer (Triangle) too (`card_browse.c`), keeping the row in step;
+- a row of a variant with a `variant_label` names it with the label in front,
+  "Manga: Dark Magician": `Cards_RowNames` is set while
+  `CardList_CreateSlotTextBox` makes the row's text box and the name command
+  asks `Cards_RowNameText`, so the card viewer and the rest of the game keep
+  the plain name. The deck's and the trade's rows do the same. A row shows
+  sixteen letters (the row's text stops there), so the active pane's cursor
+  row scrolls a longer name, as an electronic sign does (any card, not only
+  variants): `Cards_RowScroll` is called each frame from the pane's input,
+  waits (`ROW_PAUSE_START`), moves a letter every `ROW_STEP` frames, waits at
+  the end and starts again, and each step makes the page's text boxes again
+  with the name's window from that letter;
+- `BuildDeck_ReturnCardToChest` and `BuildDeck_TakeCardFromChest` set the
+  entry's row again after every move.
+
 ### Card passwords (View)
 
 View > Card passwords (`card_passwords`, `MEMORIES_CARD_PASSWORDS=1`, off by
@@ -2846,9 +5183,24 @@ bit-identical. How (details in `src/pc/guest/state.h`):
     wrong one of its two buffers from then on. `build_game32.py` now puts
     them in `game_data` after everything else (`$n`), where no variable
     moves, and a variables chunk shorter than the section (a state from
-    before) restores the part it has. The other way round, an older build says the
+    before) restores the part it has. These variables are therefore not at
+    their retail addresses (nor on Linux: the game's `game_data`/`game_bss`
+    are not the guest RAM); the control channel finds them by name
+    (`peek @gGraphics_sViewportX`), see notes/agent-control.md. The other way round, an older build says the
     game's variables "do not match this build" and leaves them out: the
-    state loads, but play does not go on as saved.
+    state loads, but play does not go on as saved. Issue #229 was the same
+    gap in Build Deck: its two panes lie side by side and the screen slides
+    between them by `gGraphics_sViewportX` (`.sbss`), so a state saved in
+    the Chest and loaded after going over to the Deck brought back the
+    Chest's pane and cursor but left the view on the Deck: the picture
+    stood still while the Chest's cursor moved off the screen, until the
+    next slide between the panes. Reproduced on v0.2.0 (F5, Right, F7) and
+    on the commit before the fix; `tests/pc/state_load_build_deck_e2e.py`
+    checks it on the Build Deck screen of the main menu and the one before
+    a duel (frame hashes and pictures after the load, against a load made
+    at once; a local gate, as it needs the disc). Small-data variables are
+    not at their retail addresses in the Windows build, so `yfm_control`'s
+    `peek` by those names reads the wrong bytes there.
   Not reproduced bit for bit: the SPU mixer's state (`spu`, `libspu`) and the
   sound driver's work area, which the mixer thread updates in real time (as
   between any two runs).
@@ -2887,7 +5239,10 @@ bit-identical. How (details in `src/pc/guest/state.h`):
   grew). Every build files all of its functions and the game objects'
   variables in `tmp/pc/game32/symbols/<build id>.txt`, the id being the
   table's hash (also written to `tmp/pc/game32/buildid`, which the runtime
-  reads); the state header carries the id (format version 3; version 1
+  reads; beside it, `<build id>.vars.txt` names the variables the build
+  defines (game, module and native) and pins, and where, for the control
+  channel's `peek @NAME`, notes/agent-control.md; it is shipped with the
+  build); the state header carries the id (format version 3; version 1
   carried the game-source fingerprint, version 2 the build id of a game
   compiled without the indirect-branch thunks).
   A state from another build is
@@ -3039,7 +5394,7 @@ Native pieces (all under `src/pc/`):
 | LIBGPU | `sdk/libgpu.c` | Environments, `DrawOTag` through `Memories_GpuCollect`, image transfers. `DrawOTag` snapshots the list and it is rasterized at `DrawSync` or before the next VRAM access, where the hardware would have finished it. Drawing inside `DrawOTag` put ~8 ms between `VSync` and `Input_UpdatePads`; whenever a second VBlank got in there the pad code published each press twice (two cursor steps, two sounds). `DrawSync` also runs what the cooperative clock owes, so a frame's overrun is counted before `Graphics_SyncFrame` reads the game's VBlank counter (see "VSync(0)" under the clock) |
 | LIBGS | `sdk/libgs.c` | Ported from the resident assembly against the library's guest globals (`GsDRAWENV` `0x800FE048`, `GsDISPENV` `0x800FE0A8`, ...): graph init, display-buffer swap, OT clear/sort, `GsSortSprite`/`FastSprite`/`FlipSprite`/`Poly`/`BoxFill` |
 | LIBDS/LIBCD | `sdk/libds.c` | ISO9660 lookup and sector delivery from the disc image on the VBlank tick (8 sectors per tick; faster than hardware). Resolved LBAs equal `disc_layout.json`. XA "play" only advances the head |
-| SPU | `audio/spu.c`, `sdk/libspu.c`, `platform/audio_alsa.c` | 24 ADPCM voices, hardware ADSR, pitch, volumes, Gaussian interpolation, CD/XA input, mixed on an ALSA thread at 44.1 kHz. The menu's output volume is a separate gain the mixer walks to its target over about 36 ms, because stepping it mid-waveform is an audible click and dragging the slider made a burst of them. No reverb, noise, sweeps or pitch modulation. Key on/off cross threads as atomic bit sets (a key-off after a still-pending key-on is applied after it); no locks where a signal handler runs. `SpuSetVoiceAttr` follows the decompiled library (`tmp/port-research/psyz/decomp/src/libspu/sr_sv.c`): pitch, then sample note, then note, so a note overrides a pitch in the same call, with the library's integer note-to-pitch; ADSR modes are written only with their rates. The sound-effect voice sends mask `0xFFFF` with pitch `0x1000` and note `0x2400` against sample note `0x3C00`; applying the pitch last played every effect two octaves high |
+| SPU | `audio/spu.c`, `sdk/libspu.c`, `platform/audio_alsa.c` | 24 ADPCM voices, hardware ADSR, pitch, volumes, Gaussian interpolation, CD/XA input, mixed on an ALSA thread at 44.1 kHz. The menu's output volume is a separate gain the mixer walks to its target over about 36 ms, because stepping it mid-waveform is an audible click and dragging the slider made a burst of them. No reverb, noise, sweeps or pitch modulation. Key on/off cross threads as atomic bit sets (a key-off after a still-pending key-on is applied after it); no locks where a signal handler runs. `SpuSetVoiceAttr` follows the decompiled library (`tmp/port-research/psyz/decomp/src/libspu/sr_sv.c`): pitch, then sample note, then note, so a note overrides a pitch in the same call, with the library's integer note-to-pitch; ADSR modes are written only with their rates. The sound-effect voice sends mask `0xFFFF` with pitch `0x1000` and note `0x2400` against sample note `0x3C00`; applying the pitch last played every effect two octaves high. `pc_spu_mix` (`tests/pc/spu_mix_test.c`; `test_native.py` on macOS) holds the mixer to two SHA-256 digests over ten minutes of a seeded register schedule: each call's output, envelopes and key status, and every 16th call's `spu` chunk; the second pass restarts from a state, then saves, scrambles, loads and saves again mid-stream and requires the same bytes. The digests are the same on GCC and Clang, x86-64, i386 and arm64; spu.c is built with `-fwrapv` there as in the game, whose master-volume product wraps when two dozen loud voices overflow it |
 | Modules | `guest/modules.c`, `MODULES` in `tools/pc/build_game32.py` | Modules built for the shared `0x80168000` bank are all linked in. Clashing symbols become `<module>__<name>`, their variables move to `ovl_<module>_data/bss` and are restored from a startup copy when the module's first sector lands on the bank (`CdGetSector` reports loader writes), and guest-address calls are resolved against the identifier word at the start of the loaded image. Data the module's C leaves undefined is pinned to the guest addresses the loader fills. Linked so far: `password` (`0x15`, also name entry) |
 | Interrupts | `sdk/libetc.c`, `platform/x11.c` | A 1 kHz `SIGALRM` drives VBlank (59.94 Hz), root counter 2 (the sequencer: `SetRCnt` without the system-clock flag selects sysclk/8, so `0xE000` is 73.8 Hz), disc delivery and MDEC completion. Critical sections defer them |
 | XA/STR/MDEC | `sdk/libds.c`, `sdk/libpress.c` | XA ADPCM sectors decode into the SPU's CD input; streaming reads run at the drive's real rate (75/150 sectors per second). `St*` assembles STR frames in host slots; `DecDCTvlc2` emits genuine MDEC run-level words (bitstream v2), and the software MDEC fills each `DecDCTout` strip and then runs the game's callback. Floating-point IDCT; 15- and 24-bit output; 24-bit display mode is presented |
@@ -3119,6 +5474,25 @@ The 64-bit Windows archive carries each code mod's x86_64-windows object
 in place of the 32-bit one, and the same mod SDK ("Mod SDK M1" below). Where its compiler is missing (x86_64-w64-mingw32-clang 21
 or later), `package.py` with no arguments skips it with a message and packs
 the other two; `package.py windows-x64` stops instead.
+
+Every archive's SDK carries the export list of each mod target
+(`sdk/exports.i386.txt`, `exports.x86_64-windows.txt`, `exports.aarch64.txt`,
+and `exports.txt`, the i386 one under its old name, in the 32-bit ones), so
+its `build_mod.py` checks every object it builds. A game build writes only
+its own target's list, with `<build>/source` (the commit, and a digest of
+uncommitted changes); `package.py` builds every system it packs before it
+packs any, and takes each other target's list from that target's build in
+`tmp/pc` (`win32` or `game32`, `win64`, `android-arm64-v8a`) or from a
+folder `--exports-from` names, only when its `source` is this build's. It
+stops, naming what to build, when one is missing (before building
+anything) or from another tree (after the builds). So before packing, build
+the Android game once per commit (`build_game32.py --target
+android-arm64-v8a --release`); where the 64-bit Windows game is skipped,
+its list must come from a build of the same tree too. The release workflow builds the arm64
+game in its `android` job and the 64-bit Windows game in `sdk-exports-x64`,
+and hands their lists to the `package` jobs. `test_package.py` refuses an
+archive whose SDK lacks one, or whose lists differ from another archive's
+packed with it.
 
 ### Crash reports
 
@@ -3261,7 +5635,10 @@ What differs from Linux, and why:
   to the interrupted instruction. Code outside the executable (C runtime,
   SDL, drivers) is never interrupted; a tick missed there is taken by
   `Win32_ServiceInterrupt` from `Platform_WaitVBlank`. `pc/compat/signal.h`
-  maps `sigprocmask`/`pthread_sigmask` on SIGALRM to that hold flag.
+  maps `sigprocmask`/`pthread_sigmask` on SIGALRM to that hold flag. That
+  is the interrupt clock (`MEMORIES_CLOCK=interrupt`); with the default,
+  cooperative one the thread only watches for stalls, ten times a second
+  ("Cooperative clock").
 - **Faults.** A vectored exception handler in `image.c` does what the
   SIGSEGV/SIGTRAP handlers do (guest-call redirect, low-address fixup); the
   guest-call redirect is the second net behind the branch thunks, since it
@@ -3314,6 +5691,28 @@ What differs from Linux, and why:
   other duplicate definition is still an error. PE cannot place sections at
   chosen addresses, so the fixed game sections are not there: save states
   work within one build but are not carried across rebuilds.
+- **No empty gated-module sections (header space).** lld reserves a section
+  header for every output section it has before it drops the empty ones,
+  and `llvm-strip` (package.py `strip`) shrinks SizeOfHeaders to the
+  sections left without moving any. clang writes an empty `.data` and `.bss`
+  into every COFF object, and renamed to `ovl_<module>_*` with their `$a`/`$z`
+  markers each became an output section. About 17 model shapes (two modules
+  each) are enough to push the headers past a page; #475 brought 20, and
+  master's 238 modules (2026-11-15) made 0x5200 bytes of headers, .text went
+  to 0x6000, and the stripped exe had a hole after its 0x400 bytes of
+  headers, which Windows will not load ("not a valid Win32 application",
+  error 193; the PE format wants sections adjacent). So a gated module's
+  empty sections are not made `ovl_*` ones
+  (`rename_coff_sections(..., empty=False)`): one without variables, as
+  every model module is, has no `ovl_*` sections or markers (and
+  `Memories_Modules` lists no gated module). Its sources are game units too,
+  so their empty `.data`/`.bss` then become `game_data$m`/`game_bss$m` with
+  the rest, empty parts of game_data and game_bss that add no section.
+  Every Windows link, 32- and 64-bit, fails unless its sections are adjacent
+  from the headers on and its headers fit in one page (`tools/pc/pe_layout.py`
+  `link_layout_problems`), so no strip can open a hole; `package.py` checks
+  the stripped exe again (`pe_layout_gaps`), and `test_package.py` checks the
+  archives' exes the same way.
 - **Bitfield layout.** MinGW compilers lay bitfields out as MSVC does by
   default, where fields of different declared types do not share a unit:
   `GsOT_TAG` (`unsigned p:24; unsigned char num:8`) became 8 bytes and every
@@ -3637,7 +6036,10 @@ loads each code mod's `<library>.aarch64.o`.
 ## Android
 
 **Status (2026-10-04):** the app is **arm64-v8a** ("Android arm64" below:
-the target, its memory layout and the phone tests). `android-x86`, the
+the target, its memory layout and the phone tests). Since 2026-10-16 its
+game is the translated build, with no fixed host address ("The app's game
+is the translated one" there); the loader and save-state text below is the
+fixed game's (`--android-memory fixed`, and `android-x86`). `android-x86`, the
 target M1-M4 were made on with the emulator images, still builds as a
 development check of the shared code, but no APK is made for it and it is
 neither run nor shipped. The 32-bit ARM target (`armeabi-v7a`, M2) was
@@ -3685,7 +6087,10 @@ adb install -r tmp/pc/android-x86/memories-x86.apk
   builds SDL3 (shared), libpng and FreeType (static) with the NDK from the
   same pinned archives as the Linux and Windows builds, into
   `tmp/pc/android-deps/<abi>`, and keeps SDL's Java shell (`org.libsdl.app`)
-  from the same SDL release. zlib is the system's.
+  from the same SDL release. zlib is the system's. libpng has its NEON row
+  filters and palette expansion on arm64-v8a; `<abi>/.complete` names how
+  the folder was built, and one built otherwise (before 30 October 2026,
+  without NEON) is built again.
 - `build_game32.py --target android-<abi>` compiles every unit with NDK clang
   for the ABI at API 24, `-fPIC`, and links the game as the shared object
   `libgame.so` (`-Bsymbolic`, `--no-undefined`; pins `HIDDEN`, no fixed
@@ -3724,29 +6129,105 @@ adb install -r tmp/pc/android-x86/memories-x86.apk
 
 **The disc image.** On the first run the game finds no image and shows its
 welcome box; "Choose disc image..." opens the system's document picker
-(SDL's file dialog: the Storage Access Framework), so the image can be
-anywhere the phone reaches (Downloads, an SD card, a cloud drive), with no
-adb and no root. Any document is offered (the system knows no type for a
-`.bin`); the chosen one is checked where it is (`SLUS_014.11` on a raw
-image, as `game_files.c` checks) before anything is copied, and a file that
-is not the disc gets the desktop's "Unable to use this ROM" and the welcome
-box again. A good image is copied (about 25 s for 494 MB on the emulator)
-into the app's external files folder, `game/rpg-yfm.bin` under
+(the Storage Access Framework), so the image can be anywhere the phone
+reaches (Downloads, an SD card, a cloud drive), with no adb and no root.
+Any document is offered (the system knows no type for a `.bin`); the chosen
+one is checked where it is (`SLUS_014.11` on a raw image, as `game_files.c`
+checks) before anything is copied, and a file that is not the disc gets the
+desktop's "Unable to use this ROM" and the welcome box again. A good image
+is copied into the app's external files folder, `game/rpg-yfm.bin` under
 `/sdcard/Android/data/org.yfmredecomp.game/files/`, since the right to read
 a picked document does not outlast the app, and is remembered as on the
-desktop. Only raw `.bin` images: `game_files.c` reads nothing else (no
-`.cue`, `.iso` or `.chd`). The Android TV images have no document picker
-(the intent resolves to a stub that returns at once, and the welcome box
-comes back): there the image has to be put in place by other means.
+desktop. A box shows the check and then the copy, "Copying the disc image
+into the game's folder: N of 493 MB" over a bar (`DiscPicker.progress`,
+every 8 MB), where the screen used to stay black and silent for the whole
+copy. Only raw `.bin` images: `game_files.c` reads nothing else (no `.cue`,
+`.iso` or `.chd`). The Android TV images have no document picker (the
+intent resolves to a stub that returns at once, and the welcome box comes
+back): there the image has to be put in place by other means.
+
+The picker is our own activity, `DiscPicker.java`
+(`org.yfmredecomp.game.DiscPicker`), not SDL's file dialog. SDL's keeps what
+it waits for in statics of the game's process (`SDLActivity.mFileDialogState`
+and the native callback): when the system ended that process while the
+picker was in front, which a phone short of memory does (the game's process
+is then a background one, `oom_score_adj` 700 on the emulator), the
+player's choice came back to a new process that did not wait for it, and
+was dropped without a word: the welcome again, as if nothing had been
+chosen. `DiscPicker` runs in a task of its own (SDLActivity is
+`singleInstance`; its own `taskAffinity`, so that starting it afresh with
+`FLAG_ACTIVITY_CLEAR_TASK` clears only its task; kept out of the recent
+apps), asks for the document with `ACTION_OPEN_DOCUMENT`, takes a lasting
+read right (`takePersistableUriPermission`) and writes the answer to
+`disc-pick.txt` in the internal files folder before it ends: "chosen",
+"cancelled" or "failed" and the pick's id (the Intent's `id` extra), then
+the URI or the reason. The system keeps an activity's pending result across
+the end of its process and gives it to the activity it makes again, so the
+answer is written either way. `DiscPicker` ended without an answer (its
+task closed, a free-form window shut, a newer picker clearing it) answers
+"cancelled" from `onDestroy`: where the game's activity never left the
+screen (a free-form window, split screen), nothing else would tell the game
+the picker is gone, and it waited on a black screen.
+`Platform_SelectDisc` waits for the answer to its own pick (an answer under
+another id, from a picker a newer one cleared, is dropped) while the game's
+activity is away (SDL's event pump holds the thread while it is in the
+background), and reads an answer that is there when it starts: one the last
+process did not live to read, taken up at once, without the welcome, if it
+is at most 15 minutes old (an older one is a choice made long ago, not
+taken unasked). The game's activity back in front without an answer (the
+player came back from the recent apps or the launcher instead) is the
+picker given up, and the welcome comes again; SDL gives
+`SDL_EVENT_DID_ENTER_BACKGROUND`/`FOREGROUND` to an event watch only
+(`SDL_AddEventWatch`), never to the queue, so a loop that polls for them
+never sees them. Backing out of the picker is not an error; a picker that
+gave back no document says so in a box (a plain sentence; the exception
+goes to the log), and every answer is in the log (`disc picker: result
+...` from the activity, `no disc image chosen`, `the picker gave no
+document`, `an answer to an earlier pick`).
+The copy goes through `game/rpg-yfm.bin.tmp`, removed at the start and
+again before the copy if a copy cut short left one (it no longer counts
+against the free-space check), and is renamed only when it is whole: the
+document's length when its provider gives one, else at least the length the
+image's own volume descriptor gives (its sectors times 2352). The lasting
+read right is given back after the copy, whichever way it went; one a copy
+cut short left (the process ended during it) goes at the next start, where
+every lasting read right but that of the answer being taken up is given
+back (`DiscPicker.releaseAll`), and a start that finds the copy in place
+drops a leftover answer and gives back them all.
+
+The game's message boxes on Android (this welcome, the error boxes of
+`Platform_ShowError` and the start-up report's) are the system's own alert,
+`MessageBox.java` through `Android_ShowMessageBox` (android.c), not SDL's.
+SDL's box (`SDLActivity.messageboxCreateAndShow`) puts the buttons under the
+message with nothing to scroll, so a message taller than the screen pushes
+them out of the dialog: in landscape with the system's font size turned up,
+the welcome showed its text and no button to press. The alert scrolls the
+message and keeps its buttons on a bar under it. The button the return key
+presses (with none, the first other one) goes on the right, the escape key's
+beside it, a third at the far left;
+a box with more than three buttons, or a build without the class, gets SDL's.
+`android_loader.c`'s box (the game library would not load) stays SDL's: it
+comes before this game's code is there.
 
 The external files folder has to be there before the game starts:
-`Memories_AndroidMain` makes it, asking again for up to 10 s while it
-cannot (while the shared storage is not mounted Java's `getExternalFilesDir`
-gives no folder, `adb shell sm unmount "emulated;0"` shows it; just as it
-mounts, Java may give the folder while mkdir here says "File exists" and
-stat may not see it yet), and otherwise says "The game could not use
-its storage folder right now. Close the game and open it again." and quits,
-unless the internal `environment.txt` names a `MEMORIES_USER_DIR` (testing).
+`Memories_AndroidMain` makes it, asking Java's `getExternalFilesDir` again
+(through JNI: `SDL_GetAndroidExternalStoragePath` keeps its first answer)
+for up to 10 s while it cannot (while the shared storage is not mounted
+Java gives no folder, `adb shell sm unmount "emulated;0"` shows it; just as
+it mounts, Java may give the folder while mkdir here says "File exists" and
+stat may not see it yet). Under scoped storage (Android 11 on) the app
+cannot make its `Android/data/<package>` folder itself: the system makes
+it, and puts its owner right, when Java asks (a folder a file manager made
+there first, even with no access for the app, is the app's after the first
+ask on Android 15); when it cannot, Java gives no folder, as while the
+storage is not mounted. Otherwise it says "The game could not use its storage
+folder", what a player can try (restart the phone, delete a leftover
+`Android/data/org.yfmredecomp.game`, clear the app's storage, reinstall;
+the message says that deleting the folder and reinstalling remove the saves),
+and what is there of the folder (each of `files`, the package folder and
+`Android/data`: there with its owner and mode, or stat's reason; the
+Android version and the app's user), and quits, unless the internal
+`environment.txt` names a `MEMORIES_USER_DIR` (testing).
 Android has no fallback folder (the desktop's `./saves`, which on Android is
 no folder the app can write): the disc image and the saves would be split
 between two places. A copy of the picked image that cannot make `game/`
@@ -3756,10 +6237,17 @@ Testing aids: `environment.txt`, `NAME=value` per line, in the external
 files folder (or, for a debuggable build, the internal one, which `run-as`
 reaches on an image without root) sets environment variables before the
 port starts (the app has no environment of its own): `MEMORIES_TRACE`,
-`MEMORIES_INPUT` (scripted pad), `MEMORIES_DUMP_FRAME`, and so on. The
+`MEMORIES_INPUT` (scripted pad), `MEMORIES_DUMP_FRAME`, and so on. In a
+build without `--release` (test hooks), `MEMORIES_TEST_HOLD_GUEST=1` holds
+guest RAM's first 2 MiB (0x80000000) before the game maps it, as a phone's
+Java runtime does, and `MEMORIES_TEST_OLD_KERNEL=1` makes the fixed game's
+own mappings behave as on a kernel before 4.17 ("Android arm64", "The app's
+game is the translated one" and "Kernels before 4.17"); both are off unless
+set. The
 game's load address and load bias are logged at start (`adb logcat -s
 memories`); with bias 0 a crash's addresses are the build's own, for
-`llvm-symbolizer --obj=libgame.so`. On an emulator image with root the disc
+`llvm-symbolizer --obj=libgame.so` (the translated arm64 game is linked at
+0: its offset from the logged load address). On an emulator image with root the disc
 can also be pushed straight into the game folder:
 
 ```sh
@@ -3775,6 +6263,83 @@ On an image without root, a debuggable build's `run-as` can copy it into
 the program directory's `game/` (`files/program/game/` in the internal
 files folder), which `game_files.c` searches first.
 Screenshots of the device, never the host: `adb exec-out screencap -p`.
+
+### A mods folder on the phone's storage
+
+The Mods panel's **Mods folder...** (mods_window.c, [Mods window](mods-window.md))
+lets the player point the game at a folder such as `Download/MyMods`, one more
+folder it reads ([Mods](modding.md#your-own-mods-folder)). The game reads mods
+with plain file calls (`fopen`, `opendir`, the object loader's `fread` into
+anonymous memory), so on Android it needs a path and the right to read it:
+
+- **The path.** SDL has no folder dialog on Android (`SDL_ShowOpenFolderDialog`
+  is unsupported there), so `ModsFolderPicker.java` asks for
+  `ACTION_OPEN_DOCUMENT_TREE` (opening in Download) and turns the tree URI of
+  the external storage provider into a path: `primary:Download/MyMods` is
+  `/storage/emulated/0/Download/MyMods`, `home:` is Documents, and
+  `1234-ABCD:Mods` is `/storage/1234-ABCD/Mods` (an SD card; a USB drive's
+  16-digit id is `/storage/<id>` too; neither tried on a device). The path is
+  canonical and must stay inside its volume: `primary:../../data` is refused.
+  Any other provider (a cloud drive, another app's files) has no path: the
+  picker says so, in the panel. No lasting URI right is taken; only the
+  path is kept, in `mods-folder.txt` like on the desktop. Android 11 and later
+  will not hand back `Download` itself or the storage root: the player picks a
+  folder inside it.
+- **The right.** `MANAGE_EXTERNAL_STORAGE` ("All files access", Android 11 and
+  later; `READ_EXTERNAL_STORAGE` with `maxSdkVersion` 29 before, asked as a
+  runtime permission, not tried on a device), both in the manifest
+  (`package_android.py`). On Android 10 (API 29) that permission covers media
+  files only, and the folder's `.json` and `.mod` are not media: the manifest
+  keeps the old storage model there with `android:requestLegacyExternalStorage`
+  (honoured on API 29 only; Android 11 and later ignore it). The panel calls the
+  right "Storage" before Android 11 (`Platform_ModsFolderRight`). It is asked for only after a folder is chosen and
+  saved (`Mods_SetFolder` accepts a folder that cannot be read yet), and only
+  after the panel says why in a sentence and the player taps Allow;
+  `ModsFolderAccess.java` then opens `ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION`
+  for the app, else the list of apps, and answers "granted" or "refused" when
+  the player comes back. The app's details page is not tried: it opens on every
+  device and has no switch, so a phone without the two pages (an Android TV,
+  some Go and Fire OS builds) would only loop. Those two are looked for before
+  the question is even offered (`ModsFolderAccess.canAsk`, with a `<queries>`
+  entry for both actions, which Android 11 needs to let the app see them):
+  without them the panel says "This device cannot give the game All files access.
+  Use Import mod... instead." and asks nothing. Refused, the folder stays
+  chosen and the panel says how to allow it (`Mods_FolderProblem` is a fact
+  about the launch, so the panel composes this text itself; on the A22, Android
+  13, a folder of Download that the game may not read lists as empty rather
+  than failing, so the launch log has no reason to give). `Platform_ModsFolderAccess`
+  (`ModsFolderAccess.has`, through JNI) is what the panel asks to know whether
+  to say it, whenever it opens with a folder chosen; an allowance given in
+  Settings later is a restart too. What the start could read is noted when the
+  mods are scanned (`ModsWindow_SetFolderAccess` in `Platform_Open`, not at the
+  panel's first showing), and the right is looked for again whenever the app
+  comes back to the front (`SDL_EVENT_DID_ENTER_FOREGROUND`: some makers' Settings
+  answer the request at once, and the player gives the right behind it) and about
+  twice a second while the panel shows a folder it cannot read.
+- **The answers** reach C as DiscPicker's do: a record file in the internal
+  files folder, `mods-folder.txt` (`ModsFolderBase.java`), one request id per
+  question, read by `take_pick` and polled with the panel's ticks
+  (`Platform_PickedModsFolder`, `Platform_AskedModsFolderAccess`).
+  `MEMORIES_PICK_FOLDER=<path>` stands in for the picker (and counts access as
+  held) in scripted runs. When the system ends the game's process while the
+  picker is in front, the answer waits in the record: the next start takes a
+  fresh folder from it before the mods are scanned
+  (`Platform_TakePendingModsFolder`, as the disc setup takes its pick), and drops
+  anything else. A path that does not fit the panel's buffer is no answer.
+- **Code mods** in the chosen folder run their code on Android as on the desktop
+  and as imported mods do: a player puts every mod in one folder and they all
+  work, with no import step. The object loader reads the file with `fopen` into
+  memory and maps the code from anonymous memory (`mprotect`), so a noexec mount
+  of shared storage does not matter. The trade-off: shared storage is writable
+  by any other app that holds All files access, which is the same trust the
+  desktop game places in its mods folder. `pc_mods_folder_code` checks that the
+  loader is asked for the object.
+- **Google Play** restricts `MANAGE_EXTERNAL_STORAGE` to file managers and
+  similar apps, so a store build has to drop the permission and the Mods
+  folder... button; the sideloaded APK keeps both.
+- Reading `Download/...` goes through the system's file provider, not the app's
+  own `Android/data` folder; the first launches with a large pack there should
+  be timed before they are promised to be as fast.
 
 ### Crash reports on Android
 
@@ -3885,8 +6450,9 @@ launch, let it crash, remove the line, launch again; `adb shell ls
   dp. The bar is hidden, as in a desktop's fullscreen, and drawn over the
   picture when it shows (where the window is always the whole screen,
   `bar_overlays`), so the picture and the touch controls never move: MENU on
-  the touch controls opens it, as does a tap at the top of the screen or
-  Back's Menu. The mouse SDL makes of a finger does not hover: before, its
+  the touch controls opens it (Simple's opens its Game menu, and STATES its
+  File menu), as do a tap at the top of the screen and Back's Menu. The
+  mouse SDL makes of a finger does not hover: before, its
   last place (0,0 at start, the top after a tap on the bar) kept the bar
   shown for good, and its move to a tap opened the menu that the press then
   closed. Everything else there is the desktop's.
@@ -3978,13 +6544,31 @@ untouched: with a mouse every path is the old one, pixel for pixel.
   a code mod staying off, what it refuses). `Platform_PickModZip`
   returns at once and the answer comes on the Java thread; the panel asks
   for it once per pump (`Panel_Tick`, `ModsWindow_Tick`,
-  `Platform_PickedModZip`), shows "Importing...", and then the document is
-  copied into the mods folder (`mods/.incoming.zip`, `Platform_FetchModZip`)
-  through `SDL_IOFromFile` before it is read, so a provider's stream that
-  cannot seek works too. A big `.zip` holds the frame while it is copied and
-  unpacked. `MEMORIES_IMPORT_ZIP=<file>` in `environment.txt` takes that file
+  `Platform_PickedModZip`), and then the document is copied into the mods
+  folder (`mods/.incoming.zip`, `Platform_FetchModZip`) through
+  `SDL_IOFromFile` before it is read, so a provider's stream that cannot
+  seek works too. The copy, the reading and the unpacking run on the import's
+  thread (`src/pc/mods/import_job.c`), never the game's: SDL attaches that
+  thread to Java by itself (`Android_JNI_GetEnv`), the panel shows the share
+  and Import mod... is Stop meanwhile. `MEMORIES_IMPORT_ZIP=<file>` in `environment.txt` takes that file
   instead of the picker. The picker puts the app in the background; coming
   back is as above (the panel repainted for a second).
+- **Open with** A mod's `.zip` opened with, or shared to, the game from a
+  browser, Discord or a file manager goes to the same import as Import
+  mod...: `OpenWith.java` (an exported translucent activity in its own
+  process, `:open`, with the `VIEW` and `SEND` filters for the zip types in
+  `tools/pc/package_android.py`; `content://` URIs only) writes the URI to
+  `open-with.txt` and brings `SDLActivity` forward; `open_with` in `sdl.c`
+  opens the Mods panel on it when nothing else of the game's is up, and the
+  panel asks before importing ([Mod manager](mods-window.md)).
+- **Remove** In the Mods panel's footer, left of Import mod... (on a phone,
+  on the selected mod's page): deletes the selected mod's folder from
+  `mods/` after a question, for a mod that is off or does not load (the
+  app's files folder cannot be opened by the player to do it by hand). Not
+  a mod in use this launch, nor one that came with the game; the folder must
+  be a plain `<mods>/<name>`, never a link ([Mod
+  manager](mods-window.md)). Nothing in it is Android-specific code:
+  `ModsWindow_SetImport` is what turns the button on.
 - **HD pack...** In the Mods panel's top bar, left of Save: downloads the
   latest release's HD pack (`yfm-redecomp-hd-mod-<tag>.zip`) from GitHub and
   installs it through the importer, off, as an import ([Mod
@@ -4168,11 +6752,12 @@ untouched: with a mouse every path is the old one, pixel for pixel.
   (`-gpu host`), 40-80 ms with SwiftShader; the game clock keeps time and
   presents drop frames.
 - **Portrait after the file picker (API 35 x86_64 emulator; system side,
-  not fixed):** the picker (DocumentsUI, `SDL_ShowOpenFileDialog`: the
-  first run's disc, and the mod import where it exists) opens in the
-  game's task (`dumpsys activity activities`: both in the same task) and
-  follows the device, so on a device held upright it is portrait, and
-  closing it rotates the display back to landscape in a shell transition
+  not fixed):** the picker (DocumentsUI) follows the device, whether it
+  is the mod import's (`SDL_ShowOpenFileDialog`, in the game's task:
+  `dumpsys activity activities` shows both in the same task) or the first
+  run's disc (in `DiscPicker`'s own task, `A=...game.disc`, above the
+  game's). On a device held upright it is portrait, and closing it
+  rotates the display back to landscape in a shell transition
   (likely played by SystemUI's WindowManagerShell). In one emulator boot
   that had a SystemUI ANR, two returns left the display in portrait:
   `dumpsys window` had `DisplayRotation mRotation=1` while the display's
@@ -4424,7 +7009,213 @@ audio, or assembly-replacement equivalence claim is made by these checks.
 
 ## Android arm64 (A1/A2, 2026-10-03)
 
-`--target android-arm64-v8a` builds libgame.so with G32
+### The app's game is the translated one (2026-10-16)
+
+`build_game32.py --target android-arm64-v8a` (the release workflow's
+Android job too) builds the **translated** game, the macOS memory model:
+`tools/pc/build_arm64.py --target android-arm64-translated` compiles every
+unit with the NDK's clang to IR, runs the guest pass
+(`tools/pc/llvm/guest_ir.cpp`, `llvm_guest.py`) and links `libgame.so` at 0
+(`-Wl,--build-id=sha1`, no `--image-base`); `build_android_translated` in
+`build_game32.py` then links the loader, copies the data mods and the
+language packs, builds the code mods through the same pass
+(`build_mod.py --target aarch64-translated`) with the SDK beside them,
+writes the identity files, and packs the APK as for the fixed game. Guest addresses are
+translated, not mapped, so the app needs no fixed host address at all: a
+phone whose Java runtime holds 0x80000000 (the large object space below)
+or 0xC0000000 starts the game all the same.
+
+- **The loader** (`android_loader.c`, built with
+  `-DMEMORIES_ANDROID_TRANSLATED`) is a plain `dlopen` of `libgame.so`,
+  wherever the system puts it, with no reservation; a library that will
+  not load still ends in the system's box with the device line. The
+  start-up report of #350 (`Platform_GuestMemoryHelp`,
+  `Android_OfferStartupReport`) stays for any other start failure.
+- **Fixed requests** (`compat/mman.h`): in any `MEMORIES_TRANSLATED` build
+  (macOS, Android) `mmap` with `MAP_FIXED_NOREPLACE` is
+  `Memories_TranslatedMmap` (`translated_mman.c`): host memory anywhere,
+  registered with the runtime at the guest address asked for. The text
+  arena (0x9C000000), low memory (0x9E000000) and the interpreter stack
+  (0x9FF00000) go that way, as on macOS; before, on Android they were raw
+  fixed mappings that the runtime did not know, so a held range broke the
+  translations and the interpreter stack. Linux's own flag value is kept.
+- **Unlowered units** (`build_arm64.py` `UNLOWERED`: `audio/spu.c`), in
+  both arm64 translated builds, Android and macOS. The guest pass lowers
+  every access of a port unit through `GuestRuntime_ResolveData`, which a
+  hot loop pays for: `Spu_Mix`, the audio thread's mixer, took 7.6% of the
+  app's cycles on a Galaxy A22's duel field and 20% in a 3D battle. An
+  `ORDINARY` unit skips the pass, but its globals then get no guest token,
+  which moves every token handed out after them: the region table a state
+  records (`translated_state_memory.c`) no longer matches, so every state
+  saved before would be refused, and its functions leave the signatures
+  mods are built against. An unlowered unit goes through the pass with
+  `"lower": false` (`guest_ir.cpp` `keepUnlowered`): the code is left as
+  compiled (Clang's -O0 `optnone`/`noinline` dropped, so it is optimized
+  at O2 like an ordinary unit; a `noinline` of the source's own cannot be
+  told from -O0's and goes too) and its globals are registered exactly as
+  a lowered unit's (same globals, order, sizes, identities and flags).
+  The pass refuses what it would have lowered, since the code would use it
+  raw: a guest-width pointer, a guest address (a pinned symbol, in the code
+  or a global's initializer), a pointer narrowed to 32 bits or less
+  (`ptrtoint`, or `trunc` of one), a pointer made from a runtime integer
+  (`inttoptr`), an indirect call, and hooks. `build_arm64.py` stops when
+  an entry does not exist, is not one of the target's native units or is
+  also ordinary. The rest of the contract is that every pointer such a
+  unit is handed is a host one. For `spu.c`: `Spu_Mix`'s output (SDL's
+  `feed` buffer, the silent thread's), `Spu_CdWrite`'s frames (LIBDS's
+  static XA buffer), `Spu_GetAdsr`'s two halves (LIBSPU's locals) and
+  `Spu_State`'s state are all host memory; LIBSPU's `SpuWrite` copies into
+  `Spu_Ram` by its host address; `Spu_Mix` reaches SDL's thread as a
+  function pointer (`Platform_StartAudio`), a host address that
+  `GuestRuntime_ResolveFunction` passes through as before. **For mods**:
+  the exported `Spu_*` functions now take host pointers only, as an
+  ordinary unit's functions already do, so on Android and macOS a code mod
+  that hands `Spu_GetAdsr` or `Spu_CdWrite` a pointer into guest RAM
+  crashes (a mod's own variables and buffers are host memory and are fine).
+  A golden test of the mixer's output, which this change keeps bit for bit,
+  is proposed separately. Galaxy A22 (simpleperf, cpu-cycles, three runs
+  before and two after, 2026-11-17): `Spu_Mix` 78-79 to 28 Mcycles/s on
+  the duel field (about 2.8x less; 7.6% to 2.9% of the app) and 155-160 to
+  50 Mcycles/s in a 3D battle (about 3.1x; 19.5-20.3% to 7.4%); the whole
+  app 1.03 to 0.98 Gcycles/s on the field and 0.78-0.80 to 0.68 in the
+  battle. A state saved by the build before loads in the build after
+  ("carried over by its symbol table"), and the two builds' states record
+  the same 11,485 non-heap regions.
+- **Save states** name the game by its GNU build ID (`translated_state_backend.c`,
+  `dl_iterate_phdr`) and are relocated to where it is loaded, so they carry
+  from one launch to the next; `check_load_bias` (`android.c`, which kept a
+  fixed game's states for one launch when it loaded elsewhere) is not
+  built. The log says `libgame.so at <address> (translated)`: a crash
+  address is symbolized as its offset from that. **Across builds** (an app
+  update, 2026-10-17): `symbols/<id>.txt` is version 2
+  (`tools/pc/translated_symbols.py`): every function, data object and
+  section start of `libgame.so` (linked at 0) by offset, statics qualified
+  by their unit (`duel.c:put`), with a hash of each one's content and of
+  the gap after it (dynamically relocated words and the instruction fields
+  that depend on placement left out). Crash reports add the load address
+  (`debug/symbols.c`, an ordinary unit, so its table is never in a state).
+  Every state carries its build's table (`arm64-symbols`). A state of
+  another build is either carried right or refused
+  (`translated_state_symbols.c`): a function's start goes to the function
+  of that name; a return address inside a function only on the native
+  stack and only when the function's content is the same; the start or
+  inside of a data object, or the gap after it (string pools), only when
+  its content (and the gap's) is the same; a name that is not unique,
+  aliases that split, code padding and veneers, and anything past the old
+  image are refused. The pre-load check classifies exactly the words
+  apply() relocates (the stack, the saved registers and the saved
+  `jmp_buf`s by the stack's rule), with the old image's size, and the load is refused,
+  with how many addresses changed, before anything is applied; PS1 RAM
+  (`memory`) is copied as it is and not scanned, as the same build's loads
+  never relocated it. A state of the fixed-memory game (v0.3.0) is
+  refused: "this state uses another architecture or state format". The
+  desktop games' tables (`state.c`) still number repeated statics by link
+  order (`put#2`), so a callback stored to one unit's static could be
+  carried to another unit's after the link order changes; the fix there
+  would be the same qualification by unit (STT_FILE on ELF, the COFF
+  `.file` records on Windows) in `write_build_identity`.
+- **Code mods** (2026-10-16, [modding.md, "Android code
+  mods"](modding.md#android-code-mods-aarch64-translated)) are
+  `<library>.aarch64-translated.o`: each unit of the mod through the guest
+  pass as the game's are, `-O2 -fPIC`, and a registration pair
+  (`MemoriesModRegisterGlobals`/`MemoriesModUnregisterGlobals`) that
+  `object_loader.c` calls before `MemoriesModInit` and on free. The loader
+  maps the image anywhere above 4 GB (`TRANSLATED_OBJECTS`): the code
+  reaches the game through GOT entries and veneers. `build_arm64.py` writes
+  what a mod is translated with beside the export table:
+  `mod_translation.json` (the aliases, the C library's runtime wrappers,
+  the pinned guest addresses, the pointer-free math the C library lends)
+  and `mod_signatures.json`; the SDK carries both with
+  `exports.aarch64-translated.txt`, and so do the desktop SDKs
+  (`package.py`, the release workflow's `sdk-exports-aarch64-translated`
+  artifact). A `.aarch64.o` of the fixed game stays off with "was built
+  for the fixed-memory Android game: rebuild this mod", whether it has its
+  own name or the new one (the `.memories.abi` tag). The APK carries the
+  four code mods built so: 3D Monsters, Hand Camera, AI Hard Mode and
+  yamyi's.
+- **Toolchain.** The pass is built against LLVM 21.1.8, the version of
+  `macos_toolchain.json`. On Linux (CI) `llvm_guest.py` fetches the official
+  `LLVM-21.1.8-Linux-X64.tar.xz` (`linux_toolchain.json`, SHA-256 checked)
+  and unpacks only `llvm-config`, the headers, the static libraries and
+  `lld` (about 620 MB of 2 GB; the `parts` of `linux_toolchain.json`) into
+  `tmp/pc/llvm-linux`; the system's `g++` compiles the pass (zlib1g-dev,
+  libzstd-dev and libxml2-dev for `--system-libs`). The archive's static
+  libraries are ThinLTO bitcode, not objects, which GNU ld cannot read
+  ("file format not recognized"), so the link is the archive's own `lld`
+  (`-B<llvm>/bin -fuse-ld=lld`), which compiles them with LLVM 21. On
+  Windows there is no official archive with the libraries:
+  `MEMORIES_GUEST_LLVM` names a local LLVM 21.1.8 build or install folder
+  (one whose `llvm-config` finds its headers under `include/` and its
+  libraries under `lib/`) and `MEMORIES_GUEST_CXX` the C++ compiler
+  (llvm-mingw's `clang++`, linked `-static`). The NDK's clang emits the IR.
+- **The SDK's guest pass** (2026-10-17). A mod's clang writes the IR the pass
+  reads and compiles the IR it writes, and LLVM reads the IR of its own
+  version or older, so the pass an SDK ships is built against the LLVM of
+  the SDK's own clang (llvm-mingw 20260922: clang 23.1.2 -> LLVM 23), where the
+  game stays translated with LLVM 21 (`llvm_guest.py`, untouched): the game
+  and a mod meet through `mod_translation.json`/`mod_signatures.json`, not a
+  compiler version. Only a clang of the pass's own LLVM both has its IR read
+  by the pass and reads the pass's (an older one reads a newer IR by luck, a
+  newer one is refused by the pass), so that is what `build_mod.py` demands
+  (`MEMORIES_MOD_ALLOW_OTHER_CLANG=1` lets an older one through, warning).
+  `tools/pc/build_sdk_guest_ir.py` builds it, pinned by
+  `tools/pc/sdk_llvm.json` (version, URL and SHA-256 per system; `--pin` fills
+  the digests from the release's published ones): on Linux from the official
+  release archive (headers, `llvm-config` and the static libraries unpacked
+  as `llvm_guest.py` does; the build stops saying what is missing if the
+  archive lacks them) with the system's `c++`, `-static`; on Windows from the
+  official source release, whose three libraries it needs (`LLVMCore`,
+  `LLVMIRReader`, `LLVMSupport`) are built with the SDK's llvm-mingw (the
+  official Windows archive is built for the MSVC C++ ABI, which llvm-mingw
+  cannot link), `-static` too. It runs the result (`--llvm-major`, then the
+  three operations on a unit) and reads its imports (only the system's DLLs
+  on Windows, no NEEDED entry on Linux) before it counts. Like `memories-pc.exe`
+  (notes/pc-release.md, "VirusTotal") it ships without symbols, on Windows
+  with version information (`windres`, the game's fields) and the PE
+  checksum `package.py` fills in; `test_package.py` holds it to the same
+  checks, and the release's VirusTotal step scans it too. `memories-guest-ir
+  --llvm-major` is what `build_mod.py` holds the modder's clang against; a
+  pass that cannot be started at all (a quarantined file) is named as that,
+  not taken for an older one. `package.py --guest-ir` puts it in each SDK
+  (`sdk/tools/memories-guest-ir[.exe]`; `test_package.py` requires it), and
+  the release workflow's `sdk-guest-ir` job builds one per system. The
+  `package` job then builds `mods/hand-camera` for Android from the packed
+  SDK with llvm-mingw alone (`check_sdk_mod.py`), and uploads the IR clang
+  and the pass wrote (`sdk-mod-ir-<system>`); the `android` job uploads the
+  same mod's through the game's own LLVM 21 pass (`sdk-mod-ir-llvm21`), to
+  diff.
+- **The fixed game** is still built with `--android-memory fixed` (or
+  `MEMORIES_ANDROID_MEMORY=fixed`), for comparison and for the aarch64
+  code mods; everything below about 0xC0000000 and the guest ranges is
+  about it.
+- **Test build hooks.** `build_arm64.py` adds `MEMORIES_TEST_HOOKS` to an
+  Android build without `--release`, as `build_game32.py` does.
+  `MEMORIES_TEST_HOLD_GUEST=1` in `environment.txt` holds 2 MiB of host
+  memory at 0x80000000 named as ART's large object space in both games: the
+  fixed one stops with "The game cannot start" ("Android's Java runtime
+  already uses memory this game needs (0x80000000-0x801FFFFF)", failed
+  step "the addresses from 0x80000000 to 0x801FFFFF could not be had
+  (something else in this process already holds them)", with or without
+  `MEMORIES_TEST_OLD_KERNEL=1`; v0.3.0 said "(File exists)" on the phones of
+  #372), the translated one starts. In the translated
+  game the value can list several addresses, 2 MiB held at each:
+  `0x80000000,0x9C000000,0x9E000000,0x9FF00000` also holds the text arena,
+  low memory and the interpreter stack, which it then takes elsewhere
+  (the fixed requests above) without a word in the log. An entry
+  `START-END` holds that whole range (each free 2 MiB of it when part is
+  taken already, as on the emulator): `0x762fd000-0x962fd000` is the large
+  object space of #372 (Retroid Pocket Nova, Android 13, where v0.3.0
+  stopped with "cannot map guest memory at 0x80000000: File exists"), which
+  the translated game starts past, with its code mods (2026-10-16). The device
+  runner's `MEMORIES_RUNNER_HOLD_LOW` (`tools/pc/android/runner.c`) holds
+  0x7C000000-0x9C000000 the same way.
+- **Speed:** on the x86_64 emulator, which runs arm64 code through a
+  translator, no speed figure means anything: the first-duel recording
+  (5241 VBlanks) played in the app in 131 s and 214 s translated (two runs)
+  and 186 s fixed (2026-10-16). A phone's per-frame timing is still to be
+  measured.
+
+`--target android-arm64-v8a --android-memory fixed` builds libgame.so with G32
 pointers (`WIDE` in build_game32.py: the windows-x64 flags), clang's
 `-mharden-sls=blr` thunks in AArch64 form (`branch_thunks.c`; the build
 checks that no `br`/`blr` escapes them), `setjmp_aarch64.S` and
@@ -4461,11 +7252,94 @@ are where it would show (a fault at a truncated address).
 
 **The guest's own ranges have the same limit:** guest RAM at 0x80000000
 (and its mirror at 0xA0000000), the scratchpad view at 0x9F800000 and the
-game stack at 0xB0000000 must be free, and with Android 10-13's concurrent
-copying collector a `dalvik.vm.heapsize` of about 870m or more reaches
-0x80000000. The game then stops with "cannot map guest memory at ...", the
-reason, and the mappings that hold the range ("occupied by", in logcat);
-it does not run elsewhere.
+game stack at 0xB0000000 must be free. The game then stops; it does not run
+elsewhere.
+
+**Where ART's concurrent copying collector runs, its large object space
+holds guest RAM (v0.3.0, a Redmi Note 8 Pro with Android 10, 2026-10-11).**
+The heap is laid out once, in the zygote, and every app process inherits
+it. On arm64 ART places its low-4-GB mappings itself (`MemMap`'s low 4 GB
+allocator, a first-fit scan from a random start below 1 GB that goes on
+up to 4 GB) and its large object space is one free-list reservation of
+`dalvik.vm.heapsize` bytes, made after the heap proper (AOSP
+`runtime/gc/heap.cc`, `heap.h`'s `kDefaultLargeObjectSpaceType`, the same
+from Android 7 to 14). With the concurrent copying collector (the default
+from Android 8; Android 7's CMS has the same two-capacity layout) the
+region space is reserved at twice the heap size from 0x12C00000, so with
+the usual `heapsize` of 512m (`phone-xhdpi-*-dalvik-heap.mk`) it ends
+near 0x52C00000, the 484 MiB or less left before the boot image
+(0x70000000 with up to 16 MiB of random shift either way) cannot take
+512 MiB, and the large object space goes right after the boot image and
+the non-moving space, over 0x80000000 and 0x90000000, on every start of
+such a phone (a heap size of about 450m or less fits below, and where it
+then goes depends on the scan's random start). AOSP's own arm64 sample of
+an app's maps (`system/libprocinfo/testdata/maps`) shows that resulting
+layout, though from a smaller region space (0x12C00000-0x2AC00000): the
+512 MiB large object space at 0x77B8B000-0x97B8B000, after the
+non-moving space, and the JIT caches after it to 0x9BB8B000. The Xiaomi 11T Pro above has
+ART code from android-16 on (an updated ART module), which starts the heap
+at 0x02000000 instead of 0x12C00000: its layout is exactly the concurrent
+copying collector's at that base (a region space of twice 512m to
+0x42000000 in the zygote, clamped to twice the 256m growth limit in the
+app, which leaves 0x22000000-0x42000000 a hole), so the large object space
+fits below the boot image (0x42000000) and the game runs. Whether that
+phone uses the userfaultfd collector is not shown; it would fit too. So the
+phones in question are the ones whose ART is older than android-16's and
+runs the concurrent copying or CMS collector, with a heap size of about
+450m or more (the JIT caches, 128 MiB in an app from Android 11, can take
+the range from about 450m; the large object space always does from about
+503m; 512m is the usual value): Android 7 to 11 (the ART module never
+updates there), and 12 to 15 without ART module updates (no Play system
+updates, e.g. HarmonyOS) or where the module runs concurrent copying
+because the kernel lacks the userfaultfd features. The x86_64 emulator does not show it
+(x86_64 ART maps with `MAP_32BIT` and a map-per-object large object
+space), so the layout is known from ART's source and that sample, and is
+to be confirmed by a player's report (below). Nothing in the app comes
+before the zygote's heap, and the game's addresses are linked in: the
+ways out are a game process that is not the zygote's child (a native
+process for the game, with the picture and input carried to the app) or
+a guest that is not at fixed addresses. The app now ships the second (the
+translated game, at the top of this section).
+
+**Kernels before 4.17 do not know `MAP_FIXED_NOREPLACE`** (Android 7-10
+phones: 3.18, 4.4, 4.9, 4.14) and take the address as a hint: a free range
+is given as asked, a taken one goes wherever the kernel puts it (in a
+64-bit app top-down from below the stack, far above 4 GB, so never onto
+another fixed range). Every fixed mapping that must not replace anything
+(the guest's ranges and views, the stacks, the low memory region, the
+text arena, mod arenas and images, the loader's reservation; not the code
+mod loader's map over its own held range, nor the kernel probe) goes
+through `Memories_MapFixed` (`compat/mman.h`), which undoes such a mapping and
+answers EEXIST as a newer kernel does; it never checks the range and then
+maps with `MAP_FIXED`, since ART's own threads map below 4 GB in between.
+On such a kernel the message read "the system placed them elsewhere";
+the occupant was the same. `Memories_KernelRefusesTakenRange` (`image.c`)
+probes which kernel this is, for the report.
+
+**What the player sees.** When guest memory cannot be mapped, the app
+shows "The game cannot start" in the system's message box: who holds the
+range (Android's Java runtime when the holder is a `dalvik-` mapping),
+the range, the phone's model, Android and kernel versions, the heap size
+and the first holder, short enough to fit with its buttons in landscape
+(the box does not scroll). Share and Save to Downloads hand out a
+start-up report (`Android_OfferStartupReport`, `android_report.c`; the
+same ReportProvider and MediaStore paths as the crash report, the box
+coming back after each so the process that serves the file stays):
+the app's version, the device, the failed step, the kernel and whether
+it knows `MAP_FIXED_NOREPLACE`, `dalvik.vm.heapsize`, `heapgrowthlimit`
+and `ro.dalvik.vm.enable_uffd_gc`, the holders, and every mapping of the
+process below 4 GB. The loader's own refusal (0xC0000000 taken) puts the
+device and the first two holders in its message the same way. In a test
+build, `MEMORIES_TEST_HOLD_GUEST=1` (or an address) holds 2 MiB at
+0x80000000 named as ART's large object space, and
+`MEMORIES_TEST_OLD_KERNEL=1` drops the flag from the game's own fixed
+mappings as a kernel before 4.17 does (both through `environment.txt` in
+the app; the loader runs before that file is read and is built without
+test hooks, so its reservation keeps the flag). A scripted or headless
+run gets no box with buttons: the message goes to the error box (and the
+log) with "send a screenshot" instead. On Linux -m32 the replays
+first-duel, mod-3d-monsters and mod-hand-camera match with
+`--env MEMORIES_TEST_OLD_KERNEL=1`.
 
 **The retail scratchpad is never used in the app.** 0x1F800000 lies inside
 ART's heap there (the port says "0x1f800000 is taken here; the scratchpad

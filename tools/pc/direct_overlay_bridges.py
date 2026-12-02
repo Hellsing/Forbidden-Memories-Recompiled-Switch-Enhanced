@@ -5,16 +5,23 @@ ENTRIES = {'func_8016AA6C': (0x8016AA6C, False),
            'func_80168FB4': (0x80168FB4, False),
            'func_801462B0': (0x801462B0, 'effect')}
 
-def validate_signature(name, signature, extends_short=True):
-    """extends_short: the target's C ABI marks a short argument signext,
-    as Apple's ARM64 ABI does; standard AAPCS64 (ELF: the Switch) leaves
-    extending it to the callee and marks nothing."""
+def validate_signature(name, signature, aapcs64=False):
+    """aapcs64: the target follows standard AAPCS64 (ELF: Android, the
+    Switch), which leaves extending a short argument to the callee and marks
+    nothing. Darwin's ARM64 ABI has the caller sign-extend it."""
     validate_c_abi(name, signature)
+    extends_short = not aapcs64
     expected = ([('i16', extends_short), ('i16', extends_short), ('i32', False), ('ptr', False)]
                 if name == 'func_801462B0' else
                 [('i32', False)] if ENTRIES[name][1] else [])
     actual = [(parameter['kind'], parameter['signext'])
               for parameter in signature['parameters']]
+    # Darwin's ARM64 ABI has the caller sign-extend the i16 arguments;
+    # AAPCS64 (Android, aapcs64=True) leaves that to the callee, so clang
+    # marks no parameter there and the bridge, built for the same target,
+    # agrees. Darwin keeps the strict check.
+    if aapcs64:
+        expected = [(kind, False) for kind, _ in expected]
     if (signature['result'] != 'void' or signature['variadic'] or
             actual != expected):
         raise ValueError(f'Unsupported direct overlay entry signature: {name}: {signature}')

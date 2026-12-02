@@ -53,25 +53,54 @@ static int make_dir(const char *path)
     return -1;
 }
 
+#ifdef _WIN32
+#define SEPARATOR(c) ((c) == '/' || (c) == '\\')
+#else
+#define SEPARATOR(c) ((c) == '/')
+#endif
+
+/* Where the folders to make begin: past a leading separator and, on
+ * Windows, past a drive ("C:", "C:/") or a share ("//server/share/"), which
+ * mkdir cannot make. A folder named in the environment may spell its drive
+ * "C:/..." (mkdir and stat both refuse a bare "C:", so the whole call
+ * failed), or use backslashes throughout (no parent was made before them). */
+static size_t root_length(const char *path)
+{
+#ifdef _WIN32
+    size_t at = 2;
+    int part;
+    if (isalpha((unsigned char)path[0]) && path[1] == ':') return SEPARATOR(path[2]) ? 3 : 2;
+    if (SEPARATOR(path[0]) && SEPARATOR(path[1])) {
+        for (part = 0; part < 2; part++) {
+            while (path[at] && !SEPARATOR(path[at])) at++;
+            if (path[at]) at++;
+        }
+        return at;
+    }
+#elif defined(__SWITCH__)
+    {
+        /* "sdmc:/": a device's root is no folder to make. */
+        const char *colon = strchr(path, ':');
+        if (colon && SEPARATOR(colon[1])) return (size_t)(colon - path) + 2;
+    }
+#endif
+    return SEPARATOR(path[0]) ? 1 : 0;
+}
+
 int Paths_MakeDirs(const char *path)
 {
     char work[PATH_MAX_];
-    size_t length = strlen(path), i, first = 1;
+    size_t length = strlen(path), root, i;
     if (length >= sizeof(work)) return -1;
     memcpy(work, path, length + 1);
-    while (length > 1 && work[length - 1] == '/') work[--length] = '\0';
-#ifdef __SWITCH__
-    {
-        /* "sdmc:/": a device's root is no folder to make */
-        const char *colon = strchr(work, ':');
-        if (colon && colon[1] == '/') first = (size_t)(colon - work) + 2;
-    }
-#endif
-    for (i = first; i < length; i++) {
-        if (work[i] != '/') continue;
+    root = root_length(work);
+    while (length > 1 && length > root && SEPARATOR(work[length - 1])) work[--length] = '\0';
+    for (i = root > 1 ? root : 1; i < length; i++) {
+        char separator = work[i];
+        if (!SEPARATOR(separator) || SEPARATOR(work[i - 1])) continue;
         work[i] = '\0';
         if (make_dir(work)) return -1;
-        work[i] = '/';
+        work[i] = separator;
     }
     if (make_dir(work)) return -1;
     return 0;
@@ -372,8 +401,60 @@ static int join(char *out, size_t size, const char *root, const char *relative, 
     return 0;
 }
 
+/* The player's progress (Paths_SetProgressDir): the save slots, what they
+ * keep beside them by token, and the memory card images. */
+static const char *const PROGRESS[] = {"saves", "cards", "packs", "duelists", "decks", "tower", "memcard1.mcd",
+                                       "memcard2.mcd"};
+static char progress_dir[PATH_MAX_];
+
+int Paths_IsProgress(const char *relative)
+{
+    size_t i, length = relative ? strcspn(relative, "/") : 0;
+    for (i = 0; i < sizeof(PROGRESS) / sizeof(PROGRESS[0]); i++) {
+        if (length == strlen(PROGRESS[i]) && !strncmp(relative, PROGRESS[i], length)) return 1;
+    }
+    return 0;
+}
+
+const char *Paths_ProgressName(int index)
+{
+    return index >= 0 && (size_t)index < sizeof(PROGRESS) / sizeof(PROGRESS[0]) ? PROGRESS[index] : NULL;
+}
+
+void Paths_SetProgressDir(const char *directory)
+{
+    snprintf(progress_dir, sizeof(progress_dir), "%s", directory ? directory : "");
+}
+
+const char *Paths_ProgressDir(void)
+{
+    return progress_dir[0] ? progress_dir : NULL;
+}
+
+/* What a code mod stores (mod-data/<id>/, Mods_OpenData): while a replay plays, under the replay's own folder. */
+static char mod_data_dir[PATH_MAX_];
+#define MOD_DATA_ROOM 200   /* "/mod-data/" and an id of 63 and "/" and a name of 100, with some to spare */
+
+int Paths_SetModDataDir(const char *directory)
+{
+    size_t length = directory ? strlen(directory) : 0;
+    /* A path that does not fit, with room under it for "/mod-data/<id>/<name>", is refused, not cut: a cut path is another
+     * folder, and what a mod writes there is not the replay's. The redirect is as it was. */
+    if (length + MOD_DATA_ROOM >= sizeof(mod_data_dir)) return -1;
+    snprintf(mod_data_dir, sizeof(mod_data_dir), "%s", directory ? directory : "");
+    return 0;
+}
+
+const char *Paths_ModDataDir(void)
+{
+    return mod_data_dir[0] ? mod_data_dir : NULL;
+}
+
 int Paths_User(char *out, size_t size, const char *relative)
 {
+    if (progress_dir[0] && Paths_IsProgress(relative)) return join(out, size, progress_dir, relative, 1);
+    if (mod_data_dir[0] && relative && !strncmp(relative, "mod-data", 8) && (!relative[8] || relative[8] == '/'))
+        return join(out, size, mod_data_dir, relative, 1);
     return join(out, size, Paths_UserDir(), relative, 1);
 }
 

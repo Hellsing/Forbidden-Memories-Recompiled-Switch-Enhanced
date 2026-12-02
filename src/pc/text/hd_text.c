@@ -31,9 +31,11 @@
 #include "pc/render/soft_gpu.h"
 #include "pc/cards/art.h"
 #include "pc/cards/cards.h"
+#include "pc/cards/fields.h"
 #include "pc/cards/tables.h"
 #include "pc/cards/duel_ui.h"
 #include "pc/saves/save_slots.h"
+#include "pc/guest/try_alloc.h"
 #include "game/save_data.h"
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -733,15 +735,20 @@ static int render(int slot, const unsigned char cell[CELL][CELL], int large, uin
 /* A new atlas for another factor: every picture is made again. */
 static int make_atlas(int wanted)
 {
+    /* There was no room for this factor (it is kept negative): the game's own
+     * font goes on being drawn, and this is not tried again for every glyph of
+     * every frame. */
+    if (wanted == -factor) return 0;
     free(atlas);
     side = SLOTS_ACROSS * CELL * wanted;
-    atlas = calloc((size_t)side * (size_t)side, 1);
+    atlas = Memories_TryCalloc((size_t)side * (size_t)side, 1);
     memset(entries, 0, sizeof(entries));
     memset(titles, 0, sizeof(titles));
     entry_count = slots_used = 0;
     generation++;
     if (!atlas) {
-        factor = side = 0;
+        factor = -wanted;
+        side = 0;
         return 0;
     }
     factor = wanted;
@@ -752,13 +759,14 @@ static int make_atlas(int wanted)
 
 int HdText_Cell(int bank, int page_x, int page_y, int large, int u, int v, int wanted, int *atlas_u, int *atlas_v)
 {
-    const uint16_t *words = bank ? SoftGpu_BankPixels(bank) : SoftGpu_Vram();
+    const uint16_t *words = bank ? SoftGpu_BankPixels(bank) : SoftGpu_VramRaw();
     unsigned char cell[CELL][CELL];
     uint32_t key, sum;
     unsigned at;
     int seen = 1;
     Entry *entry;
     if (wanted < 2 || wanted > MAX_FACTOR || !words || (bank && bank != GLYPHS_BANK)) return 0;
+    if (!bank) SoftGpu_Settle(page_x, page_y, 64, 256); /* the cell, and the font measured over its page */
     if (wanted != factor && !make_atlas(wanted)) return 0;
     key = 0x8000000u | (uint32_t)bank << 22 | (uint32_t)(page_x / 64) << 18 | (uint32_t)(page_y / 256) << 17 |
           (uint32_t)(large != 0) << 16 | (uint32_t)(u & 255) << 8 | (uint32_t)(v & 255);
@@ -812,6 +820,14 @@ int HdText_Cell(int bank, int page_x, int page_y, int large, int u, int v, int w
     return 1;
 }
 
+const uint8_t *HdText_CellPixels(int large, int u, int v, int wanted, int *stride)
+{
+    int au, av;
+    if (!HdText_Cell(0, 10 * 64, 0, large, u, v, wanted, &au, &av)) return NULL;
+    *stride = side;
+    return atlas + (size_t)(av * factor) * side + au * factor;
+}
+
 const uint8_t *HdText_Atlas(int *size, int *first, int *last, unsigned *atlas_generation)
 {
     *size = side;
@@ -840,7 +856,7 @@ static uint32_t title_sum(const uint16_t *words, int x, int y)
 
 void HdText_TitleUploaded(int card, int x, int y)
 {
-    const uint16_t *words = SoftGpu_Vram();
+    const uint16_t *words = SoftGpu_VramRaw();
     TitleUpload *upload = NULL;
     unsigned i;
     /* A card pack's plate (Cards_OverrideArt) is not the card's name: it
@@ -851,6 +867,7 @@ void HdText_TitleUploaded(int card, int x, int y)
         if (title_uploads[i].card && title_uploads[i].x == x && title_uploads[i].y == y) upload = &title_uploads[i];
     }
     if (!upload) upload = &title_uploads[title_upload_next++ % TITLE_UPLOADS];
+    SoftGpu_Settle(x, y, CARD_TITLE_WIDTH / 4, CARD_TITLE_HEIGHT);
     upload->x = x;
     upload->y = y;
     upload->sum = title_sum(words, x, y);
@@ -860,7 +877,13 @@ void HdText_TitleUploaded(int card, int x, int y)
 int HdText_Title(int page_x, int page_y, int u, int v, int wanted, int *atlas_u, int *atlas_v, int *title_u,
                  int *title_v)
 {
-    const uint16_t *words = SoftGpu_Vram();
+    return HdText_TitleCard(page_x, page_y, u, v, wanted, atlas_u, atlas_v, title_u, title_v, NULL);
+}
+
+int HdText_TitleCard(int page_x, int page_y, int u, int v, int wanted, int *atlas_u, int *atlas_v, int *title_u,
+                     int *title_v, int *card)
+{
+    const uint16_t *words = SoftGpu_VramRaw();
     int vx = page_x + (u & 255) / 4, vy = page_y + (v & 255), i, place = -1, oldest = 0;
     const TitleUpload *upload = NULL;
     char name[128];
@@ -875,6 +898,7 @@ int HdText_Title(int page_x, int page_y, int u, int v, int wanted, int *atlas_u,
         }
     }
     /* Words written over since are not a title any more. */
+    if (upload) SoftGpu_Settle(upload->x, upload->y, CARD_TITLE_WIDTH / 4, CARD_TITLE_HEIGHT);
     if (!upload || title_sum(words, upload->x, upload->y) != upload->sum) return 0;
     if (!Cards_NameUtf8(upload->card, name, sizeof(name))) return 0;
     for (c = name; *c; c++) hash = (hash ^ (unsigned char)*c) * 16777619u;
@@ -902,6 +926,7 @@ int HdText_Title(int page_x, int page_y, int u, int v, int wanted, int *atlas_u,
     *atlas_v = (TITLE_TOP + place / TITLES_ACROSS) * CELL;
     *title_u = (upload->x - page_x) * 4;
     *title_v = upload->y - page_y;
+    if (card) *card = upload->card;
     return 1;
 }
 
@@ -918,6 +943,7 @@ static int texel(const uint16_t *words, int depth, int page_x, int page_y, int u
 /* A palette entry as 0-255 red, green, blue. */
 static void color(const uint16_t *words, int clut_x, int clut_y, int index, double rgb[3])
 {
+    SoftGpu_Settle(clut_x + index, clut_y, 1, 1);
     uint16_t word = words[(clut_y & (SOFT_GPU_HEIGHT - 1)) * SOFT_GPU_WIDTH + ((clut_x + index) & (SOFT_GPU_WIDTH - 1))];
     rgb[0] = (word & 31) * 8.0;
     rgb[1] = ((word >> 5) & 31) * 8.0;
@@ -961,6 +987,8 @@ static int make_ramp(const uint16_t *words, int clut_x, int clut_y, int from, in
     return n;
 }
 
+#define SHEET_WORDS 64 /* a row of the ten digits' words, at most */
+
 /* The sheets the duel draws numbers from: digit d is the cell at
  * u + d * step, v. Each is measured from its own ten digits: the outline
  * (the index round them), the fill (the commonest inside), the ramp between
@@ -975,6 +1003,8 @@ typedef struct {
     int ok;
     signed char drawn[10];                     /* 1 drawn, -1 none, 0 not yet */
     Retail r;
+    uint16_t seen[CELL][SHEET_WORDS];          /* the words `sum` was taken from (sheet_unchanged) */
+    int seen_ok;
 } Sheet;
 
 /* The duel's sheet is read through six palette rows (the hand, the card
@@ -1004,6 +1034,29 @@ static uint32_t read_digit(const uint16_t *words, const Sheet *s, int d, unsigne
         }
     }
     return sum;
+}
+
+/* Whether VRAM holds the words the ten digits were last read from, so their
+ * sum is the same. It compares every word, a difference or not, and copies
+ * the ones that differ for the next time. HdText_Hud asks for every digit
+ * drawn, and comparing the words costs less than reading the texels. */
+static int sheet_unchanged(const uint16_t *words, Sheet *s)
+{
+    int shift = s->depth ? 1 : 2, first = s->u >> shift;
+    int count = ((s->u + 9 * s->step + s->width - 1) >> shift) - first + 1, same = s->seen_ok, x, y;
+    if (count > SHEET_WORDS || s->height > CELL) return 0;
+    for (y = 0; y < s->height; y++) {
+        const uint16_t *row = words + (size_t)((s->page_y + s->v + y) & (SOFT_GPU_HEIGHT - 1)) * SOFT_GPU_WIDTH;
+        for (x = 0; x < count; x++) {
+            uint16_t word = row[(s->page_x + first + x) & (SOFT_GPU_WIDTH - 1)];
+            if (s->seen[y][x] != word) {
+                s->seen[y][x] = word;
+                same = 0;
+            }
+        }
+    }
+    s->seen_ok = 1;
+    return same;
 }
 
 static int measure_sheet(Sheet *s, const uint16_t *words)
@@ -1373,6 +1426,8 @@ typedef struct {
     int pieces, rect[2][4];                             /* u, v, w, h of each, left to right */
     int column, row;                                    /* the picture's first cell in the HUD rows */
     int lettering;                                      /* the labels it is lettered with, or NO_LETTERING */
+    int terrain;                                         /* one of the FIELD box's six terrain words */
+    char shown[32];                                      /* the word last drawn into it, when terrain */
     uint32_t sum;
     unsigned made;
     signed char drawn;
@@ -1425,14 +1480,24 @@ static void make_labels(void)
     /* The card kinds, beside the duel's digits (duel_card_frame_draw.c), in
      * the hand and on the card bar: the sheet's six palette rows. */
     for (i = 0; i < 4; i++) add_label(1, 896, 256, 256, 241, 246, kinds[i], 1, OUTLINE, 0, i * 32, 96, 32, 16, 0, 0, 0, 0, 4 + 2 * i, 2);
-    /* The FIELD box (duel HUD): its word, and the terrains' names. */
+    /* The FIELD box (duel HUD): its word, and the terrains' names. Each
+     * terrain word is marked `terrain` so HdText_Hud can show the active
+     * field's own name there instead (fields.h, Fields_HasCustomName),
+     * the same way HdText_TitleCard always asks Cards_NameUtf8 for a
+     * card's live name rather than keeping "Dark Magician" hardcoded. */
     add_label(0, 704, 0, 720, 252, 252, "FIELD", 0, CLEAR, 4, 24, 88, 40, 8, 0, 0, 0, 0, 18, 1);
     add_label(0, 704, 0, 720, 252, 252, "FOREST", 0, BOX, 0, 64, 112, 32, 16, 0, 0, 0, 0, 12, 2);
+    labels[label_count - 1].terrain = 1;
     add_label(0, 704, 0, 720, 252, 252, "WASTELAND", 0, BOX, 0, 96, 80, 32, 16, 112, 32, 16, 16, 14, 2);
+    labels[label_count - 1].terrain = 1;
     add_label(0, 704, 0, 720, 252, 252, "MOUNTAIN", 0, BOX, 0, 64, 96, 32, 16, 112, 96, 16, 16, 17, 2);
+    labels[label_count - 1].terrain = 1;
     add_label(0, 704, 0, 720, 252, 252, "MEADOW", 0, BOX, 0, 64, 80, 32, 16, 112, 48, 16, 16, 20, 2);
+    labels[label_count - 1].terrain = 1;
     add_label(0, 704, 0, 720, 252, 252, "SEA", 0, BOX, 0, 96, 112, 24, 16, 0, 0, 0, 0, 23, 2);
+    labels[label_count - 1].terrain = 1;
     add_label(0, 704, 0, 720, 252, 252, "DARK", 0, BOX, 0, 96, 96, 16, 16, 120, 112, 8, 16, 25, 2);
+    labels[label_count - 1].terrain = 1;
     /* The card view's ATK and DFD, and its digits, in the plates' inks
      * (func_80028B08): row 248 for ATK, 249 for DFD. */
     add_label(0, 960, 256, 496, 248, 249, "ATK", 1, CLEAR, 0, 0, 206, 24, 12, 0, 0, 0, 0, 14, 1);
@@ -1452,6 +1517,7 @@ static uint32_t read_label(const uint16_t *words, const Label *l, unsigned char 
 {
     uint32_t sum = 2166136261u;
     int i, x, y, at = 0;
+    SoftGpu_Settle(l->page_x, l->page_y, l->depth ? 128 : 64, 256);
     memset(texels, 0, 16 * 64);
     for (i = 0; i < l->pieces; i++) {
         for (y = 0; y < l->rect[i][3]; y++) {
@@ -1568,7 +1634,7 @@ static const Lettering *measure_lettering(const uint16_t *words, int which)
     return g;
 }
 
-static int make_label(const uint16_t *words, const Label *l, unsigned char texels[16][64], int width)
+static int make_label(const uint16_t *words, const Label *l, const char *text, unsigned char texels[16][64], int width)
 {
     int border[256] = {0}, all[256] = {0}, y, n, f = factor;
     int height = l->rect[0][3];
@@ -1577,7 +1643,7 @@ static int make_label(const uint16_t *words, const Label *l, unsigned char texel
     const Shape *shape = NULL;
     void *face = l->serif ? CardArt_SerifFace() : NULL;
     uint8_t *origin = atlas + (size_t)(HUD_TOP + l->row) * CELL * f * side + (size_t)l->column * CELL * f;
-    if (!face) face = Glyphs_Face((unsigned char)l->text[0]);
+    if (!face) face = Glyphs_Face((unsigned char)text[0]);
     if (l->lettering) {
         const Lettering *g = measure_lettering(words, l->lettering);
         if (!g) return 0;
@@ -1588,7 +1654,7 @@ static int make_label(const uint16_t *words, const Label *l, unsigned char texel
         if (!n) return 0;
     }
     for (y = 0; y < CELL * f; y++) memset(origin + (size_t)y * side, 0, (size_t)(width + 15) / 16 * CELL * f);
-    if (!set_text(face, &texels[0][0], 64, 0, 0, width, height, l->text, ramp, n, l->style == OUTLINE, l->shadow, 0,
+    if (!set_text(face, &texels[0][0], 64, 0, 0, width, height, text, ramp, n, l->style == OUTLINE, l->shadow, 0,
                   shape, origin)) {
         return 0;
     }
@@ -1705,7 +1771,7 @@ static int make_name(const uint16_t *words, const char *name, int which, int *wi
 
 int HdText_NameBox(int wanted, int which, int *atlas_u, int *atlas_v, int *x, int *y, int *width, int *height)
 {
-    const uint16_t *words = SoftGpu_Vram();
+    const uint16_t *words = SoftGpu_VramRaw();
     int duelist = Tables_OpponentId();
     const char *name = Text_OpponentName(duelist);
     /* A mod's "ui" may put words of its own in place of COM or YOU
@@ -1714,8 +1780,9 @@ int HdText_NameBox(int wanted, int which, int *atlas_u, int *atlas_v, int *x, in
     const char *label = which >= 0 && which <= 1 ? DuelUi_Label(which) : NULL;
     if (!label && !Settings_Get(SET_OPPONENT_NAME)) return 0;
     if (label && !which) name = label;
-    if (!name || which < 0 || which > 1 || wanted < 1 || wanted > MAX_FACTOR || !words ||
-        panel_sum(words) != PANEL_SUM) {
+    if (!name || which < 0 || which > 1 || wanted < 1 || wanted > MAX_FACTOR || !words) return 0;
+    SoftGpu_Settle(PANEL_PAGE_X, PANEL_PAGE_Y, 64, 256); /* the panel; color() its palette */
+    if (panel_sum(words) != PANEL_SUM) {
         return 0;
     }
     if (wanted != factor && !make_atlas(wanted)) return 0;
@@ -1771,12 +1838,91 @@ int HdText_HudEnabled(void)
     return HdText_Enabled();
 }
 
+/* The word a label shows: a terrain label's own word unless the active
+ * field has a name of its own for it (fields.h, Fields_HasCustomName). */
+static const char *field_label_text(const Label *l)
+{
+    int active = l->terrain ? Fields_Active() : -1;
+    return active >= 0 && Fields_HasCustomName(active) ? Fields_Name(active) : l->text;
+}
+
+/* The piece of `l` at u, v, w x h, measured and (when its word or its
+ * sprite's texels changed) set anew with `text`: where it is in the atlas.
+ * -1: no piece of `l` is there. 0: it is, but could not be drawn. */
+static int label_match(const uint16_t *words, Label *l, int u, int v, int w, int h, const char *text, int wanted,
+                       int *atlas_u, int *atlas_v)
+{
+    unsigned char texels[16][64];
+    int piece, at = 0, width;
+    uint32_t sum;
+    for (piece = 0; piece < l->pieces; piece++) {
+        if (u == l->rect[piece][0] && v == l->rect[piece][1] && w <= l->rect[piece][2] && h <= l->rect[piece][3]) break;
+        at += l->rect[piece][2];
+    }
+    if (piece == l->pieces) return -1;
+    if (wanted != factor && !make_atlas(wanted)) return 0;
+    sum = read_label(words, l, texels, &width);
+    if (sum != l->sum || l->made != generation || strncmp(l->shown, text, sizeof(l->shown) - 1) != 0) {
+        l->sum = sum;
+        l->made = generation;
+        snprintf(l->shown, sizeof(l->shown), "%s", text);
+        l->drawn = make_label(words, l, text, texels, width) ? 1 : -1;
+    }
+    if (l->drawn < 0) return 0;
+    *atlas_u = l->column * CELL + at;
+    *atlas_v = (HUD_TOP + l->row) * CELL;
+    return 1;
+}
+
+/* The active field's own name over the FIELD box's terrain word, the way
+ * HdText_TitleCard puts a card's live name over its plate: checked whether
+ * or not a texture pack has already painted that sprite, and winning over
+ * it when there is a name to show, since a field's name is data a mod's art
+ * cannot be allowed to leave wrong. Unlike HdText_Hud's own labels
+ * (gl_picture.c defers those to a texture pack on purpose), this returns 0
+ * at once when the active field has no name of its own to show, so a
+ * texture pack's FIELD box is untouched for every retail terrain and every
+ * field a mod did not rename. */
+int HdText_FieldWord(int depth, int page_x, int page_y, int clut_x, int clut_y, int u, int v, int w, int h,
+                     int wanted, int *atlas_u, int *atlas_v)
+{
+    const uint16_t *words = SoftGpu_VramRaw();
+    int active = Fields_Active();
+    unsigned i;
+    if (active < 0 || !Fields_HasCustomName(active) || wanted < 2 || wanted > MAX_FACTOR || !words || w < 1 || h < 1) {
+        return 0;
+    }
+    make_labels();
+    for (i = 0; i < (unsigned)label_count; i++) {
+        Label *l = &labels[i];
+        int result;
+        if (!l->terrain || depth != l->depth || page_x != l->page_x || page_y != l->page_y || clut_x != l->clut_x ||
+            clut_y < l->clut_y || clut_y > l->clut_y2) {
+            continue;
+        }
+        /* Only a sprite of a terrain word's page and palette is read: any
+         * other settles nothing (with the deferred raster on, a settle of a
+         * page that reaches into a buffer rasters what is held there). */
+        SoftGpu_SettleTexture(depth, page_x, page_y, clut_x, clut_y); /* read_label settles the others' */
+        result = label_match(words, l, u, v, w, h, Fields_Name(active), wanted, atlas_u, atlas_v);
+        if (result < 0) continue;
+        return result;
+    }
+    return 0;
+}
+
 int HdText_Hud(int depth, int page_x, int page_y, int clut_x, int clut_y, int u, int v, int w, int h, int wanted,
                int *atlas_u, int *atlas_v)
 {
-    const uint16_t *words = SoftGpu_Vram();
+    const uint16_t *words = SoftGpu_VramRaw();
     unsigned i;
     if (wanted < 2 || wanted > MAX_FACTOR || !words || w < 1 || h < 1) return 0;
+    /* The panel, a label or a digit sheet, all on this page, settled only
+     * once the sprite is found to be one of them (with the deferred raster
+     * on, a settle of a page that reaches into a buffer rasters what is
+     * held there, and gl_picture.c asks for every textured sprite and
+     * quad); color() and read_label settle palettes and other labels'
+     * pages. */
     /* The whole panel or a piece of it: a mod's "limits" past 9999 LP draw
      * its right half again beside a copy to widen it
      * (duel_draw_status_numbers.c, LIFE_POINT_PANEL_SPLIT), and a mod's "ui"
@@ -1790,6 +1936,7 @@ int HdText_Hud(int depth, int page_x, int page_y, int clut_x, int clut_y, int u,
                            : v == PANEL_V && h == PANEL_H &&
                                  ((u == PANEL_U && w == PANEL_W) ||
                                   (u == PANEL_U + PANEL_SPLIT && w == PANEL_W - PANEL_SPLIT)))) {
+        SoftGpu_SettleTexture(depth, page_x, page_y, clut_x, clut_y);
         if (panel_sum(words) != PANEL_SUM) return 0;
         if (wanted != factor && !make_atlas(wanted)) return 0;
         if (panel_made != generation) {
@@ -1804,29 +1951,15 @@ int HdText_Hud(int depth, int page_x, int page_y, int clut_x, int clut_y, int u,
     make_labels();
     for (i = 0; i < (unsigned)label_count; i++) {
         Label *l = &labels[i];
-        unsigned char texels[16][64];
-        int piece, at = 0, width;
-        uint32_t sum;
+        int result;
         if (depth != l->depth || page_x != l->page_x || page_y != l->page_y || clut_x != l->clut_x ||
             clut_y < l->clut_y || clut_y > l->clut_y2) {
             continue;
         }
-        for (piece = 0; piece < l->pieces; piece++) {
-            if (u == l->rect[piece][0] && v == l->rect[piece][1] && w <= l->rect[piece][2] && h <= l->rect[piece][3]) break;
-            at += l->rect[piece][2];
-        }
-        if (piece == l->pieces) continue;
-        if (wanted != factor && !make_atlas(wanted)) return 0;
-        sum = read_label(words, l, texels, &width);
-        if (sum != l->sum || l->made != generation) {
-            l->sum = sum;
-            l->made = generation;
-            l->drawn = make_label(words, l, texels, width) ? 1 : -1;
-        }
-        if (l->drawn < 0) return 0;
-        *atlas_u = l->column * CELL + at;
-        *atlas_v = (HUD_TOP + l->row) * CELL;
-        return 1;
+        SoftGpu_SettleTexture(depth, page_x, page_y, clut_x, clut_y);
+        result = label_match(words, l, u, v, w, h, field_label_text(l), wanted, atlas_u, atlas_v);
+        if (result < 0) continue;
+        return result;
     }
     for (i = 0; i < sizeof(sheets) / sizeof(sheets[0]); i++) {
         Sheet *s = &sheets[i];
@@ -1839,8 +1972,13 @@ int HdText_Hud(int depth, int page_x, int page_y, int clut_x, int clut_y, int u,
         }
         d = (u - s->u) / s->step;
         if (d > 9 || u != s->u + d * s->step || w > s->width || h > s->height) return 0;
+        SoftGpu_SettleTexture(depth, page_x, page_y, clut_x, clut_y);
         if (wanted != factor && !make_atlas(wanted)) return 0;
-        for (d = 0; d < 10; d++) sum = read_digit(words, s, d, cell, sum);
+        if (sheet_unchanged(words, s)) {
+            sum = s->sum;
+        } else {
+            for (d = 0; d < 10; d++) sum = read_digit(words, s, d, cell, sum);
+        }
         d = (u - s->u) / s->step;
         if (sum != s->sum || s->made != generation) {
             /* Measured again when the sheet changes (another package). */

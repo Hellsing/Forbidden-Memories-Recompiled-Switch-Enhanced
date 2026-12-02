@@ -3,8 +3,12 @@
 /* The mod system: what the port itself calls. Mods are directories, not
  * built-in code -- see modapi.h for what one contains and notes/modding.md
  * for how one is written. They are found beside the executable (`mods/`,
- * where the release's own mods live) and in the player's mods directory
- * (paths.h), which is where a player installs someone else's. Whether a mod
+ * where the release's own mods live), in a mods folder the player chose
+ * (Mods_Folder, below) and in the player's mods directory (paths.h), which
+ * is where a player installs someone else's. They are read in that order,
+ * and on one id the later wins: the chosen folder over the release's mods,
+ * the user directory's over both. MEMORIES_MODS_DIR, when set, is the only
+ * folder read. The game never writes to the chosen folder. Whether a mod
  * is applied is a setting, `mod.<id>`, saved with the rest of them. */
 
 #define MODS_MAX 256
@@ -43,11 +47,72 @@ void Mods_SetAudio(int (*load)(int mod, const char *id, const char *directory, c
 void Mods_SetAudioClips(int (*add)(int mod, const char *id, const int16_t *samples, size_t frames, int channels,
                                    unsigned rate),
                         int (*play)(int mod, int handle, int volume, int pan), void (*release)(int mod, int handle));
+/* The mouse for host->mouse and host->capture_mouse (API 23): the window's
+ * motion since the last call and the buttons held, with
+ * MEMORIES_MOUSE_ESCAPE taken in when `escape` (the mod is the one that
+ * claimed it); and the capture's mode, 0 none, 1 the pointer and Escape, 2
+ * Escape only. Without these the host answers no motion and captures
+ * nothing. */
+void Mods_SetMouse(void (*motion)(int *dx, int *dy, unsigned *buttons, int escape), void (*capture)(int mode));
+/* The pointer and the wheel for host->pointer, host->wheel and
+ * host->take_wheel (API 24): the pointer's place in the game's picture and
+ * the buttons held, 1 when it is a mouse's over the picture and nothing of
+ * the port's has it; the wheel's notches since the last call; and whether a
+ * notch is also a D-pad press (0 when a mod has taken the wheel). Without
+ * these the host answers no pointer and no notches. */
+void Mods_SetPointer(int (*pointer)(int *x, int *y, unsigned *buttons), int (*wheel)(void), void (*take)(int on));
+/* The keyboard for host->text_capture and host->text_key (API 28): whether the
+ * window keeps the keys typed for a mod, and the next of them (0 none; 8, 13
+ * and 27 for Backspace, Enter and Escape, else printable ASCII). Without
+ * these the host keeps nothing. */
+void Mods_SetText(void (*capture)(int on), int (*next)(void));
+/* The MEMORIES_HUD_* parts the applied mods hide (host->hide_hud), or 0. */
+unsigned Mods_HiddenHud(void);
+/* Where the window shows the game's picture, for host->overlay_picture:
+ * its rectangle on the overlay's canvas and the game pixels across it (320,
+ * or 426 widened). The window sets it whenever it lays the picture out. */
+void Mods_SetPicture(int x, int y, int w, int h, int game_width);
+/* The applied mods' overlays drawn straight over a picture of w x h
+ * 0xFFRRGGBB pixels, as a window of its size shows them, with the port's
+ * menu text (MEMORIES_DUMP_OVERLAY's frame dumps). */
+struct MenuCanvas;
+void Mods_DrawPictureOverlay(uint32_t *pixels, int w, int h, int game_width,
+                             void (*text)(struct MenuCanvas *, int, int, const char *, uint32_t, int),
+                             int (*width)(const char *, int));
 void Mods_Shutdown(void);
 /* What a mod's host->pad reads; NULL: Platform_Pad. The game sets it
  * (libetc.c) so mods see the control client's bits and, while a recording
  * plays, the recording's (pc/debug/recorder.h). */
 extern unsigned short (*Mods_PadSource)(int port);
+/* What tells a mod's own MIPS in a model's control modules (notes/modding.md,
+ * "Attack code: C, not MIPS"): `mips`, how many of the six control modules in
+ * a MODEL.MRG record's module stages (44 sectors from its sector 180) are a
+ * mod's, with a line for each in `detail`; `read`, the disc's sectors as the
+ * game reads them, the mods' changes in. The game gives them before Mods_Load
+ * (pc/overlays/model_module_class.h, Menu_LoadMods); without them (the tests)
+ * the mods' models are not checked. `mips` also says how many a code mod's C
+ * runs (mod API 29) and whose; `disc_shape`, the shape whose disc row a mod's
+ * row repeats (0 for none), for the log.
+ *
+ * The check runs once every mod has started and again after each change to
+ * what is applied or to the mods' rows, so a model's modules are told with
+ * the C any applied mod gives for them: the result is the mod's module note
+ * (Mods_ModuleNote), never its status. */
+void Mods_SetModuleCheck(int (*mips)(const unsigned char *stages, char *detail, size_t size, int *mod_native,
+                                     const char **mod_owner),
+                         int (*read)(int lba, int sectors, void *out),
+                         int (*disc_shape)(int primary, int slot, uint32_t identifier, uint32_t span,
+                                           const char *sha256));
+/* An applied mod's line on its models' control modules: how many are MIPS
+ * code (a warning: notes/modding.md, "Attack code: C, not MIPS") and how
+ * many a code mod's C runs; "" for none. Mods_ModuleMips is the first
+ * count. */
+const char *Mods_ModuleNote(int mod);
+int Mods_ModuleMips(int mod);
+/* Holds the module notes' check while a set of changes is made (Mods_Apply):
+ * it runs once, when the last hold is let go (0), if anything it reads
+ * changed. Holds nest. */
+void Mods_HoldModuleNotes(int hold);
 /* The mods' rand seed (mod_libc.c), its size in *size: save states carry it. */
 void *Mods_RandSeed(unsigned *size);
 
@@ -60,6 +125,11 @@ const char *Mods_Status(int mod);
  * back as applied as soon as the player applies it, because that is what the
  * settings now say; it is the next launch that puts it in place. */
 int Mods_Enabled(int mod);
+/* The ids of the mods Mods_Enabled says are applied, in order, one space apart: what the crash reports' `mods`
+ * fact and a recording's `F mods:` line say (the caller writes "none" for no id). Like snprintf: the length
+ * the whole line needs, at most size - 1 bytes written and the NUL always when size is not 0; ask with a
+ * NULL buffer to size one. */
+size_t Mods_EnabledLine(char *out, size_t size);
 /* Whether changing this mod requires a fresh game process. */
 int Mods_RequiresRestart(int mod);
 /* Apply or remove a mod: loads its code the first time it is applied,
@@ -69,16 +139,27 @@ void Mods_SetEnabled(int mod, int enabled);
 
 /* The "cards" array of every applied mod, with the directory its images are
  * named from, in load order (Mods_Loaded, below), for src/pc/cards (json.h
- * reads them). A data mod needs no code for them. */
+ * reads them). A data mod needs no code for them. Read from each mod.json for
+ * Cards_Build, which frees them as it ends (Mods_CardsRelease): a value is gone by
+ * then, and this is not to be called again. */
 struct JsonValue;
 void Mods_VisitCards(void (*visit)(const char *id, const char *directory, const struct JsonValue *cards, void *context),
                      void *context);
+/* Every applied manifest, in load order.  Tables which have their own
+ * top-level section use this rather than borrowing the cards visitor. */
+void Mods_VisitManifests(void (*visit)(const char *id, const char *directory,
+                                       const struct JsonValue *manifest, void *context), void *context);
 /* The mods applied at startup, in the order they were loaded: where two
  * of them set the same thing, the later one wins. */
 int Mods_LoadedCount(void);
 int Mods_Loaded(int index);
 /* One of a mod's settings (`mod.<id>.<key>`, or MEMORIES_MOD_<ID>_<KEY> for
- * the run), as a code mod's host->setting reads it. */
+ * the run), as the game reads it from a manifest. Until the player or the
+ * environment gives it a value, it reads as the "default" the mod's
+ * "settings" declare for it -- what the Mods window shows. `fallback`
+ * answers for a key the mod does not declare, or declares without a
+ * "default", and for no such mod. (A code mod's host->setting is mods.c's
+ * host_setting: it answers with the fallback the mod passes.) */
 int Mods_Setting(const char *id, const char *key, int fallback);
 /* One of a mod's files of `key` ("text", "font"; src/pc/text): entry `index`
  * of a name or a list of them, each a string or {"file": ..., "setting": ...}
@@ -102,6 +183,17 @@ void Mods_Note(const char *id, const char *format, ...);
 /* Called once the game's frame is on its way to the GPU (libgpu's GsDrawOt),
  * which is where an extra pass can draw over the finished picture. */
 void Mods_DrawFrame(void);
+/* Whether a mod's frame callback, in the last Mods_DrawFrame, asked that
+ * its frame be drawn only in the scaled picture (host->picture_only_frame). */
+int Mods_PictureOnlyFrame(void);
+/* How many times loaded mod code bound SoftGpu_Vram or SoftGpu_StateData
+ * (or code loaded by the system's loader, whose bindings are not seen): the
+ * software GPU keeps no drawing back while it is not 0 (libgpu.c). */
+int Mods_VramUsers(void);
+/* Called with the new count as each such binding is made (NULL: nobody is
+ * told): libgpu.c sets it to SoftGpu_SetModVramUsers, which rasters what is
+ * held before the mod can see VRAM. */
+extern void (*Mods_VramUsersChanged)(int users);
 /* The applied mods' overlays (MemoriesMod.overlay), drawn with the port's
  * menu text; the rectangle they covered, or zeros. Their signature changes
  * whenever one of them would draw something else (`frame` for a mod that
@@ -111,6 +203,42 @@ void Mods_DrawOverlay(struct MenuCanvas *canvas, int scale,
                       void (*text)(struct MenuCanvas *, int, int, const char *, uint32_t, int),
                       int (*width)(const char *, int), int *x, int *y, int *w, int *h);
 unsigned Mods_OverlaySignature(unsigned frame);
+/* Where the overlays go instead of the canvas: with a sink set a pass of
+ * Mods_DrawOverlay rasters nothing, reports no rectangle, and hands the
+ * sink its calls in order. The sink keeps what it needs: between `begin`
+ * and `end` the pixels are the mod's and alive, after `end` they may not be.
+ * `clip` is x0, y0, x1, y1 of the canvas; `forget` says pixels are gone. */
+typedef struct ModsOverlaySink {
+    void (*begin)(void);
+    void (*fill)(const int clip[4], int x, int y, int w, int h, uint32_t rgb, unsigned alpha);
+    void (*image)(const int clip[4], const uint32_t *pixels, int w, int h, uint32_t hash, int x, int y, int dw, int dh,
+                  unsigned alpha);
+    void (*end)(void);
+    void (*forget)(const uint32_t *pixels);
+} ModsOverlaySink;
+void Mods_SetOverlaySink(const ModsOverlaySink *sink);
+/* The pictures read ahead for the mods (host->prefetch_image): the bytes of
+ * those read and not yet taken, how many jobs there are in all, and how
+ * many of them are still to read or being read. */
+size_t Mods_Prefetched(int *jobs, int *unread);
+/* The overlays once more, only listed, the canvas untouched, and compared
+ * with the calls that last drew it (Mods_DrawOverlay, or a
+ * Mods_RedrawOverlayIn after this): the rectangles of the canvas that
+ * differ, x, y, w, h each into `rects`, at most `max` of them. 0 when
+ * nothing differs; -1 when there is nothing to compare with (no pass on a
+ * canvas of this size yet, or one that could not be listed whole), and
+ * then everything is to be drawn again. */
+int Mods_OverlayChanges(struct MenuCanvas *canvas, int scale,
+                        void (*text)(struct MenuCanvas *, int, int, const char *, uint32_t, int),
+                        int (*width)(const char *, int), int *rects, int max);
+/* Then the overlays drawn in those rectangles alone, which the caller has
+ * cleared; outside them the canvas is left as it is, which is what this
+ * pass draws there. 0 when the pass was not the one listed (a mod that
+ * draws something else each time it is asked): nothing on the canvas can
+ * then be trusted, and it is to be drawn again whole. */
+int Mods_RedrawOverlayIn(struct MenuCanvas *canvas, int scale,
+                         void (*text)(struct MenuCanvas *, int, int, const char *, uint32_t, int),
+                         int (*width)(const char *, int), const int *rects, int count);
 /* Drop everything cached from the running game: a resumed save state is
  * another game. */
 void Mods_Reset(void);
@@ -126,14 +254,149 @@ int Mods_DiscFileInfo(int retail_lba, int *lba, unsigned *size);
 int Mods_DiscSource(int lba, int *physical_lba);
 int Mods_DiscOrigin(int lba);
 unsigned Mods_DiscSignature(void);
+/* The battle models mods add ("models"), in load order. Mods_Model gives
+ * model i's name, its "base" (a monster of the disc it stands in for where
+ * the game looks a model up as a card, or NULL) and its mod: 0, or -1 past
+ * the last. src/pc/cards/cards.c names them.
+ * Mods_ModelSector: the first sector of its record as a native extra reads
+ * it (host->disc_read), or -1. Once its file is found gone or changed it
+ * is -1 until the next launch. Mods_ModelRead serves host->disc_read:
+ * `sectors` from `lba` on, within one record, or 0 when its file cannot be
+ * read as it was at startup.
+ * Mods_ModelWindow: reads it into battle slot
+ * `slot`'s window (0 or 1), where the drive finds it, and gives the window's
+ * first sector, or -1; only while no transfer runs (Model_LoadMonsterMerge
+ * waits for them first). Mods_ModelWindows: the windows' models, which save
+ * states carry, and Mods_ModelRebind reads them in again after a load.
+ * Mods_ModelForget: the slot loads something else.
+ * A model bigger than a record (Mods_ModelGeometry: its bytes of model
+ * data, 0 for a record) has no sector; its window holds the record's other
+ * stages, and Mods_ModelWindow puts its model data in the slot's arena
+ * (Mods_ModelArena: `arena` 0 or 1 for the slots, 2 to check one in; NULL
+ * before a bigger model is added), where the slot parses it:
+ * Mods_ModelPending until Mods_ModelParsed. A save state brings the arenas
+ * and Mods_ModelPendings itself (src/pc/cards/battle_models.c), after the
+ * windows. Mods_ModelPages: the texture pages ("texture_pages") of the
+ * model in slot `slot`'s window, 64x256 halfwords each, and how many; NULL
+ * and 0 for none. */
+int Mods_ModelCount(void);
+/* A model's "base", once the cards can say what it names. Mods_ModelBaseCard: 0
+ * until then, when Mods_Model's `base` has it; from then on Mods_Model's `base` is
+ * NULL, and a model dropped since still answers (it loads as that). */
+int Mods_ModelBaseCard(int i, int *card);
+/* As Cards_Build ends: no block a save state holds keeps a manifest's value. */
+void Mods_ModelsSettle(int (*card)(const struct JsonValue *));
+int Mods_Model(int i, const char **name, const struct JsonValue **base, int *mod);
+int Mods_ModelSector(int i);
+int Mods_ModelRead(int lba, int sectors, void *out);
+int Mods_ModelWindow(int slot, int i);
+int *Mods_ModelWindows(unsigned *size);
+void Mods_ModelRebind(void);
+void Mods_ModelForget(int slot);
+int Mods_ModelGeometry(int i);
+unsigned char *Mods_ModelArena(int arena, unsigned *size);
+int Mods_ModelPending(int slot);
+const unsigned char *Mods_ModelPages(int slot, int *count);
+int *Mods_ModelPendings(unsigned *size);
+void Mods_ModelParsed(int slot);
 
-/* Manager metadata and configuration. Borrowed strings live until exit. */
+/* Manager metadata and configuration. Borrowed strings live until exit. "fusions" and
+ * "cards" are empty lists in it: they stay in the mod.json (Mods_EachFusion,
+ * Mods_CardsDocument). */
 const struct JsonValue *Mods_Manifest(int mod);
+/* A mod's "fusions", which is not in its manifest: each entry in turn from the
+ * file, gone when `each` returns (json.h). The count, -1 on a mistake. */
+long Mods_EachFusion(const char *id, int (*each)(const struct JsonValue *, long, void *), void *context, char *error,
+                     size_t error_size);
+unsigned Mods_FusionsHash(int mod); /* 0 with none */
+/* "cards", also not in the manifest: read for Mods_VisitCards and kept until
+ * Mods_CardsRelease, as Cards_Build ends; or a document of them for the caller, which
+ * Json_Frees it. */
+unsigned Mods_CardsHash(int mod); /* 0 with none */
+struct JsonDocument *Mods_CardsDocument(int mod);
+void Mods_CardsRelease(void);
+long Mods_FusionsSize(int mod); /* bytes in the file, 0 for none */
 const char *Mods_Metadata(int mod, const char *key);
 const char *Mods_Directory(int mod);
 /* Where players put new mods (MEMORIES_MODS_DIR, else the user mods
  * folder), created if missing; 0 on success. */
 int Mods_InstallDirectory(char *out, size_t size);
+/* Modpacks (the Mods window's Modpack tab): each is a folder of mods in the
+ * user directory's modpacks/, made from a .zip. The one chosen (the first
+ * line of modpacks/selected.txt) is read at the start instead of every other
+ * mods folder: a locked one's mods all on at every launch, an unlocked one's
+ * all on at its first launch and then as the player left them (`mod.<id>`,
+ * on by default); with none chosen, or when its folder is gone,
+ * the normal mods are. MEMORIES_MODS_DIR set wins over both.
+ * Mods_ModpackDirectory: the modpacks folder's path (0), not made: it may
+ * not be there, and is made only to write in it (an import, an export's
+ * suggested place, Open folder, a choice, the settings saved aside). Selected:
+ * 1 and the name when one is chosen. Select: chooses one (NULL or "" for
+ * none), for the next launch (0, or -1). Launched: the one this launch read,
+ * "" none. NameValid: a plain folder name (no separator, no leading dot). */
+int Mods_ModpackDirectory(char *out, size_t size);
+int Mods_ModpackSelected(char *name, size_t size);
+int Mods_ModpackSelect(const char *name);
+const char *Mods_ModpackLaunched(void);
+/* Why the chosen modpack was not read this launch (gone, or changed since it
+ * was exported: modpack.json's "files" are checked by SHA-256, and a file
+ * they do not name is refused, but for modpack.json, poster.png, .verified
+ * and .settings-applied at its top and desktop.ini, Thumbs.db and .DS_Store
+ * anywhere; not a signature, the list comes in the same .zip), "" if it was.
+ * Locked: its author locked its settings (modpack.json "locked"): they are
+ * applied at every launch, and the window does not change them. Without
+ * "locked" they are applied at its first launch only. Either way the
+ * player's own `mod.` settings are saved aside first (modpacks/.normal-settings)
+ * and put back at the next launch without that pack (notes/mods-window.md). */
+const char *Mods_ModpackProblem(void);
+int Mods_ModpackLocked(void);
+/* Activate modpack: reads every file of the modpack `name` once, checking
+ * each against modpack.json's SHA-256, and records the ones that passed
+ * (modpacks/<name>/.verified) so the next start does not read them again;
+ * the reading also leaves them in the system's file cache for that start.
+ * Blocking: a thread of the caller's runs it. *done grows by the bytes read
+ * and *total is set to all of them (atomically, either may be NULL); a
+ * nonzero *cancel stops it. 1 when the pack is whole (no file changed or
+ * missing, none it does not list), else 0 and why ("Cancelled." when
+ * stopped). A folder with no modpack.json is 1 at once. */
+int Mods_ModpackPrepare(const char *name, long long *done, long long *total, const int *cancel, char *why,
+                        size_t why_size);
+/* A file's SHA-256 in lowercase hex: 1, or 0 when it cannot be read.
+ * Progress: *done grows by the bytes read (atomically), a nonzero *cancel
+ * stops it (0); either may be NULL. */
+int Mods_Sha256File(const char *path, char hex[65]);
+int Mods_Sha256FileProgress(const char *path, char hex[65], long long *done, const int *cancel);
+int Mods_ModpackNameValid(const char *name);
+/* The mods folder the player chose, one more folder the game reads (origin
+ * "folder"), between the release's mods and the user directory's: the first
+ * line of mods-folder.txt in the user directory, else
+ * MEMORIES_MODS_FOLDER, which wins when it is set (set to nothing, it says
+ * there is none). A path that is not absolute is taken from the program
+ * directory, a '\' is a '/' on Windows. 0 and the path in `out`, or -1 when
+ * there is none. Whether it can be read is not looked at here. Mods are
+ * scanned once, at the first Mods_Load: a change applies at the next launch.
+ * MEMORIES_MODS_DIR set means no other folder is read, this one neither. */
+int Mods_Folder(char *out, size_t size);
+/* Choose the mods folder (writes mods-folder.txt, atomically); NULL or ""
+ * chooses none (the file goes). Double quotes around the path (Explorer's
+ * "Copy as path") are dropped. The folder need not exist or be readable yet,
+ * as when the permission for it is asked for after. 0: saved (or cleared);
+ * `why` may then still say that MEMORIES_MODS_FOLDER or MEMORIES_MODS_DIR is
+ * set and overrides it, now and until it is unset, for the window to show.
+ * -1, with the reason in `why`: the file could not be written, the name holds
+ * a line break, is too long, is a drive's current folder ("C:", "C:foo": the
+ * full path is needed), or is a folder the game reads or writes already: the
+ * release's mods/, MEMORIES_MODS_DIR, the user directory (where the game
+ * keeps its mods, saves and downloads) or a folder in one. Folders are
+ * compared after taking out "." and ".." and following links where the folder
+ * exists (a junction on Windows is not followed). Does not change this
+ * launch's list. */
+int Mods_SetFolder(const char *path, char *why, size_t why_size);
+/* Why this launch did not read the folder of Mods_Folder (it is gone, is not a
+ * folder, cannot be read, is a folder the game reads or writes already, or MEMORIES_MODS_DIR
+ * is set); "" when it was read or there is none, and before Mods_Load. Said in
+ * the log only, never as a notice: for the Mods window to show. Borrowed. */
+const char *Mods_FolderProblem(void);
 /* A mod folder put in the player's mods folder while the game runs (the
  * Android Mods panel's Import mod..., import.h), read as the startup scan
  * reads one. A new id joins the list, off (its setting is recorded as off:
@@ -146,6 +409,15 @@ int Mods_Discover(const char *directory, int *later);
 /* Whether a mod is (or was, this launch) in place: its code, data, or
  * pictures are the files read then, so they must not change under it. */
 int Mods_InUse(int mod);
+/* A mod whose folder the Android Mods panel's Remove deleted (import.h,
+ * Mods_ImportRemoveInstalled), while the game runs. Only a mod nothing was
+ * loaded from this launch (not Mods_InUse) can go: -1 for any other. Its
+ * slot stays in the list, so no other mod's index moves (events and saved
+ * state are keyed by it), but it is off for good, cannot be applied, and
+ * Mods_Removed says so: the panel leaves it out. A mod imported later with
+ * its id takes the slot again (Mods_Discover). */
+int Mods_Forget(int mod);
+int Mods_Removed(int mod);
 /* The mods' list or a manifest changed: the next Mods_Overlaps works its
  * lines out again. */
 void Mods_OverlapsForget(void);
@@ -218,12 +490,83 @@ void Mods_SetCardNotes(const char *(*notes)(int id), int (*tag)(int id, const ch
 void Mods_Dispatch(MemoriesModEvent *event);
 int Mods_Notify(unsigned type, int a, int b, int c);
 unsigned Mods_Sequence(int mod);
+/* Counts each mod put in place or taken out (never an unchanged one), so a cache
+ * of what mods supplied can tell it is out of date. */
+unsigned Mods_Changes(void);
 int Mods_RuntimeOption(int mod, int option);
 /* One of an applied mod's settings changed (Mods_OptionSet): its texture
  * pack, whose parts may follow the setting, is loaded again. */
 void Mods_OptionChanged(int mod, int option);
 unsigned Mods_CodeHash(int mod);
 unsigned Mods_Signature(void);
+
+/* A replay's mod set (notes/replays.md, Mods). The port's alone (recorder.c; none of it is lent to mods,
+ * tools/pc/build_config.py).
+ *
+ * Mods_ReplayBegin, then one Mods_ReplayAdd for each mod the replay names (its hash, as Mods_ReplayHash made it,
+ * when the file has one; `look` when it was recorded as look-only) and Mods_ReplaySetting for each of its
+ * options, all before Mods_Load: the replay's mods are the ones on, the others off but for a look-only mod of a
+ * play from boot (`from_here` is a play from a start state, where every active mod's manifest is in the state's
+ * signature). The decision for each installed mod is made as Mods_Load reads its manifest. Mods_SetEnabled,
+ * Mods_Apply, Mods_OptionSet and the profile save refuse from then on (Mods_ReplayHeld): the process that played
+ * a replay keeps its mods until it ends.
+ *
+ * Mods_ReplayDifferences: once the mods are loaded, how they differ from the replay's, a line each in `out`, and
+ * how many. Mods_ReplayChanged: how many mods the replay turned on or off against the player's own choice.
+ * Mods_ReplayHash: one mod's identity for a recording, from what is in memory (nothing is read); equal for the same
+ * manifest, data and options (not its code, whose fingerprint is of one target: the line writes it beside). Mods_LookOnly: whether the mod changes nothing a replay shows: metadata and `audio` only (a texture pack and named
+ * images change the frames and the guest's RAM: they count). */
+int Mods_ReplayHeld(void);
+/* A code mod's own folder (mod-data/<id>/) in a replay (replay_file.h, notes/replays.md): Mods_ReplayDataHook's function
+ * is called with the mod's id just before its code starts (MemoriesModInit), and with whether its manifest says
+ * "replay_data": false (Mods_ReplayDataOptOut, a metadata key: it never makes a mod count or not). The files of its folder the
+ * mod has read are kept as they were when it last opened each (Mods_ReplayDataReadAt, `which` from 0: the name right in the
+ * folder, the modification time in seconds and the size, or size -1 for a file it looked for and did not find; NULL past the last):
+ * a file it opens for writing leaves the list, and Mods_ReplayDataReadOverflow says it read more than the list holds.
+ * Mods_ReplayDataNoteOpen tells the list what host_open_data does, for a test (`opened`: the open worked). */
+typedef struct {
+    char name[104];
+    long long modified, size;
+} ModsDataRead;
+int Mods_ReplayDataOptOut(int mod);
+unsigned Mods_ReplayDataReadCount(int mod);
+const ModsDataRead *Mods_ReplayDataReadAt(int mod, unsigned which);
+int Mods_ReplayDataReadOverflow(int mod);
+void Mods_ReplayDataNoteOpen(int mod, const char *relative, const char *path, const char *mode, int opened);
+void Mods_ReplayDataHook(void (*hook)(const char *id, int opt_out));
+void Mods_ReplayBegin(int from_here);
+int Mods_ReplayAdd(const char *id, unsigned hash, int has_hash, int look, const char *version, const char *code_target,
+                   unsigned code_hash);
+/* Where the mod is in the replay's list (its load order), or INT_MAX when the replay does not name it: equal ranks
+ * load in that order (Mods_Order), not in the folders' order, which another machine does not share. */
+int Mods_ReplayPosition(int mod);
+/* The replay's play is over and the game goes on in this process (recorder.c, release_settings): its mods stay
+ * until the game restarts, and what refuses a change says so (Mods_ReplayLockMessage, the text every refusal gives:
+ * the Mods window, Mods_Apply, the profile save). */
+void Mods_ReplayOver(void);
+const char *Mods_ReplayLockMessage(void);
+/* The target the code mods' objects are made for ("i386", "x86_64-windows"...): a code fingerprint is compared only
+ * between recordings and games of one target. */
+const char *Mods_CodeTarget(void);
+int Mods_ReplaySetting(const char *key, int value);
+int Mods_ReplayChanged(void);
+int Mods_ReplayDifferences(char *out, size_t size);
+unsigned Mods_ReplayHash(int mod);
+int Mods_LookOnly(int mod);
+/* Mods_HasPictures: the manifest names `textures` or `assets`. Mods_ReplayPictures: the recording said the mod it names
+ * has them (`F mod-pictures:`). Mods_ReplayPicturesDiffer: once the mods are loaded, whether this game's texture packs and
+ * named images are not the recording's (their ids in `out`): the frame hashes of such a play are not the recording's
+ * (the out-of-step check, recorder.c). Mods_ReplayPicturesLine: the ids of the active mods that have them, a space
+ * apart, as Mods_ReplaySetLine writes. */
+int Mods_HasPictures(int mod);
+void Mods_ReplayPictures(const char *id);
+int Mods_ReplayPicturesDiffer(char *out, size_t size);
+size_t Mods_ReplayPicturesLine(char *out, size_t size);
+unsigned Mods_DataHash(int mod);
+/* The `F mod-set:`, `F data-signatures:` and `F mod-settings:` words of a recording (replay_file.h), a '\n' apart
+ * if they have to be told: written in `out` like snprintf, the length they need without the NUL. */
+size_t Mods_ReplaySetLine(char *out, size_t size);
+size_t Mods_ReplaySettingsLine(char *out, size_t size);
 int Mods_DamageLife(int side, int life, int damage, int kind);
 /* The mods' "limits" by name (pc/cards/tables.h, Tables_Limit), which the
  * card tables hand over once they are built; `fallback` until then, and for

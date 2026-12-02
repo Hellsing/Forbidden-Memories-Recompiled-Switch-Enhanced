@@ -14,6 +14,7 @@ from .map_tab import MapTab
 from .values_tab import ValuesTab
 from .guardian_stars_tab import GuardianStarsTab
 from .packs_tab import PacksTab
+from .tower_tab import TowerTab
 from .duelists_tab import DuelistsTab
 from .rituals_tab import RitualsTab
 from .ui_tab import UiTab
@@ -90,10 +91,12 @@ class App(Editing, tk.Tk):
         self.values = ValuesTab(self.notebook, self)
         self.stars = GuardianStarsTab(self.notebook, self)
         self.packs = PacksTab(self.notebook, self)
+        self.tower = TowerTab(self.notebook, self)
         self.info = ModInfoTab(self.notebook, self)
         self.conflicts = ConflictsTab(self.notebook, self)
         self.tabs = [self.cards, self.art, self.fusions, self.equips, self.rituals, self.duelists, self.ui,
-                     self.starter, self.map, self.values, self.stars, self.packs, self.info, self.conflicts]
+                     self.starter, self.map, self.values, self.stars, self.packs, self.tower, self.info,
+                     self.conflicts]
         self.status = ttk.Label(self, relief="sunken", anchor="w", padding=(6, 2))
         self.status.pack(fill="x", side="bottom", before=self.notebook)
         self.install_editing()
@@ -171,6 +174,7 @@ class App(Editing, tk.Tk):
                             ("Starter decks and pools", "notes/starter-deck.md"),
                             ("Card packs", "notes/card-packs.md"),
                             ("Added duelists and portraits", "notes/more-duelists.md"),
+                            ("Tower mode", "notes/tower-mode.md"),
                             ("Making mods", "notes/modding.md")):
             helps.add_command(label=label, command=lambda path=path: self.open_guide(path))
         helps.add_separator()
@@ -458,7 +462,7 @@ class App(Editing, tk.Tk):
         if not self.need_game() or not self.confirm_discard():
             return
         folder = file_dialogs.askdirectory(parent=self, title="A mod folder (the one holding mod.json)",
-                                           initialdir=str(self.mods_dir()))
+                                           initialdir=str(self.open_dir()))
         if folder:
             self.load_mod(folder)
 
@@ -483,8 +487,23 @@ class App(Editing, tk.Tk):
         show_text(self, title, text, width=110, height=24)
 
     def mods_dir(self) -> Path:
+        """The user directory's mods folder: where Export puts a mod."""
         folder = disc.user_dir() / "mods"
         return folder if folder.is_dir() else Path.cwd()
+
+    def chosen_dir(self):
+        """The mods folder the player chose for the game (validate.chosen_in_use),
+        when it is there; the game reads it, and Export never writes to it."""
+        folder = validate.chosen_in_use()
+        try:
+            return folder if folder is not None and folder.is_dir() else None
+        except OSError:
+            return None
+
+    def open_dir(self) -> Path:
+        """Where Open starts: the player's chosen mods folder, where their own
+        mods are, else the user directory's."""
+        return self.chosen_dir() or self.mods_dir()
 
     def save(self, ask=False, export=False):
         """Save, Save as (ask) or Export mod (export: a folder named after
@@ -598,6 +617,8 @@ class App(Editing, tk.Tk):
             self.notebook.select(self.values)
         elif issue.area == "Guardian Stars":
             self.notebook.select(self.stars)
+        elif issue.area == "Tower":
+            self.notebook.select(self.tower)
         elif issue.area == "Starter pools":
             self.open_starter_pool(target if isinstance(target, int) else 0)
         elif issue.area == "Other mods" and isinstance(target, tuple):

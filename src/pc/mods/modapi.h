@@ -47,10 +47,110 @@
  *  10  the MONSTER event and manifest features listed in notes/modding.md
  *  11  manifest features only; no host layout or event change
  *  12  sound_add, sound_play, sound_free: a code mod's own sounds
+ *  13  "limits" "card_drops" (manifest only), which limit() also answers
+ *  14  the tower's manifest features (notes/tower-mode.md) only; no host
+ *      layout or event change
+ *  15  "card_types" (manifest only); no host layout or event change
+ *  16  "attributes" (manifest only); no host layout or event change
+ *  17  a duelist's bust (notes/more-duelists.md) only; no host layout or
+ *      event change
+ *  18  the card frames' card_layout keys and a card's frame_style
+ *      (notes/modding.md) only; no host layout or event change
+ *  19  (held for the extended monster effects, PR #391)
+ *  20  "fields" and the "change_field" monster effect (manifest only); no
+ *      host layout or event change
+ *  21  "models": battle models a mod adds, and a card's "model" naming one
+ *      (manifest); no host layout or event change. host->disc_read also
+ *      reads a mod's model at Cards_ModelSector (-1 for one bigger than a
+ *      record: its base stands in), and AnimatedBattleModelProperties's
+ *      model_id is unsigned (0x8000 up)
+ *  22  packet_area: room for a mod's polygons past the game's 140 KB frame
+ *      buffer (the mods' packet area, src/pc/memory.h)
+ *  23  mouse, capture_mouse: the mouse's motion and buttons, for a mod
+ *      that steers with it, and Escape (MEMORIES_MOUSE_ESCAPE);
+ *      overlay_picture: where the game's picture is on the overlay;
+ *      draw_text_alpha; hide_hud (MEMORIES_HUD_*); load_image, free_image,
+ *      draw_image, alloc_image, image_changed, prefetch_image: pictures on
+ *      the overlay;
+ *      clip: the overlay's drawing kept inside a rectangle;
+ *      picture_only_frame: a frame the CPU does not raster as well
+ *  24  pointer, wheel, take_wheel: where the mouse is over the game's
+ *      picture and the wheel, for a mod that points with it
+ *  25  a frame style's atk_label/dfd_label picture or "digits" strip on a
+ *      style that keeps retail's frame (manifest only); no host layout or
+ *      event change
+ *  26  a card's "variant_permille" and "variant_label" (notes/more-cards.md)
+ *      only; no host layout or event change
+ *  27  a frame style's richer parts (stars.image, game_frame, parts_over_art, color on the
+ *      labels and digit strips) and a card's art_transparent (notes/modding.md, card_layout);
+ *      a card_layout of frame_styles alone no longer replaces another mod's layout;
+ *      CardLayout_HandPlace, a hand card's placement for a code mod. No host layout or
+ *      event change, and CardLayoutFrameStyle keeps its size
+ *  28  text_capture, text_key: the keys typed, for a mod that has the player type
+ *  29  model_module, model_module_remove, model_module_base: native C a code
+ *      mod gives for a battle model's control modules (MemoriesModelModule),
+ *      run instead of those modules' MIPS where the module's bytes hash to
+ *      it (notes/modding.md, "Your own C for a module (API 29)")
+ *  30  draw_text_px, text_width_px: overlay text at any size in pixels; and, for text and pictures a mod makes
+ *      itself inside the game's picture, the exported Menu_TextBitmap and TexturePack_BankImageFromRgba
+ *      (notes/modding.md)
  * A data mod declares its required version with min_api in mod.json. */
 #include "mod_types.h"
 
 typedef struct MemoriesModHost MemoriesModHost;
+
+/* host->mouse's `buttons` bit for an Escape press a mod took with
+ * capture_mouse (API 23). */
+#define MEMORIES_MOUSE_ESCAPE 0x100u
+/* host->hide_hud's parts of the port's HUD (API 23): the fusion helper
+ * (View > Fusion helper) and the duel rank meter; also the Free Duel
+ * screen's owned/obtainable count (View > Free Duel progress). */
+#define MEMORIES_HUD_FUSION_HELPER 1u
+#define MEMORIES_HUD_RANK 2u
+#define MEMORIES_HUD_FREE_DUEL_PROGRESS 4u
+
+/* API 29: a battle model's control module run as the mod's own C
+ * (host->model_module). The game calls a module through the word at +4 of its
+ * slot (the primary at 0x8013A000 / 0x8017A000, 0x1000 bytes; the variant at
+ * 0x8013B000 / 0x8017B000, 0x5000 bytes). Where the slot holds a module whose
+ * first `span` bytes hash to `sha256`, `entry` runs instead of those bytes:
+ * the same call, with `context` the work area the game hands the module and
+ * `command` its command (>= 0 a setup, < 0 an update), returning what the
+ * module returns. A call this C does not take runs the port's own handling
+ * of the module. */
+typedef int32_t (*MemoriesModelEntry)(uint8_t *context, int32_t command);
+
+#define MEMORIES_MODEL_VARIANT 0u
+#define MEMORIES_MODEL_PRIMARY 1u
+#define MEMORIES_MODEL_SLOT_A 0u     /* 0x8013A000 / 0x8013B000 */
+#define MEMORIES_MODEL_SLOT_B 1u     /* 0x8017A000 / 0x8017B000 */
+#define MEMORIES_MODEL_SLOT_BOTH 2u  /* one entry for both: it finds its data with model_module_base */
+/* flags */
+#define MEMORIES_MODEL_BOUND 1u      /* entries..modulus below hold; without it the C takes every command */
+#define MEMORIES_MODEL_OVER_DISC 2u  /* consulted before the disc's own C (by default after it) */
+/* The slot B address of a slot A one: the slots are 0x40000 apart, primary and variant alike. */
+#define MEMORIES_MODEL_SLOT_DISTANCE 0x40000u
+
+typedef struct {
+    uint32_t size;          /* sizeof(MemoriesModelModule): the fields this mod knows */
+    uint32_t kind;          /* MEMORIES_MODEL_VARIANT or MEMORIES_MODEL_PRIMARY */
+    uint32_t slot;          /* MEMORIES_MODEL_SLOT_A, _B or _BOTH */
+    uint32_t flags;         /* MEMORIES_MODEL_BOUND, MEMORIES_MODEL_OVER_DISC */
+    uint32_t identifier;    /* the image's first word */
+    uint32_t span;          /* the bytes from the slot base the hash covers: 8 to 0x1000 (primary) or 0x5000 (variant) */
+    char sha256[65];        /* SHA-256 of those bytes, 64 hex digits (either case) and a '\0' */
+    MemoriesModelEntry entry;
+    /* With MEMORIES_MODEL_BOUND, which calls the C may take
+     * (src/pc/overlays/model_gate_command.h): a setup's command, % modulus when
+     * modulus is not 0, must be below `entries`; an update's entry, read at
+     * `field` of the work area, must be one of them: index_width 0 a pointer to
+     * one of the `entries` entries of `stride` bytes at `table` (an offset from
+     * the slot base), 1, 2 or 4 the command itself stored in that many bytes.
+     * `field` lies in the module's work area (below 0x1000 for a primary,
+     * 0x5000 for a variant), aligned to what is stored there (4 for a
+     * pointer). Any other call does not run this C. */
+    uint32_t entries, table, stride, field, index_width, modulus;
+} MemoriesModelModule;
 
 
 typedef struct {
@@ -70,7 +170,11 @@ typedef struct {
      * draw_text and fill (only valid in here). The overlay is drawn again
      * only when overlay_signature returns something new, so return a number
      * that changes with what you draw; without one it is drawn every
-     * frame. Only while the mod is applied. */
+     * frame. Only while the mod is applied. The window may call it twice
+     * for one frame, the first time only to list what it draws, which it
+     * compares with the last frame's to draw again only where that
+     * changed: draw from the mod's state, the same thing every call, and
+     * change none of that state in here. */
     void (*overlay)(void);
     unsigned (*overlay_signature)(void);
 } MemoriesMod;
@@ -218,7 +322,9 @@ struct MemoriesModHost {
      * "deck_copies", "swords_turns", "crush_card", "spellbinding_circle",
      * "shadow_spell", "rank_score.start", "rank_score.exodia",
      * "rank_score.deck_out", "starchip_prize.S" to "starchip_prize.D" and
-     * "new_game_starchips". -1 for a name it does not know. Answers once the card tables are
+     * "new_game_starchips"; from API 13 "card_drops", the cards a mod locks
+     * every won duel to (0 while none does and the player's Game > Card
+     * drops decides). -1 for a name it does not know. Answers once the card tables are
      * built, which is before the title. A mod that deals damage or bonuses of
      * its own reads the caps here rather than assume 9999. */
     long (*limit)(const MemoriesModHost *, const char *name);
@@ -245,7 +351,174 @@ struct MemoriesModHost {
     int (*sound_add)(const MemoriesModHost *, const int16_t *samples, size_t frames, int channels, unsigned rate);
     int (*sound_play)(const MemoriesModHost *, int sound, int volume, int pan);
     void (*sound_free)(const MemoriesModHost *, int sound);
+
+    /* --- API 22 ---
+     * `bytes` of this frame's share of the mods' packet area (src/pc/memory.h),
+     * for polygons the game's own 140 KB frame buffer has no room for, or
+     * NULL (none left this frame, or a build without one: then use the game's
+     * buffer as before). Packets there link into the ordering tables like any
+     * other: sort into it by pointing the packet cursor D_800FE240 at it
+     * around GsSortPoly and the like, and putting the cursor back after. Good
+     * until the frame's list is drawn (DrawOTag): ask again each frame. */
+    void *(*packet_area)(const MemoriesModHost *, size_t bytes);
+
+    /* --- API 23 ---
+     * The mouse: how far it has moved, in window pixels, since the last call
+     * (each call takes what has gathered, so call it once a frame), and the
+     * buttons held, bit 0 the left, 1 the right, 2 the middle. Motion and
+     * buttons over the menu bar, or while a menu or one of the port's
+     * windows has the mouse, do not count. capture_mouse(1) hides the
+     * pointer and keeps it in the window, so the motion never stops at an
+     * edge, until capture_mouse(0), the mod being turned off, or the player
+     * opening the menu (which lets it go; it comes back by itself once the
+     * menu, a notice or a panel of the port's is closed, with the focus, and
+     * when the game is no longer paused).
+     * While captured, the mouse's buttons do nothing in the game itself.
+     * capture_mouse(1) and capture_mouse(2) also take Escape (the Exit game
+     * control's keys and buttons) from the port: pressed in the game's
+     * window with no menu, notice or panel of the port's up, it does not
+     * ask to quit but sets MEMORIES_MOUSE_ESCAPE in `buttons`, once per
+     * press, for the claiming mod's next call (presses before it count as
+     * one). 2 takes Escape only and
+     * leaves the pointer free (a pause screen, the menu bar in reach); an
+     * Escape under 1 lets the pointer go at once, as 2. Escape still leaves
+     * fullscreen and closes a menu first, and File > Exit still quits.
+     * capture_mouse(0) gives both back. */
+    void (*mouse)(const MemoriesModHost *, int *dx, int *dy, unsigned *buttons);
+    void (*capture_mouse)(const MemoriesModHost *, int mode);
+    /* Where the game's picture is on the overlay's canvas (overlay_size's),
+     * in its pixels, and how wide the game's own 320x240 picture is drawn
+     * in game pixels across that: 320, or 426 when the 3D is widened
+     * (Video > Widescreen). A point the game draws at gx, gy is at
+     * x + w / 2 + (gx - 160) * w / game_width, y + gy * h / 240. Only
+     * valid in the overlay callback. */
+    void (*overlay_picture)(const MemoriesModHost *, int *x, int *y, int *w, int *h, int *game_width);
+    /* draw_text, blended in at `alpha` (0 gone to 255 as draw_text). */
+    void (*draw_text_alpha)(const MemoriesModHost *, int x, int middle, const char *text, uint32_t rgb, int scale,
+                            unsigned alpha);
+    /* Parts of the port's own HUD not drawn while this mod is applied:
+     * MEMORIES_HUD_* bits, 0 to show them again. The player's settings stay
+     * as they are; the parts come back when the mod is turned off. With
+     * several mods, a part any of them hides is hidden. */
+    void (*hide_hud)(const MemoriesModHost *, unsigned mask);
+    /* Pictures on the overlay: load_image reads a PNG under the mod's
+     * directory into w x h 0xAARRGGBB pixels (NULL when it cannot), freed
+     * with free_image; draw_image stretches such pixels (the mod's own made
+     * any way, too) over dw x dh at (x, y), smoothly, blended by their alpha
+     * times `alpha` (0-255). Outside the overlay callback draw_image does
+     * nothing. */
+    uint32_t *(*load_image)(const MemoriesModHost *, const char *relative, int *w, int *h);
+    void (*free_image)(const MemoriesModHost *, uint32_t *pixels);
+    void (*draw_image)(const MemoriesModHost *, const uint32_t *pixels, int w, int h, int x, int y, int dw, int dh,
+                       unsigned alpha);
+
+    /* The overlay's drawing (fill, draw_text, draw_text_alpha, draw_image)
+     * kept inside the rectangle x, y, w x h of the canvas, in the canvas's
+     * own coordinates as ever, until clip is called again or the overlay
+     * callback returns; w or h of 0 or less takes the clip away. For a
+     * picture that slides past the edge of the game's picture
+     * (overlay_picture's rectangle) rather than over the window round it.
+     * Only valid in the overlay callback. */
+    void (*clip)(const MemoriesModHost *, int x, int y, int w, int h);
+
+    /* A picture of the mod's own for draw_image: w x h pixels, all clear,
+     * freed with free_image. What draw_image is given is compared pixel by
+     * pixel every time, to see whether it changed, unless it came from here
+     * or load_image: the host takes those as they were when first drawn, and
+     * one the mod writes again afterwards must be followed by image_changed.
+     * Worth it for a picture of any size that stays as it is. */
+    uint32_t *(*alloc_image)(const MemoriesModHost *, int w, int h);
+    void (*image_changed)(const MemoriesModHost *, const uint32_t *pixels);
+    /* A PNG load_image will be asked for soon read on another thread, so
+     * that call returns at once; the same file load_image would read, not
+     * loaded until it asks. For a list whose pictures come one at a time. */
+    void (*prefetch_image)(const MemoriesModHost *, const char *relative);
+    /* This frame's primitives into a full-screen drawing area are drawn
+     * only in the picture the GPU shows at a raised internal resolution,
+     * not rastered into VRAM by the CPU besides (at 1x, or with no such
+     * picture, they are, as ever). For a scene nothing reads back from the
+     * frame buffer: no StoreImage, MoveImage or texture taken from it, now
+     * or in a later frame. Called from the frame callback, every frame it is
+     * for; it lapses when the frame is shown. */
+    void (*picture_only_frame)(const MemoriesModHost *);
+
+    /* --- API 24 ---
+     * The mouse as a pointer, for a mod that points with it instead of
+     * steering (mouse's motion is for that): returns 1 with where it is in the
+     * game's picture coordinates (320x240; a widened picture reaches x -53 to
+     * 372) and the buttons it holds, bit 0 the left, 1 the right, 2 the middle,
+     * whatever else they do in the game; either pointer may be NULL. Returns
+     * 0 when the pointer is not a mouse's (a touch), is outside the picture
+     * or on the menu bar, the window has no input focus, a menu, a notice or
+     * one of the port's windows has the pointer, or the mod has capture_mouse(1).
+     * Only while the mod is applied. */
+    int (*pointer)(const MemoriesModHost *, int *x, int *y, unsigned *buttons);
+    /* The mouse wheel: the notches turned since the last call, positive away
+     * from the player and negative toward, cleared by the call. By default
+     * a notch is a D-pad Up or Down press in the game and none is kept here;
+     * take_wheel(1) makes the wheel the mod's: notches are kept for it and
+     * no longer press anything, until take_wheel(0), the mod being turned
+     * off, or another mod taking it. Notches turned while a menu, a notice or a
+     * port window has the mouse do not count; under capture_mouse(1) the
+     * wheel the mod has taken still counts. */
+    int (*wheel)(const MemoriesModHost *);
+    void (*take_wheel)(const MemoriesModHost *, int on);
+
+    /* --- API 28 ---
+     * Typed text, for a mod with a text field of its own (a password, a
+     * name). text_capture(1) makes the keyboard the mod's, until
+     * text_capture(0), the mod being turned off, or another mod taking it:
+     * the text the player types (the number pad's and the number row's
+     * digits, letters, a space, whatever the keyboard layout and an input
+     * method make of the keys; Ctrl+V, Command+V or Shift+Insert gives the
+     * clipboard's printable ASCII as if typed) and Backspace, Enter and Escape are kept for
+     * text_key, and no key does anything in the game meanwhile (Enter is
+     * not Start, Escape asks nothing). The game's controls given by the
+     * pad are not touched. Keys held when it starts end as they were
+     * pressed. While a menu, a notice or one of the port's windows has the
+     * keyboard, nothing is kept.
+     * text_key: the next key kept, in the order it was typed: 32 to 126 a
+     * printable ASCII character, MEMORIES_KEY_BACKSPACE, MEMORIES_KEY_ENTER
+     * or MEMORIES_KEY_ESCAPE; 0 when none is waiting. Characters past ASCII
+     * (an accent, a kana) are left out. */
+    void (*text_capture)(const MemoriesModHost *, int on);
+    int (*text_key)(const MemoriesModHost *);
+
+    /* --- API 29 ---
+     * Native C for a model's control module (MemoriesModelModule): a token,
+     * or 0 when the row is refused (the mod's status says why: a sha256 that
+     * is not 64 hex digits, a span past the module, a bound outside the span,
+     * no entry). Register in MemoriesModInit. A row runs only while its mod is
+     * applied; removing the mod leaves it registered but unused, and a failed
+     * init discards it, as with hooks. An attack the C set up finishes on it
+     * even if the mod is turned off before its last update. With SLOT_BOTH a
+     * row is two, one for each slot, sharing one entry and one token. */
+    int (*model_module)(const MemoriesModHost *, const MemoriesModelModule *row);
+    void (*model_module_remove)(const MemoriesModHost *, int token);
+    /* Inside an entry: the slot base of the module it runs for (0x8013A000,
+     * 0x8013B000, 0x8017A000 or 0x8017B000), so C registered for both slots
+     * finds its data: (T *)(uintptr_t)(base + offset). 0 outside an entry. */
+    uint32_t (*model_module_base)(const MemoriesModHost *);
+
+    /* --- API 30 ---
+     * Overlay text at any size. draw_text and text_width take a whole-number
+     * `scale` (13 canvas pixels times it, so only 13, 26, 39...); these take
+     * the size itself, in canvas pixels, of the same font: `px` is the em
+     * size the menu's own text has 13 of at its smallest, and 4 to 512 is
+     * honoured (anything else is held to it). draw_text_px draws as
+     * draw_text_alpha does (x, the vertical middle of the line, an 0xRRGGBB
+     * color, `alpha` 0 to 255; only in the overlay callback); text_width_px
+     * is the width the text takes. Both work with clip, and the glyphs are
+     * drawn at their own size, not magnified, so a size is as sharp as the
+     * font is at it. */
+    void (*draw_text_px)(const MemoriesModHost *, int x, int middle, const char *text, uint32_t rgb, int px,
+                         unsigned alpha);
+    int (*text_width_px)(const MemoriesModHost *, const char *text, int px);
 };
+
+#define MEMORIES_KEY_BACKSPACE 8
+#define MEMORIES_KEY_ENTER 13
+#define MEMORIES_KEY_ESCAPE 27
 
 /* The symbol a mod's object defines, and its type. */
 typedef int (*MemoriesModEntry)(const MemoriesModHost *host, MemoriesMod *mod);

@@ -33,6 +33,11 @@ int Paths_Contained(const char *relative)
     return relative && *relative && *relative != '/' && !strstr(relative, "..") && !strchr(relative, '\\');
 }
 
+/* The tower (pc/tower/tower.h): the mod whose tower the run has, if any. */
+static const char *tower_mod, *tower_label = "TOWER";
+const char *Tower_Mod(void) { return tower_mod; }
+const char *Tower_Label(void) { return tower_label; }
+
 /* TitleConfig_Load's mod list: the tests read manifests themselves. */
 int Mods_LoadedCount(void) { return 0; }
 int Mods_Loaded(int index) { (void)index; return 0; }
@@ -83,7 +88,7 @@ static void retail(void)
     int i;
     CHECK(notes == 0);
     CHECK(config->song == 0 && !config->skip_movie && config->press_start && config->idle_frames == -1);
-    CHECK(config->background[0].picture && config->background[0].shade && config->dim == 0x80 && config->background[0].color == -1);
+    CHECK(config->background[0].picture && config->background[0].shade && config->dim == 0x80 && !config->fade && config->background[0].color == -1);
     CHECK(config->background[0].tint == 0xFFFFFF && config->lines == 0);
     for (i = 0; i < TITLE_LAYERS; i++) CHECK(!config->layers[i].hidden && config->layers[i].tint == 0xFFFFFF);
     /* frontend.c's own places: 50 + 32i, then 42 + 32(i - 5). */
@@ -98,7 +103,7 @@ static void keys(void)
     const TitleConfig *config = one(
         "{\"title\": {\"music\": \"0x010\", \"skip_intro\": true, \"press_start\": false, \"idle_seconds\": 3,"
         " \"background\": {\"picture\": false, \"shade\": false, \"tint\": \"#9070FF\", \"color\": \"102040\","
-        "                  \"dim\": 64},"
+        "                  \"dim\": 64, \"fade\": 90},"
         " \"logo\": {\"x\": -10, \"y\": 4}, \"copyright\": {\"hide\": true}, \"prompt\": {\"tint\": 16769088},"
         " \"entries\": {\"options\": {\"x\": 80, \"tint\": \"#FF8080\"}, \"9\": {\"y\": 7}},"
         " \"text\": [{\"text\": \"v1\", \"x\": 316, \"y\": 232, \"align\": \"right\", \"color\": \"#FFD000\","
@@ -106,7 +111,7 @@ static void keys(void)
     CHECK(notes == 0);
     CHECK(config->song == 0x10 && config->skip_movie && !config->press_start && config->idle_frames == 180);
     CHECK(!config->background[0].picture && !config->background[0].shade && config->background[0].tint == 0x9070FF && config->background[0].color == 0x102040);
-    CHECK(config->dim == 64);
+    CHECK(config->dim == 64 && config->fade == 60);
     CHECK(config->layers[0].x == -10 && config->layers[0].y == 4 && config->layers[1].hidden);
     CHECK(config->layers[2].tint == 0xFFE040);
     CHECK(config->items[4].x == 80 && config->items[4].tint == 0xFF8080);
@@ -279,6 +284,46 @@ static void buttons_across_mods(void)
     CHECK(config->items[TITLE_ENTRIES].y == TITLE_PARKED_Y);
 }
 
+/* A mod's tower (notes/tower-mode.md) is a button of its mod's in the
+ * second menu, "<mod>:tower", made before the mod's "menu" is read so the
+ * mod can change it and name it in its "order"; only the tower's own mod
+ * gets it. "tower" is an action of the second menu's. */
+static void tower(void)
+{
+    const TitleConfig *config;
+    const TitleItem *button = NULL;
+    int i;
+    tower_mod = "test";
+    tower_label = "SHADOW TOWER";
+    config = one("{\"menu\": {\"buttons\": [{\"id\": \"tower\", \"tint\": \"#FF8000\"}],"
+                 "            \"order\": {\"second\": [\"tower\", \"campaign\"]}}}");
+    for (i = TITLE_ENTRIES; i < TITLE_ITEMS; i++) {
+        if (config->items[i].used && !strcmp(config->items[i].name, "test:tower")) button = &config->items[i];
+    }
+    CHECK(notes == 0 && button != NULL);
+    CHECK(button->menu == 1 && button->action == TITLE_ACTION_TOWER && !strcmp(button->label, "SHADOW TOWER"));
+    CHECK(button->tint == 0xFF8000);
+    CHECK(config->shown[1] == 7 && config->order[1][0] == button - config->items && config->order[1][1] == 5);
+    CHECK(!strcmp(TitleConfig_ActionName(TITLE_ACTION_TOWER), "tower"));
+    /* Another mod's manifest gets none; without a tower, nobody does. */
+    TitleConfig_Reset();
+    notes = 0;
+    add_as("other", "{\"menu\": {}}");
+    TitleConfig_Finish();
+    CHECK(TitleConfig_Get()->shown[1] == 6 && TitleConfig_Get()->shown[0] == 5);
+    tower_mod = NULL;
+    config = one("{\"menu\": {}}");
+    CHECK(config->shown[1] == 6 && !config->items[TITLE_ENTRIES].used);
+    /* A button of a mod's own may take the tower's action, in the second
+     * menu only. */
+    config = one("{\"menu\": {\"buttons\": [{\"id\": \"climb\", \"label\": \"CLIMB\", \"menu\": \"second\","
+                 "\"action\": \"tower\"}, {\"id\": \"up\", \"label\": \"UP\", \"action\": \"tower\"}]}}");
+    CHECK(config->items[TITLE_ENTRIES].action == TITLE_ACTION_TOWER);
+    CHECK(notes == 1 && strstr(note, "cannot tower from the first menu"));
+    CHECK(config->items[TITLE_ENTRIES + 1].action == TITLE_ACTION_NONE);
+    tower_label = "TOWER";
+}
+
 static void menu_background(void)
 {
     const TitleConfig *config = one(
@@ -417,6 +462,42 @@ static void sizes(void)
     CHECK(notes == 1 && strstr(note, "test:b \"scale\"") && config->items[TITLE_ENTRIES].scale == 100);
 }
 
+/* An animated background: its frames, at most TITLE_MAX_FRAMES, and the
+ * menus' taking the title's unless they have a picture of their own. */
+static void frames(void)
+{
+    const TitleConfig *config = one(
+        "{\"title\": {\"background\": {\"frames\": [\"a.png\", \"b.png\"], \"frame_time\": 5,"
+        "                             \"wide_frames\": [\"wa.png\"]}}}");
+    CHECK(notes == 0);
+    CHECK(config->background[0].frame_count == 2 && config->background[0].frame_time == 5);
+    CHECK(!strcmp(config->background[0].frames[1].file, "/mods/test/b.png"));
+    CHECK(config->background[0].wide_frame_count == 1);
+    CHECK(config->background[1].frame_count == 2 && config->background[1].frame_time == 5);
+    config = one("{\"title\": {\"background\": {\"frames\": [\"a.png\"]}},"
+                 " \"menu\": {\"background\": {\"image\": \"m.png\"}}}");
+    CHECK(config->background[0].frame_count == 1 && !config->background[1].frame_count);
+    CHECK(config->background[1].frame_time == TITLE_FRAME_TIME);
+    config = one("{\"menu\": {\"background\": {\"frames\": [\"1.png\", \"2.png\", \"3.png\", \"4.png\", \"5.png\","
+                 " \"6.png\", \"7.png\", \"8.png\", \"9.png\", \"10.png\", \"11.png\", \"12.png\", \"13.png\"],"
+                 " \"frame_time\": 0}}}");
+    CHECK(notes == 1 && strstr(note, "at most"));
+    CHECK(config->background[1].frame_count == TITLE_MAX_FRAMES && config->background[1].frame_time == 1);
+    CHECK(!config->background[0].frame_count);
+    /* One PNG: a sheet of them, one under another. */
+    config = one("{\"title\": {\"background\": {\"frames\": \"sheet.png\", \"wide_frames\": \"wide.png\"}}}");
+    CHECK(notes == 0);
+    CHECK(config->background[0].frame_count == 1 && config->background[0].frame_sheet);
+    CHECK(!strcmp(config->background[0].frames[0].file, "/mods/test/sheet.png"));
+    CHECK(config->background[0].wide_frame_count == 1 && config->background[0].wide_frame_sheet);
+    CHECK(config->background[1].frame_sheet && config->background[1].wide_frame_sheet);
+    /* A list after a sheet is a list again. */
+    config = one("{\"title\": {\"background\": {\"frames\": [\"a.png\", \"b.png\"]}}}");
+    CHECK(!config->background[0].frame_sheet && config->background[0].frame_count == 2);
+    one("{\"title\": {\"background\": {\"frames\": 5}}}");
+    CHECK(notes == 1 && strstr(note, "one under another"));
+}
+
 int main(void)
 {
     retail();
@@ -428,10 +509,12 @@ int main(void)
     buttons();
     button_mistakes();
     buttons_across_mods();
+    tower();
     menu_background();
     widescreen();
     added_pictures();
     sizes();
+    frames();
     while (document_count) Json_Free(documents[--document_count]);
     printf("title config: ok\n");
     return 0;

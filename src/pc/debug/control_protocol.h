@@ -11,6 +11,9 @@
  *     hash              FNV-1a of all of VRAM, as MEMORIES_FRAME_HASHES writes it
  *     peek ADDR LEN     LEN bytes (decimal) of guest memory at ADDR (hex)
  *     poke ADDR HEX     write the bytes HEX spells at ADDR (hex)
+ *                       ADDR may be @NAME[+OFF] (OFF hex): the game variable
+ *                       NAME wherever this build keeps it, which for the
+ *                       game's small data is not its retail address
  *     save PATH         a save state
  *     load PATH         resume a save state
  *     info              frame, VBlank, mode, build id
@@ -19,6 +22,28 @@
  *                       title, debug, duel, free_duel, build_deck, library,
  *                       password, map, credits, options; a duel against
  *                       OPPONENT (decimal) with DECK ("723-762", "1,2,3")
+ *     pointer X Y [BTN] put the mouse at picture coordinates X, Y (decimal,
+ *                       may be negative; the game's 320x240, widescreen
+ *                       reaches x -53 to 372) holding BTN (hex: 1 left,
+ *                       2 right, 4 middle) from now on, for host->pointer
+ *     pointer off       the real mouse again
+ *     wheel N           turn the mouse wheel N notches (decimal, signed:
+ *                       positive away from the player), once, for
+ *                       host->wheel
+ *     key N             type a key for host->text_key, once: N a decimal ASCII code
+ *                       (32 to 126), 8 backspace, 13 enter or 27 escape
+ *     record PATH       record a replay from here (recorder.h): its start state
+ *                       is taken and loaded, and the "ok" comes at the next point
+ *     record stop       end the recording
+ *     record_boot PATH  restart the game and record a replay from its first
+ *                       frame (recorder.h): PATH a .yfmreplay with no start
+ *                       state; the "ok" comes before the restart, and no
+ *                       client follows the new game (its MEMORIES_CONTROL is
+ *                       dropped), which runs on as the environment it was
+ *                       started with says. A restart that fails leaves the
+ *                       client's connection closed after the "ok" (a
+ *                       restart that works closes it too): a game that
+ *                       answers a new connection did not restart
  *     quit              end the game
  *
  * Numbers that are hex may carry a 0x; decimal ones may be given as 0x...
@@ -40,7 +65,12 @@ typedef enum {
     CONTROL_LOAD,
     CONTROL_INFO,
     CONTROL_JUMP,
-    CONTROL_QUIT
+    CONTROL_QUIT,
+    CONTROL_POINTER,
+    CONTROL_WHEEL,
+    CONTROL_KEY,
+    CONTROL_RECORD,
+    CONTROL_RECORD_BOOT
 } ControlKind;
 
 typedef struct {
@@ -50,9 +80,15 @@ typedef struct {
     uint16_t bits;    /* pad */
     uint32_t address; /* peek, poke: as given (normalised by ControlProtocol_GuestRange) */
     uint32_t length;  /* peek: bytes asked for; poke: bytes decoded into the caller's buffer */
-    const char *path; /* shot, save, load: inside the parsed line; jump: the target */
+    const char *path; /* shot, save, load, record, record_boot: inside the parsed line (record stop: NULL); jump: the target */
     int opponent;     /* jump */
     const char *deck; /* jump: NULL when not given */
+    /* After v0.3.0's fields (tools/pc/mod_compat.txt): */
+    const char *symbol; /* peek, poke: the variable's name when ADDR was @NAME (inside the line); else NULL */
+    uint32_t offset;  /* peek, poke: the +OFF after @NAME */
+    int pointer_x, pointer_y;     /* pointer */
+    unsigned pointer_buttons;     /* pointer: 1 left, 2 right, 4 middle */
+    int pointer_off;              /* pointer: `pointer off` */
 } ControlCommand;
 
 /* Parse one line (without its newline; a trailing '\r' is ignored). `data`

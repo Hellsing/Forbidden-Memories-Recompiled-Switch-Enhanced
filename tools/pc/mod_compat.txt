@@ -21,6 +21,9 @@ sha256 v0.1.2 linux 2ef326fad001284a6dddbc1cfc33561a16d61d8656a180a586eba42275ab
 baseline v0.2.0
 sha256 v0.2.0 windows bf1db67397f60f6f12b845c21ce82cef3051e6b67d4f82e284e8c9bf359824ab
 sha256 v0.2.0 linux c6dfa734174ef1432ba5cb4b085f3a59a6d4e53bdd4763db249f2e4c897fde68
+baseline v0.3.0
+sha256 v0.3.0 windows 40f1fedd363c0db193f8d67dff48c49ebc375f5aa903279fd70d7c622ccb63a6
+sha256 v0.3.0 linux 4b205351fb753882660174986ce7cdc92279d89c382b809be27678344cd89d73
 
 # The Cheats menu's functions now say whether they did anything (0 before a
 # game is loaded); a caller built against v0.1.2's void ignores eax.
@@ -34,7 +37,7 @@ accept v0.1.2 function RotAverageNclip3_nom returns long (the flag word) where i
 # PR #105 (the burning card keeps its HD pack image): the recorder gained
 # `capture` at its end. Only the port's own OpenGL picture installs a
 # recorder; none of v0.1.2's mods calls SoftGpu_SetRecorder.
-accept v0.1.2 record SoftGpuRecorder grew by one callback at its end
+accept v0.1.2 record SoftGpuRecorder grew by callbacks at its end (capture; patch, below)
 # The Game list (host actions: Exit game, save states, the other shortcuts):
 # every controls profile gained its host bindings at its end, which moves
 # what follows a profile. No v0.1.2 mod imports a Controls or
@@ -98,3 +101,119 @@ accept v0.2.0 record TitleLine names its colour field color
 # such entry), so no mod can have used it.
 accept v0.1.2 export name was the C library macros' parameter, never a name the game lent
 accept v0.2.0 export name was the C library macros' parameter, never a name the game lent
+
+# Custom monster attributes (API 16): a monster effect's attribute filter
+# goes past 127 (ATTRIBUTES_MAX 255), so MonsterEffect's `attribute` and
+# `each_attribute` widened from signed char to short. Both grew in place,
+# into the byte clang already padded them to for the field after (`card`,
+# then the struct's own trailing pad): every other field keeps its offset,
+# and sizeof/align are unchanged (20, 4, both builds). A v0.3.0 mod only
+# reads these through Cards_MonsterEffects's `const MonsterEffect *` (the
+# SDK has no call a mod can use to write one of the engine's own), and a
+# narrow signed-char read of the new short's low byte, little-endian, still
+# gives -1 or 0-127 exactly as before; a value of 128-255 is new and no
+# v0.3.0 mod could have compiled a comparison against one. Same reasoning
+# as DuelResultDisplayState's starchip_prize above.
+accept v0.3.0 record MonsterEffect widened attribute and each_attribute into their own trailing pad byte
+
+# PR #381 (peek and poke by name): the control channel's parsed command
+# gained `symbol` and `offset` at its end. ControlCommand is only filled by
+# ControlProtocol_Parse for the channel MEMORIES_CONTROL opens (src/pc/debug);
+# no mod parses control lines or receives one.
+accept v0.3.0 record ControlCommand grew by symbol and offset at its end
+
+# PR #394 (mod-defined fields): MonsterEffect_DoNames gained "change_field"
+# after the five it had. The array only grew at its end: a v0.3.0 mod reads
+# entries 0-4 (its own MONSTER_DO_COUNT) at the same places with the same
+# names, and never writes the const table.
+accept v0.3.0 variable MonsterEffect_DoNames grew by change_field at its end
+
+# PR #398 (battle models a mod adds): AnimatedBattleModelProperties's
+# model_id is u16 where it was s16, as a mod's model is 0x8000 and up
+# (CARDS_MODEL_MOD_FIRST, pc/cards/cards.h). Same size and offset; every
+# model of the disc (1-722) reads the same either way, and a mod built
+# against the s16 sees a mod's model as negative, a model id no card has.
+accept v0.1.2 record AnimatedBattleModelProperties reads model_id unsigned, for a mod's models from 0x8000
+accept v0.2.0 record AnimatedBattleModelProperties reads model_id unsigned, for a mod's models from 0x8000
+accept v0.3.0 record AnimatedBattleModelProperties reads model_id unsigned, for a mod's models from 0x8000
+
+# PR #421 (fast HD pack drawing): FrameStats grew by its windows counter at
+# its end. Memories_FrameStats hands out a pointer to the port's one copy, so
+# a mod built against the shorter record reads the same fields at the same
+# offsets and never allocates one.
+accept v0.1.2 record FrameStats grew by the windows counter at its end
+accept v0.2.0 record FrameStats grew by the windows counter at its end
+accept v0.3.0 record FrameStats grew by the windows counter at its end
+
+# The touch controls' top row: TouchButton gained TOUCH_STATES and
+# TOUCH_SPEED after TOUCH_MENU, so TOUCH_BUTTONS, its count, is 17 where it
+# was 15. Every button keeps its value; the touch pad's calls are the
+# platform's, and no mod takes a TouchButton or sizes anything by the count.
+accept v0.3.0 enum TOUCH_BUTTONS counts the touch controls' top row
+
+# Import mod... on a thread of its own: the fetch callback ModsWindow_SetImport
+# takes gained done, total and cancel (the copy's progress and the Stop). The
+# function is the platform's own (sdl.c calls it once at start, with the
+# platform's picker and copy); no mod calls it, and none could hand it the
+# platform's copy.
+accept v0.3.0 function ModsWindow_SetImport takes a fetch callback with the progress and Stop parameters after its sizes
+
+# The title's animated backgrounds, the fade through black, the game's own
+# letters on a button and the menus' "slide" (FPS Duels' title and menus):
+# TitleBackground holds its frames, TitleConfig gained fade and
+# smooth_slide, TitleItem gained font_game. Mods set these through the
+# "title" and "menu" keys; no mod reads a TitleConfig, which is the port's
+# title code's (as for v0.2.0 above).
+accept v0.3.0 record TitleBackground holds an animation's frames
+accept v0.3.0 record TitleConfig gained fade, smooth_slide and the larger TitleBackground and TitleItem
+accept v0.3.0 record TitleItem gained font_game before action
+
+# The upstream decomp's names for the model modules it ports
+# (tools/pc/model_gate_port.py). ModelTintColor names each byte twice, in an
+# anonymous union (b0/r, b1/g, b2/b, b3/blend_mode): same size, offsets and
+# bytes, and a mod's .b0 still compiles. Model_GetViewMetricsBuffer returns
+# the same address as ModelViewMetrics * where it returned void *: no mod's
+# object changes, but a 64-bit mod's source that assigns it to another
+# pointer type without a cast now needs one (build_mod.py's
+# -Werror=incompatible-pointer-types). No mod in use calls it.
+accept v0.1.2 record ModelTintColor names each byte twice (b0/r, b1/g, b2/b, b3/blend_mode); layout unchanged
+accept v0.1.2 record ModelTintRequest holds ModelTintColor, whose bytes have two names; layout unchanged
+accept v0.1.2 function Model_GetViewMetricsBuffer returns ModelViewMetrics * (the same address) where it returned void *
+accept v0.2.0 record ModelTintColor names each byte twice (b0/r, b1/g, b2/b, b3/blend_mode); layout unchanged
+accept v0.2.0 record ModelTintRequest holds ModelTintColor, whose bytes have two names; layout unchanged
+accept v0.2.0 function Model_GetViewMetricsBuffer returns ModelViewMetrics * (the same address) where it returned void *
+accept v0.3.0 record ModelTintColor names each byte twice (b0/r, b1/g, b2/b, b3/blend_mode); layout unchanged
+accept v0.3.0 record ModelTintRequest holds ModelTintColor, whose bytes have two names; layout unchanged
+accept v0.3.0 function Model_GetViewMetricsBuffer returns ModelViewMetrics * (the same address) where it returned void *
+
+# The deferred raster at 2x and above with the OpenGL picture: the recorder
+# gained `patch` at its end (the words its copy of VRAM missed).
+# SoftGpu_SetRecorder is lent to mods, so a mod's recorder, made with an
+# older header, can end before `patch`. soft_gpu.c never reads that far into
+# it: `patch` is read only once a recorder has named itself to
+# SoftGpu_CopyTaken (not lent; only the OpenGL picture's upload calls it,
+# with its own recorder), copy_on() checks that first, and a translated
+# build resolves a recorder only as far as `capture`. A mod's recorder works
+# as before; the deferred raster just holds nothing while it is set.
+accept v0.2.0 record SoftGpuRecorder grew by the patch callback at its end
+accept v0.3.0 record SoftGpuRecorder grew by the patch callback at its end
+# The Mods window's Modpack tab (PR #488): every MenuEvent gained `modifiers`
+# (Shift, Ctrl, Alt held) at its end. The port fills MenuEvents itself
+# (sdl.c, from SDL's events) and only its own windows read them
+# (mods_window.c's text fields); no released mod includes menu.h or makes a
+# MenuEvent, and none calls Menu_Event or a window's *_Event with one.
+accept v0.1.2 record MenuEvent grew by modifiers at its end
+accept v0.2.0 record MenuEvent grew by modifiers at its end
+accept v0.3.0 record MenuEvent grew by modifiers at its end
+# Record replay (#523): the Game list gained its F8 row at its end, so every
+# controls profile's host bindings grew by one, which moves what follows a
+# profile. As for v0.1.2's above: no released mod imports a Controls or
+# ControlsRuntime name, and controls.txt names the actions by token.
+accept v0.2.0 record ControlsProfile grew by the Record replay binding at its end
+accept v0.2.0 record ControlsDeviceProfile holds the larger ControlsProfile
+accept v0.2.0 record ControlsConfig holds the larger ControlsProfile
+accept v0.3.0 record ControlsProfile grew by the Record replay binding at its end
+accept v0.3.0 record ControlsDeviceProfile holds the larger ControlsProfile
+accept v0.3.0 record ControlsConfig holds the larger ControlsProfile
+accept v0.2.0 variable Controls_HostActions grew by the Record replay row at its end
+accept v0.3.0 variable Controls_HostActions grew by the Record replay row at its end

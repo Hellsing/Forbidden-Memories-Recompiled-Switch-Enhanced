@@ -7,6 +7,8 @@
 #include "pc/compat/signal.h"
 #include "pc/sdk/disc.h"
 #include <png.h>
+#include <pthread.h>
+#include <time.h>
 #include <unistd.h>
 #include <stdio.h>
 #include <limits.h>
@@ -32,10 +34,15 @@ typedef struct Entry {
     int absolute; /* offset and clut_offset are the disc's (resolve) */
     unsigned rank; /* the pack's place in the mods' load order: a later pack's reading of the same words wins */
     int position;  /* and the entry's in its manifest, so the order never rests on qsort's */
-    int made;      /* the port made the words (TexturePack_AddMade): the image is this rectangle of the PNG */
+    int made;      /* the port made the words (TexturePack_AddMade) */
     int see_through; /* a made image that keeps the PNG's alpha (TexturePack_AddMadeSeeThrough) */
     int source_x, source_y, source_w, source_h;
+    int source_grid_w, source_grid_h; /* source coordinates' reference grid, or 0 for literal pixels */
+    unsigned group; /* 0 global, otherwise the selected logical field bank */
+    int kept;       /* a disc image a data mod declared, back after every reload (kept) */
+    struct Decode *decode; /* the read whose image and texels these are (admit); NULL: its own */
 } Entry;
+static void entry_release(Entry *entry);
 
 /* Named replacements use the extractor's layouts, compiled into the game. */
 typedef struct AssetSpec {
@@ -50,6 +57,10 @@ typedef struct AssetSpec {
 
 static Entry *entries;
 static int entry_count, resolved; /* offsets are absolute on the disc, entries sorted */
+/* For each sorted entry, the furthest byte any entry up to it can cover.
+ * A lookup uses this to skip the prefix which cannot possibly overlap. */
+static uint32_t *prefix_end;
+static unsigned highest_rank;
 /* An upload can arrive from the interrupt tick (a LoadImage in the disc
  * callback), where reading a PNG or the disc's directory is not safe: paint
  * only notes what it needs, and TexturePack_Service does it between frames. */
@@ -70,8 +81,11 @@ static unsigned generation, map_generation; /* of the entries, of the maps (text
 /* prepare's pick for the primitive: the head entry (index) whose words it
  * samples and the sibling read with its depth and palette. */
 static int chosen_head = -1, chosen = -1;
+static unsigned selected_group;
 
 static int per_word(int bpp) { return bpp == 4 ? 4 : bpp == 8 ? 2 : 1; }
+static int install(void);
+static void paint(int x, int y, int w, int h);
 
 /* Images the port makes (TexturePack_AddMade): the entries, kept apart so
  * that every reload of the packs gets them back, and the blocks of bytes
@@ -83,6 +97,11 @@ typedef struct Block {
 } Block;
 static Entry *made;
 static int made_count;
+/* Disc images a data mod declared (TexturePack_AddDiscImageGroup: a field's
+ * board picture), kept the same way: a reload of the packs (a texture-pack
+ * mod toggled, an HD pack setting changed) gets them back. */
+static Entry *kept;
+static int kept_count;
 static Block *blocks;
 static int block_count;
 static uint32_t made_next = TEXTURE_MADE_BASE;
@@ -119,13 +138,15 @@ static int bank_sprite_count;
 static unsigned bank_sprite_owner;
 static int bank_cached = -1; /* the current primitive normally stays in one sprite */
 
-/* The next level: half of `from` (rounded up), each texel the average of
- * those it covers, colors weighted by their alpha so that transparent
- * texels' colors do not bleed into the edges. */
+/* The next level: half of `from` (rounded down, at least 1: OpenGL's mip
+ * chain is max(1, floor(size / 2^n)), and a texture of any other sizes is
+ * incomplete, so texelFetch on it returns transparent black), each texel the
+ * average of those it covers, colors weighted by their alpha so that
+ * transparent texels' colors do not bleed into the edges. */
 static int bank_halve(BankImage *image, int from)
 {
-    int width = image->width[from], height = image->height[from], half_w = (width + 1) / 2,
-        half_h = (height + 1) / 2, x, y;
+    int width = image->width[from], height = image->height[from], half_w = width > 1 ? width / 2 : 1,
+        half_h = height > 1 ? height / 2 : 1, x, y;
     const unsigned char *in = image->level[from];
     unsigned char *out = malloc((size_t)half_w * half_h * 4);
     if (!out) return 0;
@@ -211,14 +232,39 @@ static void bank_trim(void)
     if (!bank_image_count) { free(bank_images); bank_images = NULL; }
 }
 
+/* `image`'s pixels from `rgba` (width x height straight-alpha texels, copied), with its smaller levels; 0 when out
+ * of memory (the image stays without pixels). */
+static int bank_fill_rgba(BankImage *image, const unsigned char *rgba, int width, int height)
+{
+    const size_t bytes = (size_t)width * (size_t)height * 4;
+    if (!(image->level[0] = malloc(bytes))) return 0;
+    memcpy(image->level[0], rgba, bytes);
+    image->width[0] = width;
+    image->height[0] = height;
+    image->levels = 1;
+    while (image->levels < BANK_LEVELS && (image->width[image->levels - 1] > 1 || image->height[image->levels - 1] > 1))
+        if (!bank_halve(image, image->levels - 1)) break;
+    return 1;
+}
+
 /* The image of `file`, read now if it has not been (a failed one is kept,
- * so as not to be read again); NULL when out of memory. */
-static BankImage *bank_image(const char *file)
+ * so as not to be read again); NULL when out of memory. With `rgba`
+ * (width x height straight-alpha texels, copied), a new image is made from
+ * those instead of read: TexturePack_BankImageFromRgba. An image already kept
+ * under that name stays as it is, unless it has no pixels (its file read failed,
+ * or a copy ran out of memory): then it takes these. */
+static BankImage *bank_image_from(const char *file, const unsigned char *rgba, int width, int height)
 {
     BankImage *image, **more;
     int i;
     for (i = 0; i < bank_image_count; i++) {
-        if (!strcmp(bank_images[i]->file, file)) return bank_images[i];
+        if (strcmp(bank_images[i]->file, file)) continue;
+        /* A new key with the new pixels: nothing that kept the old (empty) one takes them for it. */
+        if (rgba && !bank_images[i]->level[0] && bank_fill_rgba(bank_images[i], rgba, width, height)) {
+            bank_images[i]->key = ++bank_keys;
+            bank_images[i]->released = ++bank_clock;   /* the newest spare, as a picture just made is */
+        }
+        return bank_images[i];
     }
     more = realloc(bank_images, (size_t)(bank_image_count + 1) * sizeof(*more));
     if (!more) return NULL;
@@ -226,9 +272,23 @@ static BankImage *bank_image(const char *file)
     if (!(image = calloc(1, sizeof(*image))) || !(image->file = strdup(file))) { free(image); return NULL; }
     image->key = ++bank_keys;
     image->released = ++bank_clock;
-    bank_read(image);
+    if (rgba) bank_fill_rgba(image, rgba, width, height);
+    else bank_read(image);
     bank_images[bank_image_count++] = image;
     return image;
+}
+
+static BankImage *bank_image(const char *file)
+{
+    return bank_image_from(file, NULL, 0, 0);
+}
+
+int TexturePack_BankImageFromRgba(const char *id, const unsigned char *rgba, int width, int height)
+{
+    BankImage *image;
+    if (!id || !*id || !rgba || width < 1 || height < 1 || width > 8192 || height > 8192) return 0;
+    image = bank_image_from(id, rgba, width, height);
+    return image && image->level[0];   /* not "made" when the copy ran out of memory */
 }
 
 static void bank_release(BankImage *image)
@@ -240,6 +300,17 @@ void TexturePack_BankImagePreload(const char *file)
 {
     if (file && *file) bank_image(file);
     bank_trim();
+}
+
+void TexturePack_BankImagesForgetSpare(void)
+{
+    int i = 0;
+    while (i < bank_image_count) {
+        if (bank_images[i]->users) { i++; continue; }
+        bank_free(bank_images[i]);
+        bank_images[i] = bank_images[--bank_image_count];
+    }
+    if (!bank_image_count) { free(bank_images); bank_images = NULL; }
 }
 
 void TexturePack_BankSpritesUseOwner(unsigned owner) { bank_sprite_owner = owner; }
@@ -451,7 +522,7 @@ unsigned TexturePack_BankGeneration(void) { return bank_generation; }
 static int sibling(const Entry *a, const Entry *b)
 {
     return a->offset == b->offset && a->words == b->words && a->rows == b->rows && a->stride == b->stride &&
-           !a->row_offsets && !b->row_offsets;
+           a->group == b->group && !a->row_offsets && !b->row_offsets;
 }
 
 static int head_of(int index)
@@ -500,65 +571,235 @@ static int compare(const void *a, const void *b)
     if (x->stride != y->stride) return x->stride < y->stride ? -1 : 1;
     if (x->bpp != y->bpp) return x->bpp < y->bpp ? -1 : 1;
     if (x->clut_offset != y->clut_offset) return x->clut_offset < y->clut_offset ? -1 : 1;
+    if (x->group != y->group) return x->group < y->group ? -1 : 1;
     if (x->rank != y->rank) return x->rank > y->rank ? -1 : 1;
     return x->position < y->position ? -1 : x->position > y->position;
 }
 
-/* The PNG, as the texture's own grid of 15-bit colors: each texel takes
- * the average of the image pixels that fall on it (a pack image is any
- * size), alpha below half is the transparent color. */
-static int load_pixels(Entry *entry)
+/* A later-loaded pack overrides an earlier one wherever both cover a word.
+ * Within one pack, retain the old first-hit result: the nearer offset wins,
+ * and an exact tie keeps the first entry encountered by the backwards scan. */
+static int preferred_entry(const Entry *candidate, uint32_t candidate_delta,
+                           const Entry *current, uint32_t current_delta)
+{
+    return candidate->rank > current->rank ||
+           (candidate->rank == current->rank && candidate_delta < current_delta);
+}
+
+/* The first entry at or before `low` which might cover offset. */
+static int lookup_first(uint32_t offset, int low)
+{
+    int first = 0, last = low;
+    if (!prefix_end) return 0; /* out of memory while building the index */
+    while (first < last) {
+        int middle = (first + last) / 2;
+        if (prefix_end[middle] > offset) last = middle;
+        else first = middle + 1;
+    }
+    return first;
+}
+
+/* The PNG at `path` as RGBA, or 0 with `problem` saying why, as the line
+ * the texture pack prints for it. Touches nothing else, so a read-ahead
+ * thread can do it (decode_read). */
+static int read_png(const char *path, unsigned char **rgba, unsigned *width, unsigned *height, char *problem,
+                    size_t size)
 {
     png_image image;
     FILE *file;
-    unsigned char *rgba;
-    char path[1200];
-    int width = entry->words * per_word(entry->bpp), height = entry->rows, x, y;
-    unsigned image_width, image_height;
-    if (entry->pixels || entry->failed) return entry->pixels != NULL;
-    entry->wanted = 0;
-    snprintf(path, sizeof(path), "%s", entry->file);
     memset(&image, 0, sizeof(image));
     image.version = PNG_IMAGE_VERSION;
+    *rgba = NULL;
     file = fopen(path, "rb");
     if (!file || !png_image_begin_read_from_stdio(&image, file)) {
-        fprintf(stderr, "memories-pc: texture pack: %s cannot be read: %s\n", path, image.message);
+        snprintf(problem, size, "memories-pc: texture pack: %s cannot be read: %s\n", path, image.message);
         if (file) fclose(file);
-        entry->failed = 1;
         return 0;
     }
     image.format = PNG_FORMAT_RGBA;
-    rgba = malloc(PNG_IMAGE_SIZE(image));
-    if (!rgba || !png_image_finish_read(&image, NULL, rgba, 0, NULL)) {
-        fprintf(stderr, "memories-pc: texture pack: %s cannot be read: %s\n", path, rgba ? image.message : "out of memory");
-        free(rgba);
+    *rgba = malloc(PNG_IMAGE_SIZE(image));
+    if (!*rgba || !png_image_finish_read(&image, NULL, *rgba, 0, NULL)) {
+        snprintf(problem, size, "memories-pc: texture pack: %s cannot be read: %s\n", path,
+                 *rgba ? image.message : "out of memory");
+        free(*rgba);
+        *rgba = NULL;
         fclose(file);
         png_image_free(&image);
-        entry->failed = 1;
         return 0;
     }
     fclose(file);
-    image_width = image.width;
-    image_height = image.height;
+    *width = image.width;
+    *height = image.height;
     png_image_free(&image);
-    if (entry->made) {
+    return 1;
+}
+
+/* floor(value / n) as a multiply and a shift, for value < 2^24 and
+ * 1 <= n < RESAMPLE_EXACT: m = ceil(2^(24+l) / n) with 2^l >= n, so that
+ * m*n - 2^(24+l) < n <= 2^l, which is what makes it exact for every value
+ * below 2^24 (Granlund and Montgomery, "Division by invariant integers using
+ * multiplication", 1994, theorem 4.2). */
+typedef struct {
+    uint64_t m;
+    int shift;
+} Reciprocal;
+
+#define RESAMPLE_EXACT 65536u /* a texel's sum of 255s stays under 2^24 */
+#define RESAMPLE_WIDTHS 64    /* the column widths a row keeps a reciprocal for */
+
+static Reciprocal reciprocal(unsigned n)
+{
+    Reciprocal r;
+    int l = 0;
+    while ((1u << l) < n) l++;
+    r.shift = 24 + l;
+    r.m = (((uint64_t)1 << r.shift) + n - 1) / n;
+    return r;
+}
+
+/* The PNG, as the texture's own grid of 15-bit colors (words x rows at
+ * bpp, the crop's columns): each texel takes the average of the image
+ * pixels that fall on it (a pack image is any size), alpha below half is
+ * the transparent color. NULL out of memory.
+ *
+ * The same texels as averaging each texel's pixels in turn, read faster:
+ * a column's span of image pixels is worked out once, not once per texel;
+ * a texel row's pixels are summed image row by image row, in the order
+ * they are in memory; the alpha test is a >= 128 * n, which needs no
+ * division; and the averages divide by a reciprocal, the same quotient
+ * (sums of 65536 pixels and more, and columns 64 pixels wide or more,
+ * divide as before). Checked against the
+ * texel-by-texel loop on every entry of the Forbidden Memories HD pack and
+ * 48,925 other geometries (up, down, cropped, past the width), on Windows
+ * i686 and Android arm64: the same texels. On a Samsung A22's small cores
+ * (Cortex-A55, where the read-ahead threads mostly run) the pack's 1,957
+ * entries took 4.4 s instead of 10.1 s, against 17.6 s for reading their
+ * PNGs; on its big ones 2.1 s instead of 2.3 (29 October 2026). */
+static uint16_t *resample(const unsigned char *rgba, unsigned image_width, unsigned image_height, int words,
+                          int rows, int bpp, int crop_left, int crop_width)
+{
+    int width = words * per_word(bpp), height = rows, y, c;
+    int end = crop_left + crop_width < width ? crop_left + crop_width : width;
+    int columns = end > crop_left ? end - crop_left : 0;
+    uint16_t *pixels = calloc((size_t)width * height, sizeof(uint16_t));
+    int *first, *count, stamp[RESAMPLE_WIDTHS];
+    unsigned long *sum;
+    Reciprocal by[RESAMPLE_WIDTHS] = {{0, 0}};
+    if (!pixels || !columns) return pixels;
+    first = malloc((size_t)columns * 2 * sizeof(int));
+    sum = malloc((size_t)columns * 4 * sizeof(unsigned long));
+    if (!first || !sum) {
+        free(first);
+        free(sum);
+        free(pixels);
+        return NULL;
+    }
+    count = first + columns;
+    for (c = 0; c < columns; c++) {
+        int sx0 = (int)((long long)c * image_width / crop_width), sx1 = (int)((long long)(c + 1) * image_width / crop_width);
+        if (sx1 <= sx0) sx1 = sx0 + 1;
+        if (sx1 > (int)image_width) sx1 = (int)image_width;
+        first[c] = sx0;
+        count[c] = sx1 > sx0 ? sx1 - sx0 : 0;
+    }
+    for (c = 0; c < RESAMPLE_WIDTHS; c++) stamp[c] = -1;
+    for (y = 0; y < height; y++) {
+        int sy0 = (int)((long long)y * image_height / height), sy1 = (int)((long long)(y + 1) * image_height / height);
+        int sy, tall;
+        uint16_t *out = pixels + (size_t)y * width + crop_left;
+        if (sy1 <= sy0) sy1 = sy0 + 1;
+        if (sy1 > (int)image_height) sy1 = (int)image_height;
+        tall = sy1 > sy0 ? sy1 - sy0 : 0;
+        memset(sum, 0, (size_t)columns * 4 * sizeof(unsigned long));
+        for (sy = sy0; sy < sy1; sy++) {
+            const unsigned char *line = rgba + (size_t)sy * image_width * 4;
+            unsigned long *s = sum;
+            for (c = 0; c < columns; c++, s += 4) {
+                const unsigned char *p = line + (size_t)first[c] * 4;
+                unsigned long r = 0, g = 0, b = 0, a = 0;
+                int k;
+                for (k = count[c]; k > 0; k--, p += 4) {
+                    r += p[0]; g += p[1]; b += p[2]; a += p[3];
+                }
+                s[0] += r; s[1] += g; s[2] += b; s[3] += a;
+            }
+        }
+        for (c = 0; c < columns; c++) {
+            const unsigned long *s = sum + (size_t)c * 4;
+            unsigned long n = (unsigned long)count[c] * (unsigned long)tall, r, g, b;
+            uint16_t color;
+            if (!n || (n < RESAMPLE_EXACT ? s[3] < 128 * n : s[3] / n < 128)) {
+                out[c] = 0x8000; /* painted transparent: replaced, by nothing */
+                continue;
+            }
+            if (n < RESAMPLE_EXACT && count[c] < RESAMPLE_WIDTHS) {
+                /* A row's texels are one or two widths: a reciprocal each. */
+                Reciprocal *d = &by[count[c]];
+                if (stamp[count[c]] != y) {
+                    *d = reciprocal((unsigned)n);
+                    stamp[count[c]] = y;
+                }
+                r = (unsigned long)((s[0] * d->m) >> d->shift);
+                g = (unsigned long)((s[1] * d->m) >> d->shift);
+                b = (unsigned long)((s[2] * d->m) >> d->shift);
+            } else {
+                r = s[0] / n;
+                g = s[1] / n;
+                b = s[2] / n;
+            }
+            color = (uint16_t)((r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10));
+            /* Black stays opaque: 0x8000 alone is transparent. */
+            out[c] = color ? (uint16_t)(color | 0x8000) : TEXTURE_SHADOW_BLACK;
+        }
+    }
+    free(first);
+    free(sum);
+    return pixels;
+}
+
+/* The entry's image and texels, read here and now: a made entry's, or a
+ * pack image's when no read-ahead thread could be had (admit). */
+static int load_pixels(Entry *entry)
+{
+    unsigned char *rgba;
+    char problem[1400];
+    unsigned image_width, image_height;
+    if (entry->pixels || entry->failed) return entry->pixels != NULL;
+    entry->wanted = 0;
+    if (!read_png(entry->file, &rgba, &image_width, &image_height, problem, sizeof(problem))) {
+        fputs(problem, stderr);
+        entry->failed = 1;
+        return 0;
+    }
+    if (entry->source_w > 0 && entry->source_h > 0) {
         /* The part of the mod's picture its card shows, opaque over black
          * as the card's own art is made (art.c); or, for a picture with
          * see-through parts (the title's), as it is. */
         unsigned char *cut = NULL;
         size_t i, j;
-        if (entry->source_x + entry->source_w <= (int)image_width && entry->source_y + entry->source_h <= (int)image_height)
-            cut = malloc((size_t)entry->source_w * entry->source_h * 4);
+        int source_x = entry->source_x, source_y = entry->source_y, source_w = entry->source_w, source_h = entry->source_h;
+        if (entry->source_grid_w > 0 && entry->source_grid_h > 0) {
+            int right = (int)((long long)(source_x + source_w) * image_width / entry->source_grid_w);
+            int bottom = (int)((long long)(source_y + source_h) * image_height / entry->source_grid_h);
+            source_x = (int)((long long)source_x * image_width / entry->source_grid_w);
+            source_y = (int)((long long)source_y * image_height / entry->source_grid_h);
+            source_w = right - source_x;
+            source_h = bottom - source_y;
+        }
+        if (source_x >= 0 && source_y >= 0 && source_w > 0 && source_h > 0 &&
+            source_x + source_w <= (int)image_width && source_y + source_h <= (int)image_height)
+            cut = malloc((size_t)source_w * source_h * 4);
         if (!cut) {
-            fprintf(stderr, "memories-pc: texture pack: %s changed since the card was made, or out of memory\n", path);
+            fprintf(stderr, "memories-pc: texture pack: %s changed since the card was made, or out of memory\n",
+                    entry->file);
             free(rgba);
             entry->failed = 1;
             return 0;
         }
-        for (j = 0; j < (size_t)entry->source_h; j++) {
-            for (i = 0; i < (size_t)entry->source_w; i++) {
-                const unsigned char *p = rgba + (((entry->source_y + j) * image_width) + entry->source_x + i) * 4;
-                unsigned char *q = cut + (j * entry->source_w + i) * 4;
+        for (j = 0; j < (size_t)source_h; j++) {
+            for (i = 0; i < (size_t)source_w; i++) {
+                const unsigned char *p = rgba + (((source_y + j) * image_width) + source_x + i) * 4;
+                unsigned char *q = cut + (j * source_w + i) * 4;
                 if (entry->see_through) {
                     memcpy(q, p, 4);
                     continue;
@@ -571,45 +812,170 @@ static int load_pixels(Entry *entry)
         }
         free(rgba);
         rgba = cut;
-        image_width = (unsigned)entry->source_w;
-        image_height = (unsigned)entry->source_h;
+        image_width = (unsigned)source_w;
+        image_height = (unsigned)source_h;
     }
-    entry->pixels = calloc((size_t)width * height, sizeof(uint16_t));
+    entry->pixels = resample(rgba, image_width, image_height, entry->words, entry->rows, entry->bpp,
+                             entry->crop_left, entry->crop_width);
     if (!entry->pixels) {
-        fprintf(stderr, "memories-pc: texture pack: %s: out of memory\n", path);
+        fprintf(stderr, "memories-pc: texture pack: %s: out of memory\n", entry->file);
         free(rgba);
         entry->failed = 1;
         return 0;
-    }
-    for (y = 0; y < height; y++) {
-        int sy0 = (int)((long long)y * image_height / height), sy1 = (int)((long long)(y + 1) * image_height / height);
-        if (sy1 <= sy0) sy1 = sy0 + 1;
-        for (x = entry->crop_left; x < entry->crop_left + entry->crop_width && x < width; x++) {
-            int px = x - entry->crop_left;
-            int sx0 = (int)((long long)px * image_width / entry->crop_width);
-            int sx1 = (int)((long long)(px + 1) * image_width / entry->crop_width);
-            unsigned long r = 0, g = 0, b = 0, a = 0, n = 0;
-            int sx, sy;
-            if (sx1 <= sx0) sx1 = sx0 + 1;
-            for (sy = sy0; sy < sy1 && sy < (int)image_height; sy++) {
-                for (sx = sx0; sx < sx1 && sx < (int)image_width; sx++) {
-                    const unsigned char *p = rgba + ((size_t)sy * image_width + sx) * 4;
-                    r += p[0]; g += p[1]; b += p[2]; a += p[3]; n++;
-                }
-            }
-            if (n && a / n >= 128) {
-                uint16_t color = (uint16_t)(((r / n) >> 3) | (((g / n) >> 3) << 5) | (((b / n) >> 3) << 10));
-                /* Black stays opaque: 0x8000 alone is transparent. */
-                entry->pixels[y * width + x] = color ? (uint16_t)(color | 0x8000) : TEXTURE_SHADOW_BLACK;
-            } else {
-                entry->pixels[y * width + x] = 0x8000; /* painted transparent: replaced, by nothing */
-            }
-        }
     }
     entry->image = rgba;
     entry->image_width = (int)image_width;
     entry->image_height = (int)image_height;
     return 1;
+}
+
+/* A PNG's own pixel size, read without decoding it (png_image_begin_read
+ * alone fills in width/height; load_pixels's png_image_finish_read is what
+ * actually reads the pixels). For a caller that needs several
+ * TexturePack_AddDiscImageGroup crops of one file to succeed or fail
+ * together -- there is no rollback once an entry has installed -- so it can
+ * check every crop against the real dimensions first and add none of them
+ * if one would not fit, rather than leaving the pack with only the crops
+ * that happened to fit. 0 when the file cannot be read as a PNG. */
+int TexturePack_ImageSize(const char *path, int *width, int *height)
+{
+    png_image png = {0};
+    FILE *file;
+    if (!path) return 0;
+    png.version = PNG_IMAGE_VERSION;
+    file = fopen(path, "rb");
+    if (!file) return 0;
+    if (!png_image_begin_read_from_stdio(&png, file)) {
+        fclose(file);
+        return 0;
+    }
+    fclose(file);
+    *width = (int)png.width;
+    *height = (int)png.height;
+    png_image_free(&png);
+    return 1;
+}
+
+/* A copy of `entry`, before its pixels load, in `kept`. 0 out of memory. */
+static int keep_disc_image(const Entry *entry)
+{
+    Entry *more = realloc(kept, (size_t)(kept_count + 1) * sizeof(*kept));
+    if (!more) return 0;
+    kept = more;
+    kept[kept_count] = *entry;
+    kept[kept_count].file = strdup(entry->file);
+    if (!kept[kept_count].file) return 0;
+    kept[kept_count].kept = 1;
+    kept_count++;
+    entries[entry_count - 1].kept = 1;
+    return 1;
+}
+
+/* The kept disc images joined to the entries again, each read now, as
+ * TexturePack_AddDiscImageGroup reads them (a board upload may come before
+ * any lazy read could). 0 out of memory. */
+static int add_kept(void)
+{
+    Entry *more;
+    int i;
+    if (!kept_count) return 1;
+    more = realloc(entries, (size_t)(entry_count + kept_count) * sizeof(*entries));
+    if (!more) return 0;
+    entries = more;
+    for (i = 0; i < kept_count; i++) {
+        Entry *entry = &entries[entry_count];
+        *entry = kept[i];
+        entry->position = entry_count;
+        entry->file = strdup(kept[i].file);
+        if (!entry->file) return 0;
+        entry_count++;
+        if (!load_pixels(entry)) {
+            entry_count--;
+            free(entry->file);
+            entry_release(entry);
+        }
+    }
+    return 1;
+}
+
+int TexturePack_AddDiscImageGroup(unsigned group, const char *file, const char *archive, unsigned offset, int words,
+                                  int rows, int bpp, unsigned clut_offset, int clut_entries, int stride,
+                                  int crop_left, int crop_width, int source_x, int source_y, int source_w,
+                                  int source_h, unsigned rank)
+{
+    Entry entry, *more;
+    if (!file || !archive || !*archive || !*file || words < 1 || words > SOFT_GPU_WIDTH || rows < 1 ||
+        rows > SOFT_GPU_HEIGHT || (bpp != 4 && bpp != 8 && bpp != 16) || clut_entries < 0 ||
+        (clut_entries && !clut_offset) || stride < words || crop_left < 0 || crop_width < 1 ||
+        crop_left + crop_width > words * per_word(bpp) || source_x < 0 || source_y < 0 || source_w < 1 ||
+        source_h < 1 || entry_count >= 65535)
+        return 0;
+    memset(&entry, 0, sizeof(entry));
+    entry.file = strdup(file);
+    if (!entry.file) return 0;
+    strncpy(entry.archive, archive, sizeof(entry.archive) - 1);
+    entry.offset = offset;
+    entry.clut_offset = clut_offset;
+    entry.words = words;
+    entry.rows = rows;
+    entry.bpp = bpp;
+    entry.stride = (uint32_t)stride;
+    entry.crop_left = crop_left;
+    entry.crop_width = crop_width;
+    entry.clut_entries = clut_entries;
+    entry.source_x = source_x;
+    entry.source_y = source_y;
+    entry.source_w = source_w;
+    entry.source_h = source_h;
+    /* Fields give strip coordinates in the FM Editor's 256x254 board image;
+     * scale those coordinates to whichever PNG dimensions the author used. */
+    entry.source_grid_w = 256;
+    entry.source_grid_h = 254;
+    entry.group = group;
+    entry.rank = rank;
+    entry.position = entry_count;
+    more = realloc(entries, (size_t)(entry_count + 1) * sizeof(*entries));
+    if (!more) { free(entry.file); return 0; }
+    entries = more;
+    entries[entry_count++] = entry;
+    if (!keep_disc_image(&entry)) {
+        entry_count--;
+        free(entry.file);
+        return 0;
+    }
+    /* Field art must be ready before the very first terrain package upload:
+     * unlike a later field-card effect, Normal has no subsequent transfer
+     * that could repaint a lazily decoded replacement. */
+    if (!load_pixels(&entries[entry_count - 1])) {
+        /* Roll the entry back: left registered, a failed load could still
+         * win preferred_entry's rank/position tiebreak over a valid entry
+         * sharing its offset and geometry, shadowing it with no image. */
+        entry_count--;
+        free(entries[entry_count].file);
+        free(entries[entry_count].row_offsets);
+        entry_release(&entries[entry_count]);
+        free(kept[--kept_count].file);
+        return 0;
+    }
+    return install();
+}
+
+int TexturePack_AddDiscImage(const char *file, const char *archive, unsigned offset, int words, int rows, int bpp,
+                             unsigned clut_offset, int clut_entries, int stride, int crop_left, int crop_width,
+                             int source_x, int source_y, int source_w, int source_h, unsigned rank)
+{
+    return TexturePack_AddDiscImageGroup(0, file, archive, offset, words, rows, bpp, clut_offset, clut_entries,
+                                         stride, crop_left, crop_width, source_x, source_y, source_w, source_h, rank);
+}
+
+void TexturePack_SelectGroup(unsigned group)
+{
+    if (selected_group == group) return;
+    selected_group = group;
+    /* Board packages occupy these two texture columns.  Repainting their
+     * tagged words changes the selected field immediately, without another
+     * disc transfer or a global texture-pack reload. */
+    if (resolved && TextureDump_Tags) paint(640, 256, 128, 256);
 }
 
 /* The pack's image at its own resolution for the scaled picture: u and v
@@ -694,37 +1060,55 @@ static int sample(int page_x, int page_y, int depth, int u, int v, uint32_t *rgb
  * word within the row. -1 if none. */
 static int locate(uint32_t offset, int *row, int *word)
 {
-    int low = 0, high = entry_count, i;
+    int low = 0, high = entry_count, i, first, best = -1, best_row = 0, best_word = 0;
+    uint32_t best_delta = 0;
     while (low < high) {
         int middle = (low + high) / 2;
         if (entries[middle].offset <= offset) low = middle + 1;
         else high = middle;
     }
-    /* Entries overlap (the same texture drawn as sub-rectangles), so look
-     * back through those starting at or before the offset. */
-    for (i = low - 1; i >= 0 && i >= low - 64; i--) {
+    /* Entries overlap (the same texture drawn as sub-rectangles, or two
+     * packs describing the same bytes with different geometry), so look
+     * back through those starting at or before the offset. More than one
+     * may cover it: a later-loaded pack wins regardless of its geometry.
+     * Within one pack, the closest start remains the more specific reading,
+     * as it was before packs had ranks. */
+    first = lookup_first(offset, low);
+    for (i = low - 1; i >= first; i--) {
         const Entry *entry = &entries[i];
         uint32_t delta = offset - entry->offset;
+        int found_row = -1, found_word = 0;
         if (entry->row_offsets) {
             int r;
             for (r = 0; r < entry->rows; r++) {
                 int32_t start = entry->row_offsets[r];
                 if ((int32_t)delta >= start && (int32_t)delta < start + entry->words * 2) {
-                    *row = r;
-                    *word = (int)(((int32_t)delta - start) / 2);
-                    return i;
+                    found_row = r;
+                    found_word = (int)(((int32_t)delta - start) / 2);
+                    break;
                 }
             }
         } else if (entry->stride) {
             uint32_t r = delta / (entry->stride * 2), c = (delta % (entry->stride * 2)) / 2;
             if (r < (uint32_t)entry->rows && c < (uint32_t)entry->words) {
-                *row = (int)r;
-                *word = (int)c;
-                return i;
+                found_row = (int)r;
+                found_word = (int)c;
             }
         }
+        if (found_row < 0 || (entry->group && entry->group != selected_group)) continue;
+        if (best < 0 || preferred_entry(entry, delta, &entries[best], best_delta)) {
+            best = i;
+            best_row = found_row;
+            best_word = found_word;
+            best_delta = delta;
+            if (entry->rank == highest_rank) break;
+        }
     }
-    return -1;
+    if (best >= 0) {
+        *row = best_row;
+        *word = best_word;
+    }
+    return best;
 }
 
 /* The entry whose replacement covers texel `texel` of the word at disc byte
@@ -734,13 +1118,17 @@ static int locate(uint32_t offset, int *row, int *word)
  * -1 when no entry's crop covers it. */
 static int locate_texel(uint32_t offset, int texel, int *row, int *word)
 {
-    int low = 0, high = entry_count, i;
+    int low = 0, high = entry_count, i, first, best = -1, best_row = 0, best_word = 0;
+    uint32_t best_delta = 0;
     while (low < high) {
         int middle = (low + high) / 2;
         if (entries[middle].offset <= offset) low = middle + 1;
         else high = middle;
     }
-    for (i = low - 1; i >= 0 && i >= low - 64; i--) {
+    /* As locate(): a later-loaded pack wins wherever its crop covers this
+     * texel.  Within one pack, the closest start wins. */
+    first = lookup_first(offset, low);
+    for (i = low - 1; i >= first; i--) {
         const Entry *entry = &entries[i];
         uint32_t delta = offset - entry->offset;
         int r = -1, c = 0, x;
@@ -761,14 +1149,22 @@ static int locate_texel(uint32_t offset, int texel, int *row, int *word)
                 c = (int)words;
             }
         }
-        if (r < 0) continue;
+        if (r < 0 || (entry->group && entry->group != selected_group)) continue;
         x = c * per_word(entry->bpp) + texel;
         if (x < entry->crop_left || x >= entry->crop_left + entry->crop_width) continue;
-        *row = r;
-        *word = c;
-        return i;
+        if (best < 0 || preferred_entry(entry, delta, &entries[best], best_delta)) {
+            best = i;
+            best_delta = delta;
+            best_row = r;
+            best_word = c;
+            if (entry->rank == highest_rank) break;
+        }
     }
-    return -1;
+    if (best >= 0) {
+        *row = best_row;
+        *word = best_word;
+    }
+    return best;
 }
 
 /* Recall: the first bytes on the disc of every image and palette the pack
@@ -801,7 +1197,7 @@ static int read_head(uint32_t offset, unsigned char *out)
 {
     unsigned char sectors[2 * 2048];
     int at = (int)(offset % 2048), count = at + RECALL_BYTES > 2048 ? 2 : 1, i;
-    if (Memories_DiscReadSectors((int)(offset / 2048), count, sectors) != count) return 0;
+    if (Memories_DiscReadSectorsUntracked((int)(offset / 2048), count, sectors) != count) return 0;
     memcpy(out, sectors + at, RECALL_BYTES);
     for (i = 1; i < RECALL_BYTES && out[i] == out[0]; i++) {}
     return i < RECALL_BYTES;
@@ -823,7 +1219,7 @@ static uint32_t hash_disc(uint32_t offset, uint32_t bytes)
     uint32_t hash = 0;
     unsigned char *data = malloc((size_t)sectors * 2048);
     if (!data) return 0;
-    if (Memories_DiscReadSectors((int)(offset / 2048), sectors, data) == sectors) hash = hash_bytes(data + first, bytes);
+    if (Memories_DiscReadSectorsUntracked((int)(offset / 2048), sectors, data) == sectors) hash = hash_bytes(data + first, bytes);
     free(data);
     return hash;
 }
@@ -917,8 +1313,7 @@ static int resolve(void)
         if (base < 0) {
             free(entry->file);
             free(entry->row_offsets);
-            free(entry->pixels);
-            free(entry->image);
+            entry_release(entry);
             continue;
         }
         entry->offset += (uint32_t)base;
@@ -934,6 +1329,33 @@ static int resolve(void)
         return 0;
     }
     qsort(entries, (size_t)entry_count, sizeof(*entries), compare);
+    free(prefix_end);
+    prefix_end = malloc((size_t)entry_count * sizeof(*prefix_end));
+    highest_rank = 0;
+    if (prefix_end) {
+        uint32_t furthest = 0;
+        for (i = 0; i < entry_count; i++) {
+            const Entry *entry = &entries[i];
+            uint64_t end;
+            if (entry->row_offsets) {
+                int r;
+                end = entry->offset;
+                for (r = 0; r < entry->rows; r++) {
+                    int64_t row_end = (int64_t)entry->offset + entry->row_offsets[r] + entry->words * 2;
+                    if (row_end > (int64_t)end) end = (uint64_t)row_end;
+                }
+            } else {
+                end = (uint64_t)entry->offset + (uint64_t)entry->stride * entry->rows * 2;
+            }
+            if (end > UINT32_MAX) end = UINT32_MAX;
+            if ((uint32_t)end > furthest) furthest = (uint32_t)end;
+            prefix_end[i] = furthest;
+            if (entry->rank > highest_rank) highest_rank = entry->rank;
+        }
+    } else {
+        for (i = 0; i < entry_count; i++)
+            if (entries[i].rank > highest_rank) highest_rank = entries[i].rank;
+    }
     recall_heads();
     resolved = 1;
     fprintf(stderr, "memories-pc: texture packs: %d images\n", entry_count);
@@ -964,6 +1386,7 @@ static void paint(int x, int y, int w, int h)
         wanted_resolve = 1;
         return;
     }
+    TextureDump_Touched(x, y, w, h);
     for (j = 0; j < h; j++) {
         for (i = 0; i < w; i++) {
             int vx = (x + i) & (SOFT_GPU_WIDTH - 1), vy = (y + j) & (SOFT_GPU_HEIGHT - 1), row, word, index, k, per;
@@ -1010,6 +1433,10 @@ static void paint(int x, int y, int w, int h)
                         }
                         continue;
                     }
+                    /* A selected 4-bit texture can overlap an 8-bit one.
+                     * Its texel number is not an index into the 8-bit
+                     * image, so leave incompatible fallback texels alone. */
+                    if (owner->bpp != entry->bpp) continue;
                 }
                 color = owner->pixels[orow * owner->words * per + oword * per + k];
                 for (s = 0; s < 4 / per; s++) *TextureDump_Cell(vx, vy, sub + s) = color;
@@ -1019,34 +1446,45 @@ static void paint(int x, int y, int w, int h)
     if (asked) wait_for_image(x, y, w, h);
 }
 
-/* The maps follow the words as the shadow does (texture_dump.c): cleared
- * with them, and moved with them. */
-static void forget(int x, int y, int w, int h)
+/* The entries other than 0 among `count` from `first`, which are cleared. */
+static unsigned clear_entries(uint16_t *first, size_t count)
 {
 #ifdef MEMORIES_TRANSLATED
+    return GuestRuntime_Clear16(first, count);
+#else
+    unsigned cleared = 0;
+    size_t i;
+    for (i = 0; i < count; i++) {
+        if (first[i]) {
+            first[i] = 0;
+            cleared++;
+        }
+    }
+    return cleared;
+#endif
+}
+
+/* The maps follow the words as the shadow does (texture_dump.c): cleared
+ * with them, and moved with them. The clean blocks the clear passes over
+ * (TextureDump_Clean) have no entry. */
+static void forget(int x, int y, int w, int h)
+{
     for (int j = 0; j < h; j++) {
         int left = w, column = x & (SOFT_GPU_WIDTH - 1);
         size_t row = (size_t)((y + j) & (SOFT_GPU_HEIGHT - 1)) * SOFT_GPU_WIDTH;
         while (left > 0) {
-            int count = SOFT_GPU_WIDTH - column;
+            int count = SOFT_GPU_WIDTH - column, end, at;
             if (count > left) count = left;
-            map_generation += GuestRuntime_Clear16(entry_of + row + column, (size_t)count);
+            end = column + count;
+            for (at = TextureDump_PastClean(y + j, column, end); at < end;) {
+                int stop = TextureDump_PastUnclean(y + j, at, end);
+                map_generation += clear_entries(entry_of + row + at, (size_t)(stop - at));
+                at = TextureDump_PastClean(y + j, stop, end);
+            }
             left -= count;
             column = 0;
         }
     }
-#else
-    int i, j;
-    for (j = 0; j < h; j++) {
-        for (i = 0; i < w; i++) {
-            size_t at = (size_t)((y + j) & (SOFT_GPU_HEIGHT - 1)) * SOFT_GPU_WIDTH + ((x + i) & (SOFT_GPU_WIDTH - 1));
-            if (entry_of[at]) {
-                entry_of[at] = 0;
-                map_generation++;
-            }
-        }
-    }
-#endif
 }
 
 static void follow(int sx, int sy, int dx, int dy, int w, int h)
@@ -1112,12 +1550,14 @@ static void free_entries(void)
     for (i = 0; i < entry_count; i++) {
         free(entries[i].file);
         free(entries[i].row_offsets);
-        free(entries[i].pixels);
-        free(entries[i].image);
+        entry_release(&entries[i]);
     }
     free(entries);
     entries = NULL;
     entry_count = 0;
+    free(prefix_end);
+    prefix_end = NULL;
+    highest_rank = 0;
     free(recalled);
     recalled = NULL;
     recalled_count = 0;
@@ -1195,7 +1635,7 @@ static int holds_disc(const uint16_t *vram, uint32_t disc, const unsigned char *
     }
     data = malloc((size_t)sectors * 2048);
     if (!data) return 0;
-    if (Memories_DiscReadSectors((int)(disc / 2048), sectors, data) != sectors) same = 0;
+    if (Memories_DiscReadSectorsUntracked((int)(disc / 2048), sectors, data) != sectors) same = 0;
     for (j = 0; same && j < rows; j++)
         same = memcmp(vram + (size_t)(y + j) * SOFT_GPU_WIDTH + x, data + first + (size_t)j * words * 2,
                       (size_t)words * 2) == 0;
@@ -1229,6 +1669,7 @@ static void tag_block(int x, int y, uint32_t disc, int words, int rows)
     for (j = 0; j < rows; j++)
         for (i = 0; i < words; i++)
             TextureDump_Tags[(size_t)(y + j) * SOFT_GPU_WIDTH + x + i] = disc + (uint32_t)(j * words + i) * 2 + 1;
+    TextureDump_Touched(x, y, words, rows); /* after, as TextureDump_Loaded */
 }
 
 /* How far `disc` lies from the disc offsets tagged just around the block at
@@ -1350,9 +1791,39 @@ static int install(void)
      * tick. Until then paint only notes what it needs and sample sees no
      * image. */
     resolved = 0; /* the new entries, and the order, with the others */
+    free(prefix_end);
+    prefix_end = NULL;
+    highest_rank = 0;
     wanted_resolve = 1;
     generation++;
     return 1;
+}
+
+/* How many entries are registered, to remember before a caller adds
+ * several that must all succeed or none stay registered
+ * (TexturePack_RemoveEntriesFrom). */
+unsigned TexturePack_EntryCount(void) { return (unsigned)entry_count; }
+
+/* Un-registers every entry added since `mark` (a prior TexturePack_EntryCount),
+ * for a caller like fields.c's register_picture whose several
+ * TexturePack_AddDiscImageGroup calls, on one image, must all succeed or
+ * leave none of them installed. Safe only while entries stay in the order
+ * they were added in -- true until resolve() first sorts them
+ * (TexturePack_Service, "between frames, on the main thread"), which a
+ * mod's own loading always finishes well before. */
+void TexturePack_RemoveEntriesFrom(unsigned mark)
+{
+    int i;
+    if ((int)mark >= entry_count) return;
+    for (i = (int)mark; i < entry_count; i++) {
+        /* Added last, so their kept copies are the last ones too. */
+        if (entries[i].kept && kept_count) free(kept[--kept_count].file);
+        free(entries[i].file);
+        free(entries[i].row_offsets);
+        entry_release(&entries[i]);
+    }
+    entry_count = (int)mark;
+    install();
 }
 
 /* Made entries `first` on joined to the entries, each with its own copy of
@@ -1911,6 +2382,415 @@ int TexturePack_LoadAssetFolder(const char *directory, unsigned rank, int (*part
     return result;
 }
 
+/* Images TexturePack_Service read since the last TexturePack_ReadStats, and
+ * the time they took, in all and in the longest service. Main thread only. */
+static unsigned read_images, read_us, read_max_us;
+
+void TexturePack_ReadStats(unsigned *images, unsigned *us, unsigned *max_us)
+{
+    *images = read_images;
+    *us = read_us;
+    *max_us = read_max_us;
+    read_images = read_us = read_max_us = 0;
+}
+
+/* Pack images read on other threads. A PNG of the pack can take 10-25 ms
+ * to decode (a 1024x1024 sheet; Windows, 18 October 2026), and a screen
+ * asks for twenty at once: the Build Deck's sheet is read through one
+ * palette per icon, each its own PNG of the whole sheet, so entering it
+ * held one frame 213-340 ms here and 413-523 ms on a phone (SD888); with
+ * what follows, 22 ms here (the mod-3d-monsters replay with the HD pack at
+ * Internal 4x: the longest Service, all reads 124 ms instead of 609).
+ *
+ * What is drawn stays what it was: TexturePack_Service gives an upload or a
+ * primitive the image it asked for before the next frame, as before, and
+ * waits for it if need be (a replay with a pack checks the frames the
+ * software GPU drew from those images, x64-data-mods). The wait is shorter:
+ *  - the images one Service wants are read side by side, on the threads
+ *    decode_start starts and on the main thread, which takes a waiting one
+ *    itself (reads ahead leave one thread to these);
+ *  - when a sheet's head is first given its image, the other readings of
+ *    the same words (its other palettes) are read ahead, while nothing waits
+ *    for them: the game draws them only later, the Build Deck's icons 6 s
+ *    after the sheet came up, a duel field's bands 10 frames. A read ahead
+ *    is no entry's until the game asks for it, so it changes nothing drawn;
+ *    those no entry has yet are kept up to decode_ahead_limit (192 MB, 96
+ *    on Android, 48 in a 32-bit game; MEMORIES_PACK_READ_AHEAD), the oldest
+ *    dropped first;
+ *  - entries of one PNG and one geometry (the card frames' are named by ten
+ *    entries, one per screen) share its image and texels, read once.
+ * Uploads and primitives (paint, prepare) only set `wanted`, as before: they
+ * can run from the interrupt tick, where no lock may be taken. Made images
+ * (TexturePack_AddMade) are still read where they are wanted (load_pixels).
+ * No thread exists until a pack's image is first wanted. */
+enum { DECODE_QUEUED, DECODE_RUNNING, DECODE_DONE };
+typedef struct Decode {
+    struct Decode *next;
+    char *file;
+    int words, rows, bpp, crop_left, crop_width; /* what `pixels` is resampled to */
+    int state;
+    int now;     /* a Service waits for it; else it is read ahead */
+    int ahead;   /* done ahead and no entry's yet: counted in decode_ahead_bytes */
+    int users;   /* the entries whose image it is */
+    int discard; /* let go while being read: the thread frees it */
+    unsigned char *image; /* NULL once done: the read failed, `problem` says why */
+    unsigned image_width, image_height;
+    uint16_t *pixels;
+    size_t bytes;
+    char problem[1400];
+} Decode;
+static pthread_mutex_t decode_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t decode_work = PTHREAD_COND_INITIALIZER, decode_done = PTHREAD_COND_INITIALIZER;
+static Decode *decodes; /* oldest first: reads ahead are taken in the order asked */
+static int decode_threads, decode_threads_tried, decode_ahead_running, decode_ahead_most;
+static size_t decode_ahead_bytes, decode_ahead_limit;
+static unsigned decode_now_count, decode_ahead_count, decode_shared_count;
+
+static void decode_free(Decode *decode)
+{
+    free(decode->file);
+    free(decode->image);
+    free(decode->pixels);
+    free(decode);
+}
+
+static void decode_unlink(Decode *decode)
+{
+    Decode **at = &decodes;
+    while (*at && *at != decode) at = &(*at)->next;
+    if (*at) *at = decode->next;
+    if (decode->ahead) decode_ahead_bytes -= decode->bytes;
+}
+
+/* The read itself, with the lock let go: a job's file and geometry stay as
+ * they are while it runs. */
+static void decode_read(Decode *decode)
+{
+    unsigned char *rgba;
+    unsigned width, height;
+    if (!read_png(decode->file, &rgba, &width, &height, decode->problem, sizeof(decode->problem))) return;
+    decode->pixels = resample(rgba, width, height, decode->words, decode->rows, decode->bpp, decode->crop_left,
+                              decode->crop_width);
+    if (!decode->pixels) {
+        snprintf(decode->problem, sizeof(decode->problem), "memories-pc: texture pack: %s: out of memory\n",
+                 decode->file);
+        free(rgba);
+        return;
+    }
+    decode->image = rgba;
+    decode->image_width = width;
+    decode->image_height = height;
+    decode->bytes = (size_t)width * height * 4 +
+                    (size_t)decode->words * per_word(decode->bpp) * decode->rows * sizeof(uint16_t);
+}
+
+/* With the lock held, after decode_read. A read ahead that fails, or that
+ * would pass the limit alone, is dropped (the game reads it again if it
+ * ever asks); so are older ones, to make room for it. */
+static void decode_finish(Decode *decode)
+{
+    decode->state = DECODE_DONE;
+    if (decode->discard) {
+        decode_unlink(decode);
+        decode_free(decode);
+    } else if (!decode->now && !decode->users) {
+        if (!decode->image || decode->bytes > decode_ahead_limit) {
+            decode_unlink(decode);
+            decode_free(decode);
+        } else {
+            /* Room made by letting the oldest go: what a screen draws soon
+             * came up last (the Build Deck's sheet, read at boot, would
+             * otherwise keep a duel's out). */
+            Decode *at, *next;
+            for (at = decodes; at && decode_ahead_bytes + decode->bytes > decode_ahead_limit; at = next) {
+                next = at->next;
+                /* Not one this Service has asked for and is about to take. */
+                if (!at->ahead || at->now) continue;
+                decode_unlink(at);
+                decode_free(at);
+            }
+            decode->ahead = 1;
+            decode_ahead_bytes += decode->bytes;
+        }
+    }
+    pthread_cond_broadcast(&decode_done);
+}
+
+/* A job not started, those a Service waits for first. Reads ahead keep one
+ * thread free, for what the next Service wants, and run at most
+ * decode_ahead_most at once (decode_start). */
+static Decode *decode_next(int only_now)
+{
+    Decode *at, *ahead = NULL;
+    for (at = decodes; at; at = at->next) {
+        if (at->state != DECODE_QUEUED) continue;
+        if (at->now) return at;
+        if (!ahead) ahead = at;
+    }
+    return only_now || decode_ahead_running >= decode_ahead_most ? NULL : ahead;
+}
+
+static void *decode_thread(void *unused)
+{
+    (void)unused;
+    pthread_mutex_lock(&decode_lock);
+    for (;;) {
+        Decode *job = decode_next(0);
+        int ahead;
+        if (!job) {
+            pthread_cond_wait(&decode_work, &decode_lock);
+            continue;
+        }
+        job->state = DECODE_RUNNING;
+        ahead = !job->now;
+        decode_ahead_running += ahead;
+        pthread_mutex_unlock(&decode_lock);
+        decode_read(job);
+        pthread_mutex_lock(&decode_lock);
+        decode_ahead_running -= ahead;
+        decode_finish(job);
+        if (ahead) pthread_cond_signal(&decode_work); /* another may read ahead now */
+    }
+    return NULL;
+}
+
+/* How many threads read: one per core but the main thread's, 3 to 8. With
+ * the HD pack at Internal 4x, a duel's first two seconds read about fifty
+ * PNGs, one to five per Service, each about evenly inflate and resample.
+ * More threads shorten a Service that asks for several; one big sheet alone
+ * still takes what it takes on one core (80-100 ms on a Samsung A22), so
+ * all the waits together hardly change. Never fewer than 3, so a 2-4 core
+ * phone reads as it did. At most 8: a read holds its whole RGBA image (4 MB
+ * for a 1024x1024 sheet, 16 for 2048x2048) while it runs, and a 32-bit
+ * game has 2-4 GB for everything. The count configured, not online: a
+ * phone's idle cores can be off the moment the threads start, and they are
+ * started once. MEMORIES_PACK_THREADS sets it, 2 to 16. */
+static int decode_thread_count(void)
+{
+    const char *named = getenv("MEMORIES_PACK_THREADS");
+    long cores;
+    if (named && *named) {
+        long wanted = strtol(named, NULL, 10);
+        return wanted < 2 ? 2 : wanted > 16 ? 16 : (int)wanted;
+    }
+#ifdef _WIN32
+    cores = pthread_num_processors_np();
+#elif defined(_SC_NPROCESSORS_CONF) /* macOS has it only with _DARWIN_C_SOURCE */
+    cores = sysconf(_SC_NPROCESSORS_CONF);
+#else
+    cores = 0;
+#endif
+    return cores - 1 < 3 ? 3 : cores - 1 > 8 ? 8 : (int)(cores - 1);
+}
+
+/* The threads, the first time a pack's image is wanted. MEMORIES_PACK_READ_AHEAD
+ * (megabytes, 0 none) sets how much may be read ahead; read here, on the
+ * main thread. None started: the main thread reads all a Service wants. */
+static void decode_start(void)
+{
+    const char *named;
+    sigset_t all, previous;
+    int i, wanted;
+    if (decode_threads_tried) return;
+    decode_threads_tried = 1;
+    wanted = decode_thread_count();
+    named = getenv("MEMORIES_PACK_READ_AHEAD");
+    /* A 32-bit game has 2-4 GB to hold every image it has read; a phone
+     * holds the pack's images beside them and is the app the system ends
+     * first when it is in the background (96: the Build Deck's 34 sheets
+     * are partly read again, 34 ms instead of 22 on Windows). */
+#ifdef __ANDROID__
+    decode_ahead_limit = sizeof(void *) > 4 ? (size_t)96 << 20 : (size_t)48 << 20;
+#else
+    decode_ahead_limit = sizeof(void *) > 4 ? (size_t)192 << 20 : (size_t)48 << 20;
+#endif
+    if (named && *named) { /* clamped: 4096 would wrap to 0 on a 32-bit game, -1 to no cap */
+        unsigned long megabytes = strtoul(named, NULL, 10);
+        size_t most = sizeof(void *) > 4 ? (size_t)65536 : (size_t)1024;
+        decode_ahead_limit = (megabytes > most ? most : (size_t)megabytes) << 20;
+    }
+    /* The timer signal is the game's interrupt and must stay on the main thread. */
+    sigfillset(&all);
+    pthread_sigmask(SIG_BLOCK, &all, &previous);
+    for (i = 0; i < wanted; i++) {
+        pthread_t thread;
+        if (pthread_create(&thread, NULL, decode_thread, NULL)) break;
+        pthread_detach(thread);
+        decode_threads++;
+    }
+    pthread_sigmask(SIG_SETMASK, &previous, NULL);
+    /* Reads ahead: 2 at once, as beside 3 threads before there were more,
+     * so the threads added go to what a Service waits for and a read ahead
+     * does not take a core from the game; one thread is kept from them,
+     * unless it is the only one (the main thread then reads what waits). */
+    pthread_mutex_lock(&decode_lock);
+    decode_ahead_most = decode_threads > 2 ? 2 : decode_threads > 1 ? decode_threads - 1 : 1;
+    pthread_mutex_unlock(&decode_lock);
+    if (decode_threads < wanted)
+        fprintf(stderr, "memories-pc: texture pack: %d of %d read-ahead threads started\n", decode_threads,
+                wanted);
+}
+
+static int decode_same(const Decode *decode, const Entry *entry)
+{
+    return !decode->discard && decode->words == entry->words && decode->rows == entry->rows &&
+           decode->bpp == entry->bpp && decode->crop_left == entry->crop_left &&
+           decode->crop_width == entry->crop_width && !strcmp(decode->file, entry->file);
+}
+
+/* With the lock held: the read of the entry's PNG, asked for now if it is
+ * not yet; `now` when a Service waits for it. NULL out of memory. */
+static Decode *decode_ask(const Entry *entry, int now)
+{
+    Decode *decode, **end = &decodes;
+    for (decode = decodes; decode; decode = decode->next) {
+        if (decode_same(decode, entry)) {
+            decode->now |= now;
+            if (now && decode->state == DECODE_QUEUED) pthread_cond_signal(&decode_work);
+            return decode;
+        }
+        end = &decode->next;
+    }
+    if (!now && (!decode_threads || !decode_ahead_limit)) return NULL;
+    if (!(decode = calloc(1, sizeof(*decode))) || !(decode->file = strdup(entry->file))) {
+        free(decode);
+        return NULL;
+    }
+    decode->words = entry->words;
+    decode->rows = entry->rows;
+    decode->bpp = entry->bpp;
+    decode->crop_left = entry->crop_left;
+    decode->crop_width = entry->crop_width;
+    decode->state = DECODE_QUEUED;
+    decode->now = now;
+    *end = decode;
+    pthread_cond_signal(&decode_work);
+    return decode;
+}
+
+/* The entry's image, from its read, waited for (and done here when no
+ * thread has started it). 1 it has its image, 0 it failed. */
+static int admit(Entry *entry)
+{
+    Decode *decode;
+    if (entry->pixels || entry->failed) return entry->pixels != NULL;
+    pthread_mutex_lock(&decode_lock);
+    decode = decode_ask(entry, 1);
+    if (!decode) {
+        pthread_mutex_unlock(&decode_lock);
+        return load_pixels(entry);
+    }
+    while (decode->state != DECODE_DONE) {
+        /* Any read a Service waits for that no thread has taken, this one first. */
+        Decode *job = decode->state == DECODE_QUEUED ? decode : decode_next(1);
+        if (!job) {
+            pthread_cond_wait(&decode_done, &decode_lock);
+            continue;
+        }
+        job->state = DECODE_RUNNING;
+        pthread_mutex_unlock(&decode_lock);
+        decode_read(job);
+        pthread_mutex_lock(&decode_lock);
+        decode_finish(job);
+    }
+    entry->wanted = 0;
+    if (!decode->image) {
+        fputs(decode->problem, stderr);
+        entry->failed = 1;
+        if (!decode->users) {
+            decode_unlink(decode);
+            decode_free(decode);
+        }
+        pthread_mutex_unlock(&decode_lock);
+        return 0;
+    }
+    if (decode->users) decode_shared_count++;
+    else if (decode->ahead) decode_ahead_count++;
+    else decode_now_count++;
+    if (decode->ahead) {
+        decode->ahead = 0;
+        decode_ahead_bytes -= decode->bytes;
+    }
+    decode->users++;
+    entry->decode = decode;
+    entry->image = decode->image;
+    entry->image_width = (int)decode->image_width;
+    entry->image_height = (int)decode->image_height;
+    entry->pixels = decode->pixels;
+    pthread_mutex_unlock(&decode_lock);
+    return 1;
+}
+
+/* The entry's image and texels let go: its own, or its share of a read. */
+static void entry_release(Entry *entry)
+{
+    if (entry->decode) {
+        pthread_mutex_lock(&decode_lock);
+        if (!--entry->decode->users) {
+            decode_unlink(entry->decode);
+            decode_free(entry->decode);
+        }
+        pthread_mutex_unlock(&decode_lock);
+    } else {
+        free(entry->pixels);
+        free(entry->image);
+    }
+    entry->decode = NULL;
+    entry->pixels = NULL;
+    entry->image = NULL;
+}
+
+/* The reads no entry has, when the packs go: those ahead and those still
+ * waiting; one being read is freed by its thread. */
+static void decode_drop_unused(void)
+{
+    Decode *at, *next;
+    pthread_mutex_lock(&decode_lock);
+    for (at = decodes; at; at = next) {
+        next = at->next;
+        if (at->users) continue;
+        if (at->state == DECODE_RUNNING) {
+            at->discard = 1;
+            at->now = 0;
+            continue;
+        }
+        decode_unlink(at);
+        decode_free(at);
+    }
+    /* Until those under way are done: a thread holding a PNG open after the
+     * unload would keep Windows from removing or replacing the mod's file. */
+    for (at = decodes; at;) {
+        if (at->discard) {
+            pthread_cond_wait(&decode_done, &decode_lock);
+            at = decodes;
+        } else at = at->next;
+    }
+    pthread_mutex_unlock(&decode_lock);
+}
+
+void TexturePack_DecodeStats(unsigned *now, unsigned *ahead, unsigned *shared, int *threads)
+{
+    pthread_mutex_lock(&decode_lock);
+    *now = decode_now_count;
+    *ahead = decode_ahead_count;
+    *shared = decode_shared_count;
+    *threads = decode_threads;
+    pthread_mutex_unlock(&decode_lock);
+}
+
+void TexturePack_DecodeSettle(void)
+{
+    Decode *at;
+    pthread_mutex_lock(&decode_lock);
+    for (at = decodes; at;) {
+        if ((at->state == DECODE_QUEUED && decode_threads) || at->state == DECODE_RUNNING) {
+            pthread_cond_wait(&decode_done, &decode_lock);
+            at = decodes;
+        } else at = at->next;
+    }
+    pthread_mutex_unlock(&decode_lock);
+}
+
 /* Between frames, on the main thread with the clock held: the disc's
  * directory and the images an upload asked for, then the words they cover. */
 void TexturePack_Service(void)
@@ -1933,11 +2813,46 @@ void TexturePack_Service(void)
         everywhere = 1;
     }
     if (wanted_images && resolved) {
+        /* The PNGs asked for are given here, between two frames, read on the
+         * threads beside the main one: the frame waits for them
+         * (TexturePack_ReadStats counts the entries given an image). */
+        struct timespec t0, t1;
+        unsigned loaded = 0;
         wanted_images = 0;
+        clock_gettime(CLOCK_MONOTONIC, &t0);
+        /* All asked for first, so that the threads read them side by side. */
+        for (i = 0; i < entry_count; i++) {
+            if (!entries[i].wanted || entries[i].made || entries[i].pixels || entries[i].failed) continue;
+            decode_start();
+            pthread_mutex_lock(&decode_lock);
+            decode_ask(&entries[i], 1);
+            pthread_mutex_unlock(&decode_lock);
+        }
         /* Another reading of words already painted (prepare) is sampled
          * from its image alone: only the uploads that waited are painted. */
         for (i = 0; i < entry_count; i++) {
-            if (entries[i].wanted && load_pixels(&entries[i])) painted = 1;
+            if (!entries[i].wanted) continue;
+            if (!(entries[i].made ? load_pixels(&entries[i]) : admit(&entries[i]))) continue;
+            painted = 1;
+            loaded++;
+            /* A head with its image: its other palettes, read ahead. */
+            if (!entries[i].made && head_of(i) == i) {
+                int j;
+                pthread_mutex_lock(&decode_lock);
+                for (j = i + 1; j < entry_count && sibling(&entries[i], &entries[j]); j++) {
+                    if (!entries[j].made && !entries[j].pixels && !entries[j].failed && !entries[j].wanted)
+                        decode_ask(&entries[j], 0);
+                }
+                pthread_mutex_unlock(&decode_lock);
+            }
+        }
+        if (loaded) {
+            unsigned us;
+            clock_gettime(CLOCK_MONOTONIC, &t1);
+            us = (unsigned)((t1.tv_sec - t0.tv_sec) * 1000000 + (t1.tv_nsec - t0.tv_nsec) / 1000);
+            read_images += loaded;
+            read_us += us;
+            if (us > read_max_us) read_max_us = us;
         }
     }
     if (everywhere || (painted && waiting_count > WAITING_AREAS)) {
@@ -1956,7 +2871,10 @@ void TexturePack_Service(void)
 
 void TexturePack_Unload(void)
 {
-    if (!entries) return;
+    if (!entries) {
+        decode_drop_unused(); /* reads ahead a failed load left (install) */
+        return;
+    }
     TextureDump_Paint = NULL;
     TextureDump_Prepare = NULL;
     TextureDump_Sample = NULL;
@@ -1969,13 +2887,15 @@ void TexturePack_Unload(void)
     }
     if (entry_of) memset(entry_of, 0, (size_t)SOFT_GPU_WIDTH * SOFT_GPU_HEIGHT * sizeof(*entry_of));
     free_entries();
+    decode_drop_unused();
     resolved = 0;
     wanted_resolve = wanted_images = wanted_rediscover = 0;
     waiting_count = 0;
     generation++;
     map_generation++;
-    /* The images the port made stay: they are no pack's. */
-    if (made_count && (!add_made(0) || !install())) free_entries();
+    /* The images the port made stay: they are no pack's. So do the disc
+     * images a data mod declared (a field's board picture). */
+    if ((made_count || kept_count) && (!add_made(0) || !add_kept() || !install())) free_entries();
 }
 
 int TexturePack_EntryFor(int page_x, int page_y, int depth, int clut_x, int clut_y, int u, int v)

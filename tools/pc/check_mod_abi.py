@@ -545,8 +545,14 @@ def run_mods(tag, release, executable, build):
         target = os.path.join(mods, "example-" + os.path.basename(example))
         shutil.copytree(example, target)
         if glob.glob(os.path.join(target, "*.c")):
-            subprocess.run([sys.executable, os.path.join(sdk, "tools", "build_mod.py"), "--game", release,
-                            target], check=True, capture_output=True)
+            builder = os.path.join(sdk, "tools", "build_mod.py")
+            # From v0.3.0 the builder's --game checks one target's names and
+            # wants it named: the executable's.
+            with open(builder, encoding="utf-8") as script:
+                named = 'add_argument("--target"' in script.read()
+            subprocess.run([sys.executable, builder, "--game", release, target] +
+                           (["--target", "x86_64-windows" if is_64bit(executable) else "i386"] if named else []),
+                           check=True, capture_output=True)
     ids = {}
     wide = is_64bit(executable)
     for directory in sorted(glob.glob(os.path.join(mods, "*", "mod.json"))):

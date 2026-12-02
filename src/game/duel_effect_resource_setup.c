@@ -11,6 +11,8 @@
 #include "func_800291E0.h"
 #include "card_preview_callbacks.h"
 #ifdef MEMORIES_PC
+#define MAIN_MODE_STATE_ACTIVE_AS_SCALAR
+#include "main_mode_state.h"
 #include "pc/cards/cards.h"
 #include "pc/cards/card_layout.h"
 #endif
@@ -150,7 +152,11 @@ path_a:
     entry->field_36 = 0;
 
 shared_tail:
+#ifdef MEMORIES_PC
+    entry->field_3B = (u8)Cards_Attribute(card_id);
+#else
     entry->field_3B = (u8)(gDuel_abCardLevelAttr[card_id] >> 4);
+#endif
     entry->field_3A = (u8)(gDuel_abCardLevelAttr[card_id] & 0xF);
     entry->field_3C = 0;
 
@@ -183,7 +189,7 @@ shared_tail:
          * that configures no frame image at all for this card's kind
          * (notes/modding.md's "art and stats floating with no backing at
          * all") hides it immediately, since nothing will ever cover it. */
-        !CardLayout_Get(CARD_LAYOUT_FRAME).visible && !*CardLayout_FramePath() ? 0 : 2
+        !CardLayout_Part(CARD_LAYOUT_FRAME).visible && !*CardLayout_FramePath() ? 0 : 2
 #else
         2
 #endif
@@ -206,7 +212,14 @@ shared_tail:
     object->flags |= 8;
 
     DisplayObject_SelectOrderingTable1(object);
+#ifdef MEMORIES_PC
+    /* Card details use the preview's depth minus one. During duels, keep
+     * both the frame and details in front of the FIELD sprite. Other card
+     * viewers retain the original depth. */
+    DisplayObject_SetDepthOffset(object, (D_8009B26C & 0x1F) == 3 ? 1 : -1);
+#else
     DisplayObject_SetDepthOffset(object, -1);
+#endif
 
     ((DisplayObject *)entry->object_04)->field_65 = 3;
     object->field_65 = 3;

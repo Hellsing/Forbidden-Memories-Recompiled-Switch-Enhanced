@@ -19,9 +19,11 @@
 #include "pc/audio/spu.h"
 #include "pc/audio/replace.h"
 #include "pc/debug/cheats.h"
+#include "pc/tower/tower.h"
 #include "pc/debug/log.h"
 #include "pc/guest/state.h"
 #include "pc/mods/mods.h"
+#include "pc/cards/tables.h"
 #include "pc/render/texture_pack.h"
 #include "paths.h"
 #include "pc/sdk/display.h"
@@ -31,8 +33,13 @@
 #include "controls_runtime.h"
 #include "update_check.h"
 #include "pc/debug/monitor.h"
+#include "pc/overlays/model_module_class.h"
 #include "pc/saves/deck_menu.h"
+#include "pc/sdk/disc.h"
 #include "pc/text/language.h"
+#include "pc/debug/recorder.h"
+#include "pc/debug/replay_file.h"
+#include "host_actions.h"
 #ifdef _WIN32
 #include "win32.h"
 #else
@@ -96,6 +103,7 @@ enum {
     SLIDER_MASTER, SLIDER_MUSIC, SLIDER_SFX, CHECK_MUTE,
     CHECK_HUD, CHECK_HUD_FULL, RADIO_STATE_SLOT, ACT_UNLOCK_FREE_DUELISTS, ACT_RESET_COLOR,
     ACT_CHECK_UPDATES, ACT_RELEASES, ACT_VERSION, ACT_SET_STARCHIPS, RADIO_LANGUAGE, ACT_SYSTEM_INFO, ACT_JUMP,
+    ACT_RECORD_REPLAY, ACT_PLAY_REPLAY, ACT_STOP_REPLAY, ACT_RECORD_BOOT,
     CHECK_TRACE = 300  /* value is a LogChannel */
 };
 
@@ -110,17 +118,50 @@ typedef struct {
 } Item;
 typedef struct { const char *label; Item items[20]; int count; int x, w; } Menu;
 
+/* Whether a replay's value is laid over the item's setting (settings.h, Settings_Override): while a replay
+ * plays, its game settings are the replay's, so these rows are dimmed, with the reason, and change nothing. The
+ * rows come back by themselves when the replay stops driving the game (Settings_DropOverrides). */
+static int item_locked(const Item *item)
+{
+    return item->setting >= 0 && Settings_Overridden(item->setting);
+}
+
+static int item_off(const Item *item)
+{
+    return (item->flags & ITEM_DISABLED) || item_locked(item);
+}
+
+static const char *item_shortcut(const Item *item)
+{
+    return item_locked(item) ? "set by the replay" : item->shortcut;
+}
+
 enum { MENU_FILE, MENU_VIDEO, MENU_AUDIO, MENU_GAME, MENU_VIEW, MENU_DEBUG, MENU_HELP, MENU_COUNT };
 #ifdef __ANDROID__
 #define HELP_ITEMS 7 /* with Offer crash reports at start */
 #else
 #define HELP_ITEMS 6
 #endif
-enum { SUB_SCALE, SUB_MENU_SIZE, SUB_SPEED, SUB_FPS, SUB_CHEATS, SUB_TRACE, SUB_SCALING, SUB_ASPECT, SUB_RESOLUTION, SUB_COLOR, SUB_EFFECTS, SUB_JUMP, SUB_ANTIALIAS, SUB_FILTER, SUB_RANK, SUB_LANGUAGE, SUB_PGXP, SUB_TOUCH, SUB_ROTATION, SUB_COUNT };
+enum { SUB_SCALE, SUB_MENU_SIZE, SUB_SPEED, SUB_FPS, SUB_CHEATS, SUB_TRACE, SUB_SCALING, SUB_ASPECT, SUB_RESOLUTION, SUB_COLOR, SUB_EFFECTS, SUB_JUMP, SUB_ANTIALIAS, SUB_FILTER, SUB_RANK, SUB_LANGUAGE, SUB_PGXP, SUB_TOUCH, SUB_ROTATION, SUB_HD_FAST, SUB_COUNT };
 #ifdef __ANDROID__
-#define VIDEO_ITEMS 15 /* with Screen rotation */
+#define RESOLUTION_ITEMS 3
 #else
-#define VIDEO_ITEMS 14
+#define RESOLUTION_ITEMS 4 /* with Internal 8x */
+#endif
+#define RESOLUTION_8X_HINT "needs a strong graphics card"
+#ifdef __ANDROID__
+#define VIDEO_ITEMS 16 /* with Screen rotation */
+#else
+#define VIDEO_ITEMS 15
+#endif
+/* Replays (notes/replays.md) are the desktop's: File > Play replay... and
+ * Stop replay, Game > Record replay and Record replay from boot... */
+#ifdef __ANDROID__
+#define FILE_ITEMS 10
+#define GAME_ITEMS 11
+#else
+#define FILE_ITEMS 12
+#define GAME_ITEMS 13
 #endif
 static Menu menus[MENU_COUNT] = {
     {"File", {{"Save state", "F5", ITEM_ACTION, ACT_SAVE_STATE, -1},
@@ -129,10 +170,14 @@ static Menu menus[MENU_COUNT] = {
               {"State slot 2", 0, ITEM_RADIO, RADIO_STATE_SLOT, -1, 2},
               {"State slot 3", 0, ITEM_RADIO, RADIO_STATE_SLOT, -1, 3},
               {"State slot 4", 0, ITEM_RADIO, RADIO_STATE_SLOT, -1, 4},
+#ifndef __ANDROID__
+              {"Play replay...", 0, ITEM_ACTION, ACT_PLAY_REPLAY, -1, 0, ITEM_GROUP_BREAK},
+              {"Stop replay", 0, ITEM_ACTION, ACT_STOP_REPLAY, -1, 0, ITEM_DISABLED},
+#endif
               {"Screenshot", "F12", ITEM_ACTION, ACT_SCREENSHOT, -1, 0, ITEM_GROUP_BREAK},
               {"Reload settings", 0, ITEM_ACTION, ACT_RELOAD_SETTINGS, -1},
               {"Confirm before quitting", 0, ITEM_CHECK, 0, SET_CONFIRM_QUIT, 0, ITEM_GROUP_BREAK},
-              {"Exit", "Esc", ITEM_ACTION, ACT_EXIT, -1}}, 10},
+              {"Exit", "Esc", ITEM_ACTION, ACT_EXIT, -1}}, FILE_ITEMS},
     {"Video", {{"Window scale", 0, ITEM_SUBMENU, 0, -1, SUB_SCALE},
               {"Menu size", 0, ITEM_SUBMENU, 0, -1, SUB_MENU_SIZE},
               {"Fullscreen", "F11", ITEM_CHECK, MENU_ITEM_FULLSCREEN, SET_FULLSCREEN, 0, ITEM_GROUP_BREAK},
@@ -144,6 +189,7 @@ static Menu menus[MENU_COUNT] = {
               {"Aspect Ratio", 0, ITEM_SUBMENU, 0, -1, SUB_ASPECT},
               {"Resolution", 0, ITEM_SUBMENU, 0, -1, SUB_RESOLUTION},
               {"HD text", 0, ITEM_CHECK, MENU_ITEM_HD_TEXT, SET_HD_TEXT},
+              {"Fast HD pack drawing", 0, ITEM_SUBMENU, MENU_ITEM_HD_FAST, -1, SUB_HD_FAST},
               {"Anti-aliasing", 0, ITEM_SUBMENU, 0, -1, SUB_ANTIALIAS},
               {"Filtering", 0, ITEM_SUBMENU, MENU_ITEM_FILTER, -1, SUB_FILTER, ITEM_GROUP_BREAK},
               {"VSync", 0, ITEM_CHECK, MENU_ITEM_VSYNC, SET_VSYNC},
@@ -170,15 +216,22 @@ static Menu menus[MENU_COUNT] = {
               {"Browse cards with Up/Down", 0, ITEM_CHECK, 0, SET_CARD_BROWSE, 0, ITEM_GROUP_BREAK},
               {"Cheats", 0, ITEM_SUBMENU, 0, -1, SUB_CHEATS, ITEM_GROUP_BREAK},
               {"Language", 0, ITEM_SUBMENU, 0, -1, SUB_LANGUAGE},
-              {"Restart game...", 0, ITEM_ACTION, MENU_ITEM_RESTART, -1, 0, ITEM_GROUP_BREAK | ITEM_DISABLED}}, 11},
+#ifndef __ANDROID__
+              {"Record replay", 0, ITEM_ACTION, ACT_RECORD_REPLAY, -1, 0, ITEM_GROUP_BREAK},
+              {"Record replay from boot...", 0, ITEM_ACTION, ACT_RECORD_BOOT, -1},
+#endif
+              {"Restart game...", 0, ITEM_ACTION, MENU_ITEM_RESTART, -1, 0, ITEM_GROUP_BREAK | ITEM_DISABLED}}, GAME_ITEMS},
     {"View", {{"Fusion helper", 0, ITEM_CHECK, 0, SET_FUSION_HELPER},
               {"Card passwords", 0, ITEM_CHECK, 0, SET_CARD_PASSWORDS},
               {"Library: show every card", 0, ITEM_CHECK, 0, SET_LIBRARY_ALL_CARDS},
+              {"Library: variants in one entry", 0, ITEM_CHECK, 0, SET_LIBRARY_FOLD_VARIANTS},
+              {"Build Deck: variants in one row", 0, ITEM_CHECK, 0, SET_BUILD_DECK_FOLD_VARIANTS},
               {"Free Duel progress", 0, ITEM_CHECK, 0, SET_FREE_DUEL_PROGRESS},
               {"Duel rank", 0, ITEM_SUBMENU, 0, -1, SUB_RANK},
+              {"Duel HUD at the 16:9 edges", 0, ITEM_CHECK, 0, SET_DUEL_HUD_EDGES},
               {"Opponent's name for COM", 0, ITEM_CHECK, MENU_ITEM_OPPONENT_NAME, SET_OPPONENT_NAME, 0, ITEM_GROUP_BREAK},
               {"Japanese buttons (Circle confirms)", 0, ITEM_CHECK, 0, SET_JP_BUTTONS},
-              {"Touch controls", 0, ITEM_SUBMENU, 0, -1, SUB_TOUCH}}, 8},
+              {"Touch controls", 0, ITEM_SUBMENU, 0, -1, SUB_TOUCH}}, 11},
     {"Debug", {{"Jump to", 0, ITEM_SUBMENU, 0, -1, SUB_JUMP},
                {"Show HUD", "F3", ITEM_CHECK, CHECK_HUD, -1, 0, ITEM_GROUP_BREAK},
                {"Full stats", 0, ITEM_CHECK, CHECK_HUD_FULL, -1},
@@ -250,9 +303,15 @@ static Menu submenus[SUB_COUNT] = {
     {"Aspect Ratio", {{"4:3 aspect", 0, ITEM_RADIO, MENU_ITEM_ASPECT_4_3, SET_ASPECT, 0},
                        {"Square pixels", 0, ITEM_RADIO, MENU_ITEM_ASPECT_SQUARE, SET_ASPECT, 1},
                        {"Widescreen (16:9)", 0, ITEM_RADIO, MENU_ITEM_ASPECT_WIDESCREEN, SET_ASPECT, 2}}, 3},
+    /* 8x is a desktop's: the picture and its copy are 128 MiB each (1 GB with
+     * 8x anti-aliasing), more than OpenGL ES here gives (gl_picture.c). */
     {"Resolution", {{"Console resolution", 0, ITEM_RADIO, 0, SET_INTERNAL_SCALE, 1},
                      {"Internal 2x", 0, ITEM_RADIO, 0, SET_INTERNAL_SCALE, 2},
-                     {"Internal 4x", 0, ITEM_RADIO, 0, SET_INTERNAL_SCALE, 4}}, 3},
+                     {"Internal 4x", 0, ITEM_RADIO, 0, SET_INTERNAL_SCALE, 4}
+#ifndef __ANDROID__
+                     , {"Internal 8x", RESOLUTION_8X_HINT, ITEM_RADIO, 0, SET_INTERNAL_SCALE, 8}
+#endif
+                     }, RESOLUTION_ITEMS},
     /* The present pass (src/pc/render/present_pass.c); 100 is the picture as is. */
     {"Color", {{"Brightness", 0, ITEM_SLIDER, 0, SET_BRIGHTNESS},
                {"Contrast", 0, ITEM_SLIDER, 0, SET_CONTRAST},
@@ -300,11 +359,22 @@ static Menu submenus[SUB_COUNT] = {
     /* The on-screen controller for touch screens (touch_pad.h). */
     {"Touch controls", {{"Automatic (after a touch)", 0, ITEM_RADIO, 0, SET_TOUCH_PAD, 0},
                         {"Show", 0, ITEM_RADIO, 0, SET_TOUCH_PAD, 1},
-                        {"Hide", 0, ITEM_RADIO, 0, SET_TOUCH_PAD, 2}}, 3},
+                        {"Hide", 0, ITEM_RADIO, 0, SET_TOUCH_PAD, 2},
+                        {"Style: Game", 0, ITEM_RADIO, 0, SET_TOUCH_STYLE, 0, ITEM_GROUP_BREAK},
+                        {"Style: Simple", 0, ITEM_RADIO, 0, SET_TOUCH_STYLE, 1},
+                        {"Opacity: style's own", 0, ITEM_RADIO, 0, SET_TOUCH_OPACITY, 0, ITEM_GROUP_BREAK},
+                        {"Opacity 25%", 0, ITEM_RADIO, 0, SET_TOUCH_OPACITY, 25},
+                        {"Opacity 50%", 0, ITEM_RADIO, 0, SET_TOUCH_OPACITY, 50},
+                        {"Opacity 75%", 0, ITEM_RADIO, 0, SET_TOUCH_OPACITY, 75}}, 9},
     /* Android (android.c, Android_ApplyScreenRotation): turned over with the
      * phone by its sensor, or only as the system's auto-rotate allows. */
     {"Screen rotation", {{"Turn with the phone", 0, ITEM_RADIO, 0, SET_SCREEN_ROTATION, 0},
                          {"Follow auto-rotate", 0, ITEM_RADIO, 0, SET_SCREEN_ROTATION, 1}}, 2},
+    /* A texture pack's images by a shorter program (gl_picture.c,
+     * lean_program); Automatic turns it on once frames fall behind. */
+    {"Fast HD pack drawing", {{"Off", 0, ITEM_RADIO, 0, SET_HD_FAST, 0},
+                              {"On", 0, ITEM_RADIO, 0, SET_HD_FAST, 1},
+                              {"Automatic", 0, ITEM_RADIO, 0, SET_HD_FAST, 2}}, 3},
 };
 
 static int open_menu = -1, hot_item = -1, hover_bar = -1, grabbed, ready, visible = 1;
@@ -344,7 +414,7 @@ static int changed;
 
 typedef struct { unsigned char *coverage; int w, h, left, top, advance; } Glyph;
 static Glyph glyphs[96];
-static int font_ascent, font_descent, font_loaded;
+static int font_ascent, font_descent, font_loaded, font_scale;
 /* Past ASCII: the face stays open and each character is rendered the first
  * time it is asked for, kept in an open-addressed table (code 0 is a free
  * slot); `missing` marks one the face has no glyph for. */
@@ -352,6 +422,7 @@ typedef struct { uint32_t code; int missing; Glyph glyph; } ExtraGlyph;
 #define EXTRA_GLYPHS_MAX 4096
 static FT_Library font_library;
 static FT_Face font_face;
+static FT_Face emoji_face;
 static ExtraGlyph *extra_glyphs;
 static unsigned extra_mask, extra_count;
 
@@ -439,6 +510,8 @@ static void free_extra_glyphs(void)
     extra_glyphs = NULL;
     extra_mask = extra_count = 0;
     if (font_face) FT_Done_Face(font_face);
+    if (emoji_face) FT_Done_Face(emoji_face);
+    emoji_face = NULL;
     if (font_library) FT_Done_FreeType(font_library);
     font_face = NULL;
     font_library = NULL;
@@ -492,12 +565,34 @@ static void load_font(void)
     font_ascent = (int)(face->size->metrics.ascender >> 6);
     font_descent = (int)(-face->size->metrics.descender >> 6);
     font_loaded = 1;
+    font_scale = ui;
 #if !defined(_WIN32) && !defined(__APPLE__)
     FcPatternDestroy(pattern);
     FcPatternDestroy(match);
 #endif
     font_face = face;
     font_library = library;
+#ifdef _WIN32
+    /* Windows' emoji outlines also cover symbols absent from the UI face.
+     * Render monochrome, matching the menu's coverage-based text renderer. */
+    {
+        const char *root = getenv("WINDIR");
+        char path[1024];
+        if (root && (size_t)snprintf(path, sizeof(path), "%s/Fonts/seguiemj.ttf", root) < sizeof(path) &&
+            !FT_New_Face(library, path, 0, &emoji_face)) {
+            if (FT_Set_Pixel_Sizes(emoji_face, 0, FONT_PX)) {
+                FT_Done_Face(emoji_face);
+                emoji_face = NULL;
+            }
+        }
+    }
+#endif
+}
+static FT_Face character_face(uint32_t character)
+{
+    if (!FT_Get_Char_Index(font_face, character) && emoji_face && FT_Get_Char_Index(emoji_face, character))
+        return emoji_face;
+    return font_face;
 }
 
 /* The glyph a character is drawn with: control characters (and DEL) take
@@ -532,8 +627,9 @@ static const Glyph *glyph_for(uint32_t character)
     }
     for (slot = (character * 2654435761u) & extra_mask; extra_glyphs[slot].code; slot = (slot + 1) & extra_mask) {}
     extra_glyphs[slot].code = character;
-    extra_glyphs[slot].missing = !FT_Get_Char_Index(font_face, (FT_ULong)character) ||
-                                 !render_glyph(font_face, (FT_ULong)character, &extra_glyphs[slot].glyph);
+    FT_Face face = character_face(character);
+    extra_glyphs[slot].missing = !FT_Get_Char_Index(face, (FT_ULong)character) ||
+                                 !render_glyph(face, (FT_ULong)character, &extra_glyphs[slot].glyph);
     extra_count++;
     return extra_glyphs[slot].missing ? unknown : &extra_glyphs[slot].glyph;
 }
@@ -715,15 +811,26 @@ void Menu_DrawText(MenuCanvas *into, int x, int y, const char *text, uint32_t co
 
 int Menu_TextWidth(const char *text) { return text_width(text); }
 
-int Menu_TextWidthScaled(const char *text, int scale) { return text_width(text) * scale / ui; }
+static int text_width_px(const char *text, int px);
+
+int Menu_TextWidthScaled(const char *text, int scale)
+{
+    if (scale & MENU_TEXT_PX_FLAG) return text_width_px(text, scale & 0xFFFF);
+    return text_width(text) * scale / ui;
+}
 /* Characters bigger than the menu's own (Menu_DrawTextScaled at a scale
  * above it: the title's text lines, the side windows), rendered at their
  * size rather than magnified, kept by character and scale until the table
- * fills, when it starts again. */
-typedef struct { uint32_t code; int scale, missing; Glyph glyph; } BigGlyph;
+ * fills, or its coverage reaches BIG_GLYPH_BYTES, when it starts again. The
+ * byte bound is for a mod's text at large pixel sizes (draw_text_px goes to
+ * 512, about 256 KB a glyph): at the title's sizes the table holds well under
+ * a megabyte and only the count clears it. */
+typedef struct { uint32_t code; int px, missing; Glyph glyph; } BigGlyph;
 #define BIG_GLYPHS 1024
+#define BIG_GLYPH_BYTES (8u << 20)
 static BigGlyph big_glyphs[BIG_GLYPHS];
 static int big_count;
+static size_t big_bytes;
 
 static void forget_big_glyphs(void)
 {
@@ -731,35 +838,86 @@ static void forget_big_glyphs(void)
     for (i = 0; i < BIG_GLYPHS; i++) free(big_glyphs[i].glyph.coverage);
     memset(big_glyphs, 0, sizeof(big_glyphs));
     big_count = 0;
+    big_bytes = 0;
 }
 
-static const Glyph *big_glyph_for(uint32_t character, int scale)
+static const Glyph *big_glyph_at(uint32_t character, int px)
 {
-    unsigned slot = (character * 2654435761u + (unsigned)scale * 40503u) & (BIG_GLYPHS - 1);
+    unsigned slot = (character * 2654435761u + (unsigned)px * 40503u) & (BIG_GLYPHS - 1);
     BigGlyph *b;
     for (b = &big_glyphs[slot]; b->code; slot = (slot + 1) & (BIG_GLYPHS - 1), b = &big_glyphs[slot]) {
-        if (b->code == character && b->scale == scale) return b->missing ? NULL : &b->glyph;
+        if (b->code == character && b->px == px) return b->missing ? NULL : &b->glyph;
     }
-    if (big_count * 2 >= BIG_GLYPHS) {
+    if (big_count * 2 >= BIG_GLYPHS || big_bytes >= BIG_GLYPH_BYTES) {
         forget_big_glyphs();
-        slot = (character * 2654435761u + (unsigned)scale * 40503u) & (BIG_GLYPHS - 1);
+        slot = (character * 2654435761u + (unsigned)px * 40503u) & (BIG_GLYPHS - 1);
         b = &big_glyphs[slot];
     }
     b->code = character;
-    b->scale = scale;
+    b->px = px;
     big_count++;
     /* The face is the menu's: at the character's size for this one, then
      * back to the menu's for everything else. */
-    b->missing = FT_Set_Pixel_Sizes(font_face, 0, (FT_UInt)(13 * scale)) ||
-                 !FT_Get_Char_Index(font_face, (FT_ULong)character) ||
-                 !render_glyph(font_face, (FT_ULong)character, &b->glyph);
-    FT_Set_Pixel_Sizes(font_face, 0, FONT_PX);
+    FT_Face face = character_face(character);
+    b->missing = FT_Set_Pixel_Sizes(face, 0, (FT_UInt)px) ||
+                 !FT_Get_Char_Index(face, (FT_ULong)character) ||
+                 !render_glyph(face, (FT_ULong)character, &b->glyph);
+    FT_Set_Pixel_Sizes(face, 0, FONT_PX);
+    if (!b->missing) big_bytes += (size_t)b->glyph.w * (size_t)b->glyph.h + 1;
     return b->missing ? NULL : &b->glyph;
+}
+
+static const Glyph *big_glyph_for(uint32_t character, int scale) { return big_glyph_at(character, 13 * scale); }
+
+/* Text at any size in pixels (MENU_TEXT_PX): each glyph rendered at that size, advanced by its own advance; a
+ * character the face has no glyph at that size for is the menu-size one, scaled. */
+static int text_width_px(const char *text, int px)
+{
+    int width = 0;
+    if (px < 1) px = 1;
+    if (!font_loaded) return text_width(text) * px / FONT_PX;
+    while (*text) {
+        uint32_t character = Glyphs_NextCharacter(&text);
+        const Glyph *big = font_face ? big_glyph_at(character, px) : NULL;
+        width += big ? big->advance : glyph_for(character)->advance * px / FONT_PX;
+    }
+    return width;
+}
+
+static void draw_text_px(int x, int middle, const char *text, uint32_t color, int px)
+{
+    int baseline;
+    if (px < 1) px = 1;
+    if (!font_loaded) {
+        int previous = ui;
+        ui = (px + 6) / 13 < 1 ? 1 : (px + 6) / 13;
+        draw_bitmap_text(x, middle, text, color);
+        ui = previous;
+        return;
+    }
+    baseline = middle + (font_ascent - font_descent + 1) * px / (2 * FONT_PX);
+    while (*text) {
+        uint32_t character = Glyphs_NextCharacter(&text);
+        const Glyph *g = glyph_for(character), *big = font_face ? big_glyph_at(character, px) : NULL;
+        if (big) {
+            for (int row = 0; row < big->h && big->coverage; row++)
+                for (int col = 0; col < big->w; col++)
+                    put(x + big->left + col, baseline - big->top + row, color, big->coverage[row * big->w + col]);
+            x += big->advance;
+            continue;
+        }
+        for (int row = 0; row < g->h * px / FONT_PX && g->coverage; row++)
+            for (int col = 0; col < g->w * px / FONT_PX; col++)
+                put(x + g->left * px / FONT_PX + col, baseline - g->top * px / FONT_PX + row, color,
+                    g->coverage[(row * FONT_PX / px) * g->w + col * FONT_PX / px]);
+        x += g->advance * px / FONT_PX;
+    }
 }
 
 void Menu_DrawTextScaled(MenuCanvas *into, int x, int middle, const char *text, uint32_t color, int scale)
 {
     canvas = into;
+    if (scale & MENU_TEXT_PX_FLAG) { draw_text_px(x, middle, text, color, scale & 0xFFFF); return; }
     if (scale == ui) { draw_text(x, middle, text, color); return; }
     if (!font_loaded) {
         int previous = ui; ui = scale; draw_bitmap_text(x, middle, text, color); ui = previous; return;
@@ -788,7 +946,40 @@ void Menu_DrawTextScaled(MenuCanvas *into, int x, int middle, const char *text, 
     }
 }
 
-void Menu_LoadSettings(void)
+/* The text as a picture: `px` pixels (4 to 512, as MENU_TEXT_PX), white on transparent, straight alpha, a margin of a
+ * few pixels all round for what a glyph reaches past its box. *pixels is malloc'ed (Menu_TextBitmapFree); *middle_row
+ * is the row of the line's vertical middle (what Menu_DrawTextScaled's `middle` is). For a mod that makes pictures of its own (bank sprites) of text at any size. */
+int Menu_TextBitmap(const char *text, int px, uint32_t **pixels, int *width, int *height, int *middle_row)
+{
+    MenuCanvas into;
+    const int ascent = (font_loaded ? font_ascent : 10) * px / (font_loaded ? FONT_PX : 13);
+    const int descent = (font_loaded ? font_descent : 3) * px / (font_loaded ? FONT_PX : 13);
+    int pad, w, h, middle;
+    if (!text || !pixels || px < 4 || px > 512) return 0;
+    pad = px / 4 + 2;
+    w = Menu_TextWidthScaled(text, MENU_TEXT_PX(px)) + 2 * pad;
+    h = ascent + descent + 2 * pad;
+    if (w < 1 || h < 1 || w > 8192 || !(into.pixels = calloc((size_t)w * (size_t)h, sizeof(uint32_t)))) return 0;
+    into.stride = w;
+    into.width = w;
+    into.height = h;
+    into.alpha = 1;
+    /* Menu_DrawTextScaled puts the baseline at middle + (ascent - descent + 1) / 2 of the size's own. */
+    middle = pad + ascent - (ascent - descent + 1) / 2;
+    Menu_DrawTextScaled(&into, pad, middle, text, 0xFFFFFFu, MENU_TEXT_PX(px));
+    *pixels = into.pixels;
+    if (width) *width = w;
+    if (height) *height = h;
+    if (middle_row) *middle_row = middle;
+    return 1;
+}
+
+void Menu_TextBitmapFree(uint32_t *pixels)
+{
+    free(pixels);
+}
+
+void Menu_LoadSettingsWithoutMods(void)
 {
     Paths_MigrateLegacySaves(); /* what older builds left in ./saves */
     Settings_Load();
@@ -805,7 +996,31 @@ void Menu_LoadSettings(void)
     Mods_SetAssets(TexturePack_LoadAssets, TexturePack_LoadAssetFolder);
     Mods_SetAudio(AudioReplace_Load, AudioReplace_Unload);
     Mods_SetAudioClips(AudioReplace_AddClip, AudioReplace_PlayClip, AudioReplace_FreeClip);
+#ifdef __ANDROID__
+    {   /* a folder chosen in the system's picker that the last process did not live to read */
+        char path[1024], why[400];
+        if (Platform_TakePendingModsFolder(path, sizeof(path))) {
+            Mods_SetFolder(path, why, sizeof(why)); /* a note on a success, the reason on a failure */
+            if (*why)
+                fprintf(stderr, "memories-pc: mods folder %s: %s\n", path, why);
+        }
+    }
+#endif
+}
+
+void Menu_LoadMods(void)
+{
+    /* Which mods' models still need the MIPS interpreter, and which a code
+     * mod's C runs (model_module_class.h, mod API 29). */
+    ModelModule_SetModRows(Memories_ModelModRowOwner);
+    Mods_SetModuleCheck(ModelModule_StagesMips, Memories_DiscReadSectorsUntracked, ModelModule_DiscShape);
     Mods_Load(); /* the mods the settings say are applied, once they are read */
+}
+
+void Menu_LoadSettings(void)
+{
+    Menu_LoadSettingsWithoutMods();
+    Menu_LoadMods();
 }
 
 static void update_hd_items(void);
@@ -901,12 +1116,17 @@ static void choose_language(int language)
     Menu_ShowNotice("Language", text, buttons, 3, 0, language_chosen);
 }
 
+void Menu_PrepareFont(void)
+{
+    if (!font_loaded || font_scale != ui) load_font();
+}
+
 void Menu_Init(void)
 {
     int i;
     for (i = 0; i < menus[MENU_HELP].count; i++)
         if (menus[MENU_HELP].items[i].id == ACT_VERSION) menus[MENU_HELP].items[i].label = Update_VersionLabel();
-    load_font();
+    if (!font_loaded || font_scale != ui) load_font(); /* Menu_PrepareFont may have */
     layout_bar();
     Settings_Observe(setting_changed);
     update_hd_items(); /* until the backend says its picture pass is on */
@@ -950,6 +1170,90 @@ void Menu_SetPlatformItems(int windows, int window_modes, int update_check)
 
 static int hd_picture, present_pass = 1;
 
+/* Video > Resolution rows. A scale the picture could not be made at
+ * (Memories_ScaleRefused) is dimmed with the reason beside it, and so is every
+ * scale above it; the scale that runs instead is the one shown as chosen
+ * (item_state), the saved setting being left as it was so that the next start
+ * tries again, say after a driver update or with another program closed.
+ * Internal 8x is for the OpenGL picture pass: with no pass (the X11 backend,
+ * MEMORIES_GL_PICTURE=0, an older GL) the software GPU would draw every
+ * primitive 64 times, far too slow to play, so the row says what it needs
+ * instead of "needs a strong graphics card". */
+static int refused_why[9];   /* by scale: 0, or MEMORIES_REFUSED_* */
+static int scale_ceiling = 8; /* the highest scale that works this session */
+
+static const char *refused_text(int why)
+{
+    return why == MEMORIES_REFUSED_SIZE ? "too large for this graphics card"
+         : why == MEMORIES_REFUSED_ES ? "not with OpenGL ES" : "no room on this graphics card";
+}
+
+static void update_resolution_rows(void)
+{
+    Menu *m = &submenus[SUB_RESOLUTION];
+    int i;
+    for (i = 0; i < m->count; i++) {
+        Item *item = &m->items[i];
+        int scale = item->value;
+        if (item->setting != SET_INTERNAL_SCALE || scale < 2 || scale > 8) continue;
+        if (refused_why[scale]) {
+            item->shortcut = refused_text(refused_why[scale]);
+            item->flags |= ITEM_DISABLED;
+        } else if (scale == 8 && !hd_picture) {
+            item->shortcut = "needs OpenGL 3";
+            item->flags |= ITEM_DISABLED;
+        } else {
+            item->shortcut = scale == 8 ? RESOLUTION_8X_HINT : NULL;
+            item->flags &= ~ITEM_DISABLED;
+        }
+    }
+}
+
+/* One notice for what was refused, shown as soon as no other is up
+ * (Menu_TakeChanged). A second refusal before it is shown (8x, then 4x) is
+ * told in the same notice. */
+static int notice_top, notice_low, notice_why, notice_fallback;
+
+void Menu_ScaleRefused(int refused, int fallback, int why)
+{
+    int scale;
+    for (scale = refused; scale <= 8; scale++) {
+        if (scale >= 2 && !refused_why[scale]) refused_why[scale] = why;
+    }
+    scale_ceiling = fallback;
+    update_resolution_rows();
+    if (!notice_top) {
+        notice_top = refused;
+        notice_why = why;
+    }
+    notice_low = refused;
+    notice_fallback = fallback;
+    LOG(LOG_MENU, "internal %dx refused (%s), running at %dx", refused, refused_text(why), fallback);
+    changed = 1;
+}
+
+static void tell_scale_refused(void)
+{
+    static const char *const ok[] = {"OK"};
+    char text[320], what[160], now[64];
+    if (!notice_top || Menu_NoticeShown()) return;
+    if (notice_top != notice_low) {
+        snprintf(what, sizeof(what), "This graphics card could not make Internal %dx or %dx", notice_top, notice_low);
+    } else if (notice_why == MEMORIES_REFUSED_SIZE) {
+        snprintf(what, sizeof(what), "This graphics card cannot make a picture as large as Internal %dx", notice_top);
+    } else if (notice_why == MEMORIES_REFUSED_ES) {
+        snprintf(what, sizeof(what), "OpenGL ES does not do Internal %dx", notice_top);
+    } else {
+        snprintf(what, sizeof(what), "This graphics card has no room for Internal %dx", notice_top);
+    }
+    if (notice_fallback < 2) snprintf(now, sizeof(now), "the console's resolution");
+    else snprintf(now, sizeof(now), "Internal %dx", notice_fallback);
+    snprintf(text, sizeof(text), "%s, so the game runs at %s for now. Your setting stays, and the next start tries again.",
+             what, now);
+    Menu_ShowNotice("Internal resolution lowered", text, ok, 1, 0, NULL);
+    notice_top = notice_low = 0;
+}
+
 /* An item's reason beside it, and dimmed while it has one. Only a row
  * dimmed here is enabled again (these rows have no shortcut of their own):
  * a backend may dim one for good (x11.c, Sharp bilinear). */
@@ -989,7 +1293,7 @@ static void update_effect_items(int console, const char *no_picture)
  * opponent's name also at 1x, where the software GPU draws it. */
 static void update_hd_items(void)
 {
-    static const int ids[] = {MENU_ITEM_HD_TEXT, MENU_ITEM_OPPONENT_NAME, MENU_ITEM_PGXP};
+    static const int ids[] = {MENU_ITEM_HD_TEXT, MENU_ITEM_OPPONENT_NAME, MENU_ITEM_PGXP, MENU_ITEM_HD_FAST};
     int console = Settings_Get(SET_INTERNAL_SCALE) < 2;
 #ifdef __ANDROID__ /* the system's GL is GLES (sdl.c, es_wanted) */
     const char *hd_why = !hd_picture ? "needs OpenGL ES 3" : console ? "needs Internal 2x" : NULL;
@@ -1017,6 +1321,7 @@ static void update_hd_items(void)
 #else
     update_effect_items(console, "needs OpenGL 3");
 #endif
+    update_resolution_rows();
 }
 
 void Menu_SetHdPicture(int on)
@@ -1039,13 +1344,17 @@ int Menu_TouchTarget(void) { return touch_row; }
 
 static void close_menu(void);
 
-void Menu_Open(void)
+_Static_assert(MENU_BAR_FILE == MENU_FILE && MENU_BAR_GAME == MENU_GAME, "menu.h's bar indices");
+
+void Menu_OpenAt(int which)
 {
-    if (!ready || notice.shown) return;
+    if (!ready || notice.shown || which < 0 || which >= MENU_COUNT) return;
     close_menu();
-    open_menu = 0;
+    open_menu = which;
     changed = 1;
 }
+
+void Menu_Open(void) { Menu_OpenAt(MENU_BAR_FILE); }
 
 void Menu_SetOverlayArea(int left, int right, int top)
 {
@@ -1094,8 +1403,8 @@ static void drop_box(int level, int *x, int *y, int *w, int *h, int *full)
             wide += 12 * ui + SLIDER_W + 12 * ui + text_width("100");
         }
         widest = wide > widest ? wide : widest;
-        if (item->shortcut) {
-            int s = text_width(item->shortcut);
+        if (item_shortcut(item)) {
+            int s = text_width(item_shortcut(item));
             shortcuts = s > shortcuts ? s : shortcuts;
         } else if (item->kind == ITEM_SUBMENU) {
             shortcuts = shortcuts > 8 * ui ? shortcuts : 8 * ui;
@@ -1322,8 +1631,12 @@ static int item_state(const Item *item)
     if (item->id == ACT_PAUSE) return Platform_ClockRate() == 0;
     if (item->id == RADIO_STATE_SLOT) return Platform_StateSlot() == item->value;
     if (item->id == CHECK_TRACE) return Log_Enabled((LogChannel)item->value);
-    if (item->setting >= 0 && item->kind == ITEM_CHECK) return Settings_Get(item->setting) != 0;
-    if (item->setting >= 0 && item->kind == ITEM_RADIO) return Settings_Get(item->setting) == item->value;
+    if (item->setting >= 0 && item->kind == ITEM_CHECK) return Settings_GetPending(item->setting) != 0;
+    if (item->setting == SET_INTERNAL_SCALE && item->kind == ITEM_RADIO) {
+        int scale = Settings_Get(item->setting); /* the one that runs, when the saved one did not fit */
+        return (scale > scale_ceiling ? scale_ceiling : scale) == item->value;
+    }
+    if (item->setting >= 0 && item->kind == ITEM_RADIO) return Settings_GetPending(item->setting) == item->value;
     return 0;
 }
 
@@ -1512,6 +1825,7 @@ int Menu_TakeChanged(void)
 {
     int was;
     tell_settings_error();
+    tell_scale_refused();
     was = changed;
     changed = 0;
     return was;
@@ -1565,6 +1879,10 @@ static int notice_event(const MenuEvent *event, int *quit)
 }
 
 
+static void update_card_drops_item(void);
+static void update_replay_items(void);
+static int slider_value(const Item *item);
+
 void Menu_Draw(MenuCanvas *into)
 {
     int i, level;
@@ -1572,6 +1890,8 @@ void Menu_Draw(MenuCanvas *into)
     if (!ready) {
         return;
     }
+    update_card_drops_item();
+    update_replay_items();
     if (!visible) {
         if (notice.shown) draw_notice();
         return;
@@ -1631,7 +1951,7 @@ void Menu_Draw(MenuCanvas *into)
         for (i = 0; i < menu->count; i++) {
             const Item *item = &menu->items[i];
             int middle, hot = i == hot_row;
-            int disabled = item->flags & ITEM_DISABLED;
+            int disabled = item_off(item);
             uint32_t ink = disabled ? C_TEXT_DIM : hot ? C_TEXT_ON_ACCENT : C_TEXT;
             uint32_t dim = disabled ? C_TEXT_DIM : hot ? C_TEXT_ON_ACCENT : C_TEXT_DIM;
             if (item->kind == ITEM_SEPARATOR) {
@@ -1653,8 +1973,8 @@ void Menu_Draw(MenuCanvas *into)
                 draw_radio(x + ITEM_PAD, middle, item_state(item));
             }
             draw_text(x + ITEM_PAD + MARK_W, middle, item->label, ink);
-            if (item->shortcut) {
-                draw_text(x + w - ITEM_PAD - text_width(item->shortcut), middle, item->shortcut, dim);
+            if (item_shortcut(item)) {
+                draw_text(x + w - ITEM_PAD - text_width(item_shortcut(item)), middle, item_shortcut(item), dim);
             } else if (item->kind == ITEM_SUBMENU) {
                 draw_arrow(x + w - ITEM_PAD - 6 * ui, middle, ink);
             }
@@ -1662,14 +1982,17 @@ void Menu_Draw(MenuCanvas *into)
                 int sx, sm, knob, filled;
                 char value[8];
                 int minimum = Settings_Min(item->setting), maximum = Settings_Max(item->setting);
-                int setting = Settings_Get(item->setting);
+                int setting = slider_value(item);
                 slider_geometry(level, i, &sx, &sm);
                 knob = sx + KNOB_R + (setting - minimum) * (SLIDER_W - KNOB_R * 2) / (maximum - minimum);
                 filled = knob - sx;
                 fill(sx, sm - SLIDER_H / 2, SLIDER_W, SLIDER_H, C_TRACK, 255);
-                fill(sx, sm - SLIDER_H / 2, filled, SLIDER_H, hot ? C_TEXT_ON_ACCENT : C_ACCENT, 255);
+                /* A slider that is off (a mod's Card drops) is grey all
+                 * through, as its label is. */
+                fill(sx, sm - SLIDER_H / 2, filled, SLIDER_H,
+                     disabled ? C_TEXT_DIM : hot ? C_TEXT_ON_ACCENT : C_ACCENT, 255);
                 disc(knob, sm, KNOB_R, C_KNOB_EDGE);
-                disc(knob, sm, KNOB_R - 1, C_KNOB);
+                disc(knob, sm, KNOB_R - 1, disabled ? C_TEXT_DIM : C_KNOB);
                 snprintf(value, sizeof(value), "%d", setting);
                 draw_text(sx + SLIDER_W + 12 * ui, middle, value, setting ? ink : dim);
             }
@@ -1692,8 +2015,17 @@ void Menu_Draw(MenuCanvas *into)
 
 /* --- behaviour ------------------------------------------------------- */
 
+/* A change of a setting that is in a replay (the cheats', the game's and the picture's: settings.h, Settings_InReplay)
+ * is not a host action that ends a recording: Settings_Set hands it to the recorder (Settings_Hold), which holds it
+ * for its next safe point and writes it there as a P line, so that a play changes it at the same place. Here
+ * is only what takes a setting to its value. */
+/* A slider that is off (Card drops while a mod locks it) keeps the
+ * player's value as it is, whichever way it is reached. */
 static void set_slider(const Item *item, int value)
 {
+    int minimum = Settings_Min(item->setting), maximum = Settings_Max(item->setting);
+    if (item_off(item)) return;
+    value = value < minimum ? minimum : value > maximum ? maximum : value;
     Settings_Set(item->setting, value);
 }
 
@@ -1750,7 +2082,7 @@ static void press_row(int level, int index, int px, int *quit)
     const Item *item = &level_menu(level)->items[index];
     if (level == 0 && item->kind == ITEM_SUBMENU) {
         open_submenu(index);
-    } else if (item->kind == ITEM_SLIDER && !(item->flags & ITEM_DISABLED)) {
+    } else if (item->kind == ITEM_SLIDER && !item_off(item)) {
         *(level ? &hot_sub : &hot_item) = index;
         slider_from_pointer(level, index, px);
         grabbed = level + 1;
@@ -1868,19 +2200,167 @@ static void give_cards(int count)
     need_save(Cheats_TopUpAllCards(count));
 }
 
+static const char *replay_breaker(const Item *item)
+{
+    switch (item->id) {
+    case ACT_LOAD_STATE: return "Load state";
+    case ACT_GIVE_CARDS: case ACT_UNLOCK_FREE_DUELISTS: case ACT_SET_STARCHIPS: return "A cheat";
+    case ACT_JUMP: case MENU_ITEM_TITLE: case MENU_ITEM_RESTART: return "Jump to";
+    default: break;
+    }
+    /* The deck slots and the settings a replay carries are in the file (recorder.h); the rest of the rows are not host actions. */
+    return NULL;
+}
+
+#ifndef __ANDROID__
+static void replay_not_played(const char *why)
+{
+    static const char *const ok[] = {"OK"};
+    Menu_ShowNotice("Replay not played", why, ok, 1, 0, NULL);
+}
+
+/* The file File > Play replay... chose: the game restarts into it. */
+static char replay_chosen[1024];
+
+static void play_replay(const char *file)
+{
+    char why[sizeof(notice.text)];
+    if (ReplayFile_SetNext(file)) {
+        snprintf(why, sizeof(why), "The replay could not be named for the restart in %s.", Paths_UserDir());
+        replay_not_played(why);
+    } else if (Platform_RestartGame() < 0) {
+        ReplayFile_DropNext(); /* the request is taken back: no later start may play from it */
+        replay_not_played("The game could not restart itself, so the replay was not played.");
+    }
+}
+
+static void stop_replay_chosen(int button, int *quit)
+{
+    (void)quit;
+    if (button == 0 && Platform_RestartGame() < 0)
+        replay_not_played("The game could not restart itself. Start it again to go back to the title.");
+}
+
+/* Its question answered (play_replay_ask). */
+static void play_replay_chosen(int button, int *quit)
+{
+    (void)quit;
+    if (button == 0) play_replay(replay_chosen);
+}
+
+/* Once the file is chosen: asked, as Game > Restart game is, since the
+ * restart drops unsaved progress. The dialog runs on its own thread while
+ * the game plays on, so a tower's duel (Tower_Guard) is asked about again
+ * here, before the question, as well as at the click. */
+static void play_replay_ask(const char *file)
+{
+    static const char *const buttons[] = {"Restart and play", "Cancel"}, *const anyway[] = {"Play anyway", "Cancel"};
+    char warning[300], question[sizeof(notice.text)];
+    if (Tower_Guard(TOWER_GUARD_JUMP, 1, NULL, 0)) return;
+    snprintf(replay_chosen, sizeof(replay_chosen), "%s", file);
+    /* A mod it was made with that is not here, or its language: told in the same question, whose OK then reads
+     * "Play anyway" (nothing is refused after it). Cancel is focused and last, so Enter and Escape both keep
+     * playing. */
+    if (Recorder_PlayWarning(file, warning, sizeof(warning))) {
+        snprintf(question, sizeof(question), "Restart the game and play the replay? Unsaved progress is lost. %s",
+                 warning);
+        Menu_ShowNotice("Play replay", question, anyway, 2, 1, play_replay_chosen);
+        return;
+    }
+    Menu_ShowNotice("Play replay", "Restart the game and play the replay? Unsaved progress is lost.", buttons, 2, 1,
+                    play_replay_chosen);
+}
+
+/* Record replay from boot...: asked first, as Restart game, Stop replay and
+ * Play replay... do. The restart records from the next start's first frame
+ * (Recorder_BootRequest). */
+static void record_boot_chosen(int button, int *quit)
+{
+    char why[sizeof(notice.text)];
+    (void)quit;
+    if (button != 0) return;
+    if (Recorder_BootRequest(NULL, why, sizeof(why)) || Recorder_BootRestart(why, sizeof(why))) {
+        static const char *const ok[] = {"OK"};
+        Menu_ShowNotice("Recording not started", why, ok, 1, 0, NULL);
+    }
+}
+#endif
+
+/* The replay rows as the recorder is, and its notices. */
+static void update_replay_items(void)
+{
+#ifndef __ANDROID__
+    char title[64], text[sizeof(notice.text)], chosen[1024];
+    int recording = Recorder_Recording(), replay = Recorder_PlayingReplay(), m, i;
+    for (m = 0; m < MENU_COUNT; m++)
+        for (i = 0; i < menus[m].count; i++) {
+            Item *item = &menus[m].items[i];
+            if (item->id == ACT_RECORD_REPLAY) {
+                item->label = recording ? "Stop recording" : "Record replay";
+                item->flags = (item->flags & ~ITEM_DISABLED) | (replay ? ITEM_DISABLED : 0);
+            } else if (item->id == ACT_STOP_REPLAY) {
+                item->flags = (item->flags & ~ITEM_DISABLED) | (replay ? 0 : ITEM_DISABLED);
+            } else if (item->id == ACT_RECORD_BOOT) {
+                item->flags = (item->flags & ~ITEM_DISABLED) | (replay || recording ? ITEM_DISABLED : 0);
+            }
+        }
+    if (!notice.shown && Recorder_TakeNotice(title, sizeof(title), text, sizeof(text))) {
+        static const char *const ok[] = {"OK"};
+        Menu_ShowNotice(title, text, ok, 1, 0, NULL);
+    }
+    switch (Platform_ChosenReplay(chosen, sizeof(chosen), text, sizeof(text))) {
+    case 1: play_replay_ask(chosen); break;
+    case -2: replay_not_played(text); break;
+    default: break;
+    }
+#endif
+}
+
 static void activate(const Item *item, int *quit)
 {
-    if (item->flags & ITEM_DISABLED) return;
+    const char *breaker;
+    if (item_off(item)) return;
+    if ((breaker = replay_breaker(item)) != NULL) Recorder_HostAction(breaker);
     switch (item->id) {
+#ifndef __ANDROID__
+    case ACT_RECORD_REPLAY: HostActions_ToggleRecording(); break;
+    case ACT_PLAY_REPLAY:
+        /* A restart: a tower's duel is not left by one, asked before the dialog (and its question). */
+        if (!Tower_Guard(TOWER_GUARD_JUMP, 1, NULL, 0)) Platform_ChooseReplay();
+        break;
+    case ACT_RECORD_BOOT: {
+        static const char *const buttons[] = {"Restart and record", "Cancel"};
+        /* A restart: a tower's duel is not left by one (Tower_Guard, with its notice), asked before the question. */
+        if (Tower_Guard(TOWER_GUARD_JUMP, 1, NULL, 0)) break;
+        /* Cancel is focused and last, so Enter and Escape both keep playing. */
+        Menu_ShowNotice("Record replay from boot",
+                        "Restart the game and record a replay from its first frame? Unsaved progress is lost. "
+                        "The replay holds none of the game's data, only what you press and your saves as they "
+                        "are now.", buttons, 2, 1, record_boot_chosen);
+        break;
+    }
+    case ACT_STOP_REPLAY: {
+        static const char *const buttons[] = {"Back to the title", "Cancel"};
+        Menu_ShowNotice("Stop replay", "Stop the replay and go back to the title? The game restarts.", buttons, 2, 0,
+                        stop_replay_chosen);
+        break;
+    }
+#endif
     case ACT_MODS: Platform_OpenMods(); break;
     case ACT_CONTROLS: Platform_OpenControls(); break;
     case ACT_SAVE_STATE: Memories_StateRequest(1, Platform_StateSlot()); break;
     case ACT_LOAD_STATE: Memories_StateRequest(2, Platform_StateSlot()); break;
     case ACT_SCREENSHOT: Platform_Screenshot(0); break;
     case ACT_EXIT: QuitPrompt_Request(quit); break;
-    case ACT_GIVE_CARDS: give_cards(item->value); break;
-    case ACT_UNLOCK_FREE_DUELISTS: need_save(Cheats_UnlockAllFreeDuelists()); break;
-    case ACT_SET_STARCHIPS: need_save(Cheats_SetStarchips((unsigned)item->value)); break;
+    /* A tower whose mod turns cheats off refuses them while the player is
+     * in it (tower.h, Tower_Guard), with a notice. */
+    case ACT_GIVE_CARDS: if (!Tower_Guard(TOWER_GUARD_CHEAT, 1, NULL, 0)) give_cards(item->value); break;
+    case ACT_UNLOCK_FREE_DUELISTS:
+        if (!Tower_Guard(TOWER_GUARD_CHEAT, 1, NULL, 0)) need_save(Cheats_UnlockAllFreeDuelists());
+        break;
+    case ACT_SET_STARCHIPS:
+        if (!Tower_Guard(TOWER_GUARD_CHEAT, 1, NULL, 0)) need_save(Cheats_SetStarchips((unsigned)item->value));
+        break;
     case ACT_RESET_COLOR:
         Settings_Set(SET_BRIGHTNESS, 100);
         Settings_Set(SET_CONTRAST, 100);
@@ -1894,12 +2374,16 @@ static void activate(const Item *item, int *quit)
     case MENU_ITEM_TITLE: TitleJump_Request(); break;
     case ACT_JUMP: {
         char why[120];
+        if (Tower_Guard(TOWER_GUARD_JUMP, 1, NULL, 0)) break;   /* a tower's duel: refused, with a notice */
         if (TitleJump_RequestTo(item->value, 0, NULL, why, sizeof(why))) fprintf(stderr, "memories-pc: jump: %s\n", why);
         break;
     }
     case MENU_ITEM_RESTART: TitleJump_Confirm(); break;
-    case MENU_ITEM_DECKS: DeckMenu_Request(); break;
+    case MENU_ITEM_DECKS: Recorder_DeckSlots(); break; /* a recording holds it for its next safe point; a play ignores it */
     case ACT_RELOAD_SETTINGS:
+        /* The file may hold other game settings than the ones the recording started with. A play keeps the
+         * replay's (Settings_Load lays them over again). */
+        if (Recorder_Recording()) Recorder_HostAction("Reload settings");
         Menu_LoadSettings();
         Platform_ApplyDisplaySettings();
         break;
@@ -1927,7 +2411,7 @@ static void activate(const Item *item, int *quit)
     case CHECK_TRACE: Log_Enable((LogChannel)item->value, !Log_Enabled((LogChannel)item->value)); break;
     default:
         if (item->setting >= 0 && item->kind == ITEM_CHECK) {
-            Settings_Set(item->setting, !Settings_Get(item->setting));
+            Settings_Set(item->setting, !Settings_GetPending(item->setting));
         } else if (item->setting >= 0 && item->kind == ITEM_RADIO) {
             Settings_Set(item->setting, item->value);
         }
@@ -1946,7 +2430,7 @@ static int step_item(int level, int from, int direction)
     int i, index = from;
     for (i = 0; i < menu->count; i++) {
         index = (index + direction + menu->count) % menu->count;
-        if (menu->items[index].kind != ITEM_SEPARATOR && !(menu->items[index].flags & ITEM_DISABLED)) {
+        if (menu->items[index].kind != ITEM_SEPARATOR && !item_off(&menu->items[index])) {
             return index;
         }
     }
@@ -1966,12 +2450,55 @@ static int item_action(const Item *item)
     case MENU_ITEM_FULLSCREEN: return CTRL_HOST_FULLSCREEN;
     case CHECK_MUTE: return CTRL_HOST_MUTE;
     case MENU_ITEM_DECKS: return CTRL_HOST_DECK_SLOTS;
+    case ACT_RECORD_REPLAY: return CTRL_HOST_RECORD_REPLAY;
     case CHECK_HUD: return CTRL_HOST_HUD;
     case ACT_PAUSE: return CTRL_HOST_PAUSE;
     case ACT_FRAME_STEP: return CTRL_HOST_FRAME_STEP;
     default: return -1;
     }
 }
+/* Game > Card drops while a mod locks it ("limits": {"card_drops": n},
+ * notes/card-drops.md): the row is off, its slider stands at the mod's
+ * number and its label names the mod. The player's own value stays in the
+ * settings, untouched, for when the mod is gone. The lock is read at
+ * startup (tables.c), after the menu is made, so this is asked as the menu
+ * is drawn and used. */
+static int card_drops_lock;
+static void update_card_drops_item(void)
+{
+    static char label[96];
+    static Item *item;
+    static int shown = -1;
+    const char *id = NULL, *name = NULL;
+    int i;
+    card_drops_lock = Tables_CardDropsLock(&id);
+    if (!item) {
+        for (i = 0; i < menus[MENU_GAME].count && !item; i++)
+            if (menus[MENU_GAME].items[i].setting == SET_CARD_DROPS) item = &menus[MENU_GAME].items[i];
+        if (!item) return;
+    }
+    if (card_drops_lock == shown) return;
+    shown = card_drops_lock;
+    if (!card_drops_lock) {
+        item->label = "Card drops";
+        item->flags &= ~ITEM_DISABLED;
+        return;
+    }
+    for (i = 0; i < Mods_Count() && !name; i++)
+        if (id && !strcmp(Mods_Id(i), id)) name = Mods_Name(i);
+    snprintf(label, sizeof(label), "Card drops (set by %.48s)", name ? name : id ? id : "a mod");
+    item->label = label;
+    item->flags |= ITEM_DISABLED;
+}
+
+/* What a slider shows: Card drops shows a mod's lock in place of the
+ * player's own value. */
+static int slider_value(const Item *item)
+{
+    if (item->setting == SET_CARD_DROPS && card_drops_lock) return card_drops_lock;
+    return Settings_GetPending(item->setting);
+}
+
 static void update_shortcuts(void)
 {
     static char labels[CTRL_HOST_COUNT][32];
@@ -1991,6 +2518,7 @@ static void update_shortcuts(void)
 int Menu_Event(const MenuEvent *event, int *quit)
 {
     update_shortcuts();
+    update_card_drops_item();
     if (ready && notice.shown) {
         return notice_event(event, quit);
     }
@@ -2059,9 +2587,9 @@ int Menu_Event(const MenuEvent *event, int *quit)
              * wheel on a lit slider, as before. */
             drop_box(level, &x, &y, &w, &h, &full);
             if (full > h) slider_geometry(level, index, &sx, &middle);
-            if (item->kind == ITEM_SLIDER && !(item->flags & ITEM_DISABLED) &&
+            if (item->kind == ITEM_SLIDER && !item_off(item) &&
                 (full <= h || (item_at(level, event->x, event->y) == index && event->x >= sx))) {
-                set_slider(item, Settings_Get(item->setting) + slider_step(item) * event->wheel);
+                set_slider(item, Settings_GetPending(item->setting) + slider_step(item) * event->wheel);
                 Settings_Save();
                 return 1;
             }
@@ -2147,8 +2675,12 @@ int Menu_Event(const MenuEvent *event, int *quit)
             int level = active_level(), *hot = active_hot();
             const Item *item = *hot >= 0 ? &level_menu(level)->items[*hot] : NULL;
             if (item && item->kind == ITEM_SLIDER) {
-                set_slider(item, Settings_Get(item->setting) + (event->key == MENU_KEY_RIGHT ? 1 : -1) * slider_step(item));
-                Settings_Save();
+                /* The pointer can rest on a slider that is off: the key
+                 * does nothing there. */
+                if (!item_off(item)) {
+                    set_slider(item, Settings_GetPending(item->setting) + (event->key == MENU_KEY_RIGHT ? 1 : -1) * slider_step(item));
+                    Settings_Save();
+                }
             } else if (event->key == MENU_KEY_RIGHT && item && item->kind == ITEM_SUBMENU) {
                 open_submenu(*hot);
                 hot_sub = step_item(1, -1, 1);

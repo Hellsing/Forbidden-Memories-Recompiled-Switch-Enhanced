@@ -32,6 +32,13 @@ unsigned GlPicture_Texture(int *picture_w, int *picture_h);
  * frame. 0 when the pass is off. */
 unsigned GlPicture_ShownTexture(int x, int y, int w, int h);
 int GlPicture_Scale(void);
+/* The scale the pass could not make its picture at (the targets did not fit
+ * in video memory, or the scale is beyond the largest texture, or on OpenGL
+ * ES beyond 4x), once: 0 when there was none since the last call. *why is
+ * then MEMORIES_REFUSED_ROOM, _SIZE or _ES (display.h). The pass has no
+ * picture meanwhile; the platform asks the game for a lower scale
+ * (Memories_ScaleRefused). */
+int GlPicture_TakeRefusedScale(int *why);
 /* The record is half the arena: frames went unshown (a raised game speed)
  * and it should be replayed before it overflows, which would draw the next
  * frame from VRAM at 1x. */
@@ -39,6 +46,13 @@ int GlPicture_Behind(void);
 /* Pixels x,y,w,h of the picture as 0x00RRGGBB, after a Replay. Returns 0
  * when the pass is off. */
 int GlPicture_Read(int x, int y, int w, int h, uint32_t *out);
+/* Pixels x,y,w,h of what the presenter showed, as 0x00RRGGBB, row 0 the top
+ * (the screenshot's read-back; nothing is read per frame): of the picture
+ * (GlPicture_Texture's) with `wide_texture` 0, else of that widescreen
+ * target's (GlPicture_WideTexture). Past the edges the edge pixels, as the
+ * presenter's clamp shows them. 0 when the pass is off or has no such
+ * texture (the picture was replaced since). */
+int GlPicture_ReadShown(unsigned wide_texture, int x, int y, int w, int h, uint32_t *out);
 /* Widescreen: the widened picture of the display area x,y,w,h (words), when
  * the pass drew a target for it (soft_gpu.h, SoftGpu_WideFrame), after a
  * Replay: its texture, picture_w x picture_h texels, row 0 the area's top,

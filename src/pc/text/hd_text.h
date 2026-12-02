@@ -24,6 +24,13 @@ int HdText_Enabled(void);
  * and again when the cell's pixels change. Returns 0 when there is none. */
 int HdText_Cell(int bank, int page_x, int page_y, int large, int u, int v, int factor, int *atlas_u, int *atlas_v);
 
+/* A glyph's picture in the atlas, for a code mod drawing on the CPU (FPS
+ * Duels' ui.c): HdText_Cell's for bank 0, page (640, 0), so it may place
+ * the glyph in the atlas first, as that does, but does not take the atlas's
+ * dirty rows. Valid until the next atlas operation; `stride` is bytes/row.
+ * NULL when the glyph has no cell. */
+const uint8_t *HdText_CellPixels(int large, int u, int v, int factor, int *stride);
+
 /* Card titles: the game's plate for a card (96 x 14 texels, 4-bit) set
  * anew from the card's name (CardArt_TitlePicture) at `factor`, so a card
  * a mod adds and a translated name read like the rest. func_800289BC tells
@@ -34,6 +41,9 @@ int HdText_Cell(int bank, int page_x, int page_y, int large, int u, int v, int f
 void HdText_TitleUploaded(int card, int x, int y);
 int HdText_Title(int page_x, int page_y, int u, int v, int factor, int *atlas_u, int *atlas_v, int *title_u,
                  int *title_v);
+/* HdText_Title, and the card whose title it is in `*card` (NULL: not wanted). */
+int HdText_TitleCard(int page_x, int page_y, int u, int v, int factor, int *atlas_u, int *atlas_v, int *title_u,
+                     int *title_v, int *card);
 
 /* HD numbers and labels (with HD text, HdText_Enabled): the duel's digits
  * (life points, deck counts, the field cards' ATK and DEF, the card view's,
@@ -51,6 +61,13 @@ int HdText_Title(int page_x, int page_y, int u, int v, int factor, int *atlas_u,
 int HdText_HudEnabled(void);
 int HdText_Hud(int depth, int page_x, int page_y, int clut_x, int clut_y, int u, int v, int w, int h, int factor,
                int *atlas_u, int *atlas_v);
+/* The active field's own name over the FIELD box's terrain word (fields.h,
+ * Fields_HasCustomName), like HdText_TitleCard: checked and drawn whether
+ * or not a texture pack already painted that sprite, so a renamed or
+ * modded field's name is never left wrong by one. Returns 0 at once, no
+ * texture pack touched, when the active field has no name of its own. */
+int HdText_FieldWord(int depth, int page_x, int page_y, int clut_x, int clut_y, int u, int v, int w, int h,
+                     int factor, int *atlas_u, int *atlas_v);
 /* The opponent's name in place of COM (View > Opponent's name for COM),
  * (at 1x too: HdText_NamePixels): a box made from COM's, as long as the name needs
  * (Tables_DuelistShortName), drawn over the life-point panel at x, y

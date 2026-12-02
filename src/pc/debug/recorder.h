@@ -25,7 +25,9 @@
  *                                     when something changed.
  *     H <index> <frame> <hash>        at every safe point (the end of a
  *                                     VSync(0)): the VBlank, the presented
- *                                     frame and Memories_VramHash
+ *                                     frame (counted from the start too: a
+ *                                     state does not carry it) and
+ *                                     Memories_VramHash
  *     S <index> <frame> <path>        a save state taken there, every
  *                                     MEMORIES_RECORD_STATES VBlanks
  *     C <index> <frame> <line>        a control client's `poke` or `jump`,
@@ -35,18 +37,49 @@
  *                                     session that jumps to a screen or
  *                                     arranges a deck replays from the pads
  *                                     and these alone
+ *     A <index> <frame> deck-slots    F6 or Game > Deck slots, asked for since the last safe point and done at
+ *                                     this one (Recorder_DeckSlots)
+ *     P <index> <frame> <key>=<value> a game or picture setting changed since the last safe point and made at this
+ *                                     one (a play makes it the same way, over the player's: Settings_Override). Like
+ *                                     the C lines, both are written again when a play is recorded too
  *     E <index> <frame>               the end
  *
  * MEMORIES_PLAY=<path> plays such a file back: the pads get its bits at
  * each VBlank instead of the live ones (which are ignored), from the same
  * start, does the C lines again at their points, and the game ends at its E
  * line. Recording while playing gives the lines to compare
- * (tools/pc/replay.py), C lines included. Host actions (F5/F7, the deck
- * slots, the menus) and the client's `load` are not recorded.
+ * (tools/pc/replay.py), C, A and P lines included. The other host actions (F5/F7, the menus) and the client's
+ * `load` are not recorded.
+ *
+ * Either runs the game on the virtual clock with the stepped mixer
+ * (platform.h, Platform_SetVirtualClock and Platform_SetSteppedAudio):
+ * only those make a run that plays back, window and sound or not.
+ *
+ * The player's replays (notes/replays.md, replay_file.h): Game > Record
+ * replay (or the client's `record PATH`) starts recording at a VSync, from
+ * a start state taken there and loaded at once, and Stop ends it with its E
+ * line (so does a restart, which skips atexit on Windows); a .yfmreplay
+ * holds it with the player's progress. Game > Record replay from boot...
+ * restarts the game and records from its first frame instead: the same
+ * file with no start state. File > Play replay... restarts into
+ * one, or MEMORIES_PLAY names it: its progress is a scratch copy, and a file
+ * with a C line is refused. A play uses the recording's game settings, not the
+ * player's (Recorder_Prepare), and gives them back when it stops driving the
+ * game. The deck slots and a change of a game or picture setting (the cheats' included) are in the file (A and P
+ * lines). A host action while either runs that is not (a state load, a one-shot cheat, Jump to, Reload settings,
+ * a mod turned on or off, a client's command) ends it with a notice instead of being recorded or played.
  *
  * Unset, both cost one test per VBlank and one per frame. */
+#include <stddef.h>
 #include <stdint.h>
 
+/* main(), before the window opens (before the settings are loaded, the mods applied and the text built): takes
+ * the two markers a restart leaves (replays/next.txt, next-record.txt: both at every start, so the Windows
+ * monitor, which returns before this, never takes one) and, for a .yfmreplay to play (MEMORIES_PLAY or the
+ * marker), unpacks and reads it: its game settings are laid over the player's (settings.h, Settings_Override;
+ * the language and the picture's included, the host's not), so the game starts as it was recorded. A file made
+ * by a newer format, or on the real-time clock, is refused with a notice. Once; Recorder_Init calls it too. */
+void Recorder_Prepare(void);
 /* ResetCallback: read MEMORIES_PLAY's file, open MEMORIES_RECORD's. */
 void Recorder_Init(void);
 /* run_vblank, before anything reads the pads: the bits from every source
@@ -56,10 +89,85 @@ void Recorder_Pads(uint16_t bits[2], uint16_t fixed[2], int *pad2_connected);
 /* A mod's host->pad: while playing, the bits the last VBlank was given
  * (what the live pad read between two VBlanks when recorded); else `live`. */
 uint16_t Recorder_HostPad(int port, uint16_t live);
-/* The end of VSync(0), with the presented frame count. */
+/* The deck slot screen's pad (deck_menu.c), pad 1: while a recording or a
+ * play runs, 1 with the bits and the Japanese-buttons-exempt part the last
+ * VBlank was given by Recorder_Pads, which are what the I lines hold, so
+ * the screen answers a recording's pads and not the viewer's keys; the
+ * screen then ignores the pointer too. Nothing at all (0 bits) until the
+ * start state is in, as the game gets. Otherwise 0, and the screen reads
+ * the controller itself. */
+int Recorder_DeckScreenPad(uint16_t *bits, uint16_t *fixed);
+/* The end of VSync(0), with the presented frame count. A recording writes its H line here (a play of a player's
+ * replay compares it with the file's: it parts from the recording with one notice, a mark over the picture and a
+ * line in the log, and plays on; MEMORIES_REPLAY_CHECK_EVERY=N compares every N-th recorded frame only, 0 none), and
+ * then the A and P lines of what was asked for since the last point and does it; a play does the file's. */
 void Recorder_Point(unsigned frame);
+/* Every presented frame, ahead of the wait for the VBlank (libetc.c): only the tests' MEMORIES_REPLAY_HOLD_AT, which
+ * sets a game setting or stops the recording there, between two safe points, as the menu would. */
+void Recorder_Frame(unsigned frame);
+/* F6, Game > Deck slots, MEMORIES_DECKS_AT: the deck slots are opened (DeckMenu_Request), at the next Recorder_Point
+ * while recording (the line is written there), at once when nothing runs, and not at all while a replay plays: the
+ * viewer's keys are not the recording's. The one entry for all of them. */
+void Recorder_DeckSlots(void);
+/* Where a replay in play stands against its recording: 0 none, 1 playing, 2 parted (from `*frame`). hud.c's red
+ * mark, and the control channel's `info`. */
+int Recorder_ReplayState(unsigned *frame);
 /* A control client's poke or jump, done at the point Recorder_Point just
  * passed (control.c): kept as a C line. */
 void Recorder_Command(const char *line);
+/* At run time, from the end of a VSync(0) (a state point): start recording
+ * to `path`, a .yfmreplay (packed at the stop) or a plain recording (its
+ * start state beside it, `path`.start.state); or stop, which writes the E
+ * line (-1 when none ran). Start does not return when it succeeds: the start
+ * state is loaded at once and the game resumes in its VSync caller. -1 with
+ * why. */
+int Recorder_Start(const char *path, char *why, size_t why_size);
+int Recorder_Stop(void);
+/* A player's recording is packed into its .yfmreplay on a thread of its own
+ * once it stops (replay_file.h): Recorder_Stop, F8 and a host action that ends
+ * a recording return at once, and the notice ("Replay saved", or why not)
+ * comes when the pack is done. This waits, bounded (30 s), for the packs under
+ * way and tells how they ended. Stopping the game does it (atexit), and so does
+ * anything that restarts it (Recorder_BeforeRestart); the control channel's
+ * `record stop` does it before its "ok", so a client that gets the "ok" finds
+ * the file whole. 1 when no pack runs now, 0 when the wait ran out (the pack
+ * goes on: `record stop` then answers "err ... still being packed"). Main
+ * thread. MEMORIES_REPLAY_PACK_WAIT_MS (ms) sets the bound and
+ * MEMORIES_REPLAY_PACK_HOLD_MS holds each pack's thread that long before it
+ * starts: for the tests. */
+int Recorder_FinishPacking(void);
+int Recorder_Recording(void);
+/* Game > Record replay: a new .yfmreplay in the user folder's replays/,
+ * started at the next state point. Main thread. */
+void Recorder_RequestStart(void);
+/* Game > Record replay from boot... and the client's `record_boot PATH`: the
+ * game restarts and records from its first frame, so the .yfmreplay holds no
+ * start state (the player's progress is still copied in). Request names the
+ * file (PATH, a .yfmreplay, or NULL for a new one in the user folder's
+ * replays/) and leaves it for the next start: 0, or -1 with why. Restart
+ * then restarts the game (Platform_RestartGame); it returns only when that
+ * failed, -1 with why, the request taken back (ReplayFile_DropNextRecord).
+ * Under the Windows monitor the game ends before the restart is tried (the
+ * monitor starts the new one), so Restart does not return even when it will
+ * fail; the monitor takes the request back then (monitor.c, restart_failed).
+ * Main thread. */
+int Recorder_BootRequest(const char *path, char *why, size_t why_size);
+int Recorder_BootRestart(char *why, size_t why_size);
+/* A player's replay is playing (or has ended, the game paused). */
+int Recorder_PlayingReplay(void);
+/* Something a replay cannot hold is about to happen (`what`, a phrase that
+ * starts a sentence: "Load state"): a player's recording stops before it,
+ * a player's replay stops playing; both with a notice. Main thread. */
+void Recorder_HostAction(const char *what);
+/* Platform_RestartGame, before it ends this process: a recording ends and
+ * is saved, as atexit would have it. */
+void Recorder_BeforeRestart(void);
+/* File > Play replay...: whether the replay `file` was made with mods this game does not have (a look-only mod
+ * does not count) or in a language it has no text for, and if so, the sentence for the question that is asked
+ * before the game restarts into it, in `text`: 1, else 0 and `text` empty. Reads replay.json only (an older
+ * file, or one that cannot be read, has nothing to say). Main thread. */
+int Recorder_PlayWarning(const char *file, char *text, size_t size);
+/* The notice the recorder has for the player, once: 1 with it, else 0. */
+int Recorder_TakeNotice(char *title, size_t title_size, char *text, size_t text_size);
 
 #endif

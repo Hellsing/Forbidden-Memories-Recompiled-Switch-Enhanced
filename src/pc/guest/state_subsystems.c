@@ -1,5 +1,6 @@
 /* Shared subsystem payloads and compatibility checks for every state backend. */
 #define _GNU_SOURCE
+#include "pc/tower/tower.h"
 #include "state.h"
 #include "state_io.h"
 #include "state_subsystems.h"
@@ -8,8 +9,10 @@
 #include "pc/platform/paths.h"
 #include "pc/mods/mods.h"
 #include "pc/mods/events.h"
+#include "pc/mods/model_rows.h"
 #include "image.h"
 #include "retail_image.h"
+#include "mips.h"
 #include "pc/audio/spu.h"
 #include "pc/audio/replace.h"
 #include "pc/compat/gte.h"
@@ -18,6 +21,7 @@
 #include "pc/render/texture_dump.h"
 #include "pc/saves/deck_menu.h"
 #include "pc/cards/pack_shop.h"
+#include "pc/cards/battle_models.h"
 #include "pc/text/language.h"
 #include "pc/text/text.h"
 #include "pc/platform/menu.h"
@@ -199,6 +203,9 @@ void Memories_StateSubsystems(MemoriesState *state)
 #endif
     unsigned signature = Mods_Signature();
     MemoriesStateField mod_set = {&signature, sizeof(signature)};
+    /* An attack a model module's C set up is not the loaded state's
+     * (model_modules.c): both backends' loads come through here. */
+    if (Memories_StateLoading(state)) ModelRows_StateLoaded();
     MemoriesStateField gpu[2], gte[1];
     LanguageChunk language;
     MemoriesStateField language_field = {&language, sizeof(language)};
@@ -243,10 +250,27 @@ void Memories_StateSubsystems(MemoriesState *state)
         seed.size = size;
         Memories_StateChunk(state, "mod-rng", &seed, 1);
     }
+    if (Mods_ModelCount()) {
+        /* The models the battle slots' windows hold (mods.c), read in again
+         * before the drive's own state, so a transfer saved mid-record goes
+         * on reading the same record. */
+        unsigned size;
+        MemoriesStateField windows;
+        windows.data = Mods_ModelWindows(&size);
+        windows.size = size;
+        if (Memories_StateChunk(state, "mod-models", &windows, 1)) Mods_ModelRebind();
+        /* A bigger model's arenas, once there is one (battle_models.c). */
+        if (Mods_ModelArena(0, NULL)) BattleModels_State(state);
+    }
 #if defined(_WIN32) && defined(__x86_64__) && !defined(MEMORIES_TRANSLATED)
     Memories_StateJumps(state);
 #endif
     RetailImage_State(state);
+#ifndef MEMORIES_TRANSLATED
+    /* The interpreted modules' stack (mips.c), RAM on the console: retail
+     * module code reads locals it never wrote. */
+    Memories_MipsStackState(state);
+#endif
     Spu_State(state);
     LibSpu_State(state);
     LibDs_State(state);
@@ -258,6 +282,7 @@ void Memories_StateSubsystems(MemoriesState *state)
     SaveMenu_State(state);
     if (!Memories_StateLoading(state)) DeckMenu_ShopState(state);
     if (!Memories_StateLoading(state)) PackShop_State(state);
+    Tower_State(state); /* the other towers' progress lines; the rest is game data */
     TitleJump_State(state);
     TitleScreen_State(state);
     Platform_State(state);

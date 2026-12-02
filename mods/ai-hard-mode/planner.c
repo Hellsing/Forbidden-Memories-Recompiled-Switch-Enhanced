@@ -4,7 +4,7 @@ static int max(int a, int b) { return a > b ? a : b; }
 static int min(int a, int b) { return a < b ? a : b; }
 static int clamp(int n) { return max(0, min(9999, n)); }
 static int monster(HmCard c) { return c.id && c.type < 20; }
-static int value(HmCard c) { return max(c.attack, c.defense); }
+static int value(HmCard c) { return max(c.attack, c.defense) + c.worth; }
 static int occupied(const HmCard *row)
 {
     int n = 0, i;
@@ -41,42 +41,90 @@ int Hm_KeepValue(HmCard c)
     return 800;
 }
 
-/* Hidden cards arrive redacted (id=-1), with no secret identity or stats. */
-static int safety(const HmBoard *b, HmCard c, int defense)
+/* Hidden cards arrive redacted (id=-1), with no secret identity or stats,
+ * and are taken as 1800 ATK; so is a monster the opponent may still play
+ * (`unknown`). Enemies in `dead` are gone by then. */
+#define HM_UNSEEN 1800
+/* Enemy `e`'s battle edge on own `c` (HmBoard.hit): only a field monster has one. */
+static int threat_edge(const HmBoard *b, int e, HmCard c, int defense)
 {
-    int loss = 0, i;
+    return c.zone >= 1 && c.zone <= 5 ? b->hit[e][c.zone - 1][defense != 0] : 0;
+}
+static int threat(const HmBoard *b, HmCard c, int defense, unsigned dead, int unknown)
+{
+    int loss = 0, i, diff;
     if (b->enemy_pinned) return 0;
-    for (i = 0; i < 5; i++) if (b->enemy[i].id) {
+    for (i = 0; i < 5; i++) if (b->enemy[i].id && !(dead & (1u << i))) {
         HmCard e = b->enemy[i];
-        int power = e.id < 0 ? 1800 : e.attack + Hm_StarBonus(e.star, c.star);
-        int diff = power - (defense ? c.defense : c.attack);
+        int power = e.id < 0 ? HM_UNSEEN : e.attack + Hm_StarBonus(e.star, c.star) + threat_edge(b, i, c, defense);
+        diff = power - (defense ? c.defense : c.attack);
         if (diff > 0) loss = max(loss, (defense ? 0 : diff) + value(c) / 2);
     }
+    diff = HM_UNSEEN - (defense ? c.defense : c.attack);
+    if (unknown && diff > 0) loss = max(loss, (defense ? 0 : diff) + value(c) / 2);
     return loss;
 }
+static int safety(const HmBoard *b, HmCard c, int defense) { return threat(b, c, defense, 0, 0); }
 
-int Hm_ChooseStar(const HmBoard *b, HmCard c, int pinned)
+/* Own `c`'s battle edge attacking enemy `e` in its position (HmBoard.edge). */
+static int attack_edge(const HmBoard *b, HmCard c, int e)
 {
-    int choice, best = -0x3fffffff, answer = 0, i;
+    return c.zone >= 1 && c.zone <= 5 ? b->edge[c.zone - 1][e][(b->enemy[e].flags & HM_DEFENSE) != 0] : 0;
+}
+
+/* The retail field script's twenty walls, sent to defense before any attack. */
+static int wall(int id)
+{
+    static const int ids[] = {72, 362, 366, 2, 40, 83, 88, 121, 156, 170,
+                              255, 274, 277, 369, 416, 418, 449, 468, 497, 518, 0};
+    int i;
+    for (i = 0; ids[i]; i++) if (ids[i] == id) return 1;
+    return 0;
+}
+/* A wall by its stats: at least twice as much DEF as ATK (or one of those
+ * twenty). Left in attack after a fight it wins only by a star or an edge,
+ * or after a direct attack, it is the opponent's free hit, so with
+ * situational defense it attacks only in a sequence that wins the duel, or
+ * while Swords holds the opponent through its next turn. */
+static int holds(HmCard c)
+{
+    return c.defense > c.attack && (wall(c.effect) || c.defense >= 2 * c.attack);
+}
+static int wall_held(const HmBoard *b, const HmOptions *o, HmCard c)
+{
+    return o->defense && !b->enemy_pinned && holds(c);
+}
+
+/* Each star is scored by the plan it leads to, in the field planner's
+ * terms: hold (the safer stance's loss), or win a fight (what it removes
+ * and deals) and stay in attack through the opponent's turn. A star that
+ * only helps an attack the monster will not make does not decide: a wall
+ * fights only to win the duel. */
+int Hm_ChooseStar(const HmBoard *b, const HmOptions *o, HmCard c, int pinned)
+{
+    int choice, best = -0x3fffffff, answer = 0, i, wall_only = wall_held(b, o, c);
     for (choice = 0; choice < 2; choice++) {
         HmCard current = c;
-        int score = 0;
+        int up, down, score;
         /* A card with one star (no second, or the same twice) has no choice. */
         if (choice && (!c.star2 || c.star2 == c.star)) break;
         current.star = choice ? c.star2 : c.star;
-        score -= min(safety(b, current, 0), safety(b, current, 1));
+        up = safety(b, current, 0); down = safety(b, current, 1);
+        score = -min(up, down);
         if (!pinned) for (i = 0; i < 5; i++) if (b->enemy[i].id > 0) {
             HmCard e = b->enemy[i];
+            int defends = (e.flags & HM_DEFENSE) != 0;
             int diff = c.attack + Hm_StarBonus(current.star, e.star) -
-                ((e.flags & HM_DEFENSE) ? e.defense : e.attack);
-            if (diff > 0) score = max(score, 2000 + diff + value(e) / 2);
+                (defends ? e.defense : e.attack) + attack_edge(b, c, i);
+            if (diff > 0 && (!wall_only || (!defends && diff >= b->enemy_lp)))
+                score = max(score, (defends ? 0 : diff * 4) + value(e) + 400 - up);
         }
         if (score > best) { best = score; answer = choice; }
     }
     return answer;
 }
 
-typedef struct { int a, t, damage, removed, lost, gain, uncertain; } Attack;
+typedef struct { int a, t, damage, removed, lost, gain, uncertain, walled; } Attack;
 typedef struct {
     const HmBoard *b;
     const HmOptions *o;
@@ -84,34 +132,84 @@ typedef struct {
     int nodes;
 } AttackSearch;
 
+/* An attacker stays in attack position through the opponent's turn: what
+ * that costs over the safer stance it could otherwise take. */
+static int exposed(const HmBoard *b, HmCard a, unsigned dead)
+{
+    return max(0, threat(b, a, 0, dead, 1) - threat(b, a, 1, dead, 1));
+}
+/* A trade that takes the last monster, one that would otherwise hold
+ * (in defense against no more ATK than its DEF, or in attack against less
+ * than its ATK), leaves the field open to a direct attack from what the
+ * opponent still has, or may play. */
+static int emptied(const HmBoard *b, int attacker, unsigned dead, unsigned target)
+{
+    int i, most = HM_UNSEEN, top, breaks = 0, beats = 0;
+    HmCard a = b->own[attacker];
+    if (b->enemy_pinned) return 0;
+    for (i = 0; i < 5; i++) if (i != attacker && monster(b->own[i])) return 0;
+    for (i = 0; i < 5; i++) if (b->enemy[i].id && !(dead & (1u << i))) {
+        top = b->enemy[i].id < 0 ? HM_UNSEEN : b->enemy[i].attack + Hm_StarBonus(b->enemy[i].star, a.star);
+        breaks |= top + threat_edge(b, i, a, 1) > a.defense;
+        beats |= top + threat_edge(b, i, a, 0) >= a.attack;
+    }
+    if (breaks && beats) return 0;
+    dead |= target;
+    for (i = 0; i < 5; i++) if (b->enemy[i].id > 0 && !(dead & (1u << i))) most = max(most, b->enemy[i].attack);
+    return most;
+}
+
 static int attack_options(AttackSearch *s, unsigned used, unsigned dead, Attack *out)
 {
     int i, j, n = 0, targets = 0;
     for (j = 0; j < 5; j++) if (s->b->enemy[j].id && !(dead & (1u << j))) targets++;
     for (i = 0; i < 5; i++) {
         HmCard a = s->b->own[i];
+        int walled;
         if (!monster(a) || (a.flags & HM_USED) || (used & (1u << i))) continue;
+        walled = wall_held(s->b, s->o, a);
         if (!targets) {
-            out[n++] = (Attack){i, -1, a.attack, 0, 0, a.attack * 4, 0};
+            /* A 0 ATK attack changes nothing and would tie any sequence. */
+            if (a.attack > 0)
+                out[n++] = (Attack){i, -1, a.attack, 0, 0, a.attack * 4 - exposed(s->b, a, dead), 0, walled};
             continue;
         }
         for (j = 0; j < 5; j++) {
             HmCard e = s->b->enemy[j];
-            Attack move = {i, j, 0, 0, 0, 0, 0};
+            Attack move = {i, j, 0, 0, 0, 0, 0, 0};
             int diff;
+            move.walled = walled;
             if (!e.id || (dead & (1u << j))) continue;
             if (e.id < 0) {
-                /* A declared risk policy, never a peek at the hidden card. */
-                if (!s->o->blind_risk || a.attack < 3000 - s->o->blind_risk * 20) continue;
+                /* A declared risk policy on what anyone can see, the card's
+                   position, never a peek at the hidden card. Either way the
+                   attacker is left in attack position (exposed). */
+                if (!s->o->blind_risk) continue;
                 move.uncertain = 1;
-                move.gain = 100 + s->o->blind_risk * 3;
+                if ((e.flags & HM_DEFENSE) && s->o->blind_defense) {
+                    /* A failed attack on a defender costs the difference in
+                       LP, not the attacker. The card is taken as the unseen
+                       1800 DEF, beaten as often as the ATK covers twice
+                       that, and worth an 1800 monster; a higher risk
+                       setting weighs that removal more. The attacker may be
+                       up to 1000 ATK below the attack-position threshold,
+                       so a lower setting still means fewer such attacks. */
+                    int odds = min(100, a.attack * 100 / (2 * HM_UNSEEN));
+                    if (a.attack < 2000 - s->o->blind_risk * 20) continue;
+                    move.gain = odds * (HM_UNSEEN + 400) / 100 * s->o->blind_risk / 50 -
+                        max(0, HM_UNSEEN - a.attack) - exposed(s->b, a, dead);
+                } else {
+                    if (a.attack < 3000 - s->o->blind_risk * 20) continue;
+                    move.gain = 100 + s->o->blind_risk * 3 - exposed(s->b, a, dead);
+                }
             } else {
                 diff = a.attack + Hm_StarBonus(a.star, e.star) -
-                    ((e.flags & HM_DEFENSE) ? e.defense : e.attack);
+                    ((e.flags & HM_DEFENSE) ? e.defense : e.attack) + attack_edge(s->b, a, j);
                 if (diff < 0 || (diff == 0 && ((e.flags & HM_DEFENSE) || !s->o->trades))) continue;
                 move.damage = (e.flags & HM_DEFENSE) ? 0 : diff;
                 move.removed = value(e) + 400;
-                move.lost = diff == 0 ? value(a) + 400 : 0;
+                move.lost = diff == 0 ? value(a) + 400 + emptied(s->b, i, dead, 1u << j) :
+                    exposed(s->b, a, dead | (1u << j));
                 move.gain = move.damage * 4 + move.removed - move.lost;
             }
             out[n++] = move;
@@ -131,7 +229,7 @@ static int attack_options(AttackSearch *s, unsigned used, unsigned dead, Attack 
 }
 
 static void attack_search(AttackSearch *s, unsigned used, unsigned dead,
-                          int damage, int score, int depth, Attack first)
+                          int damage, int score, int depth, Attack first, int walled)
 {
     Attack moves[25];
     int n, i;
@@ -142,12 +240,14 @@ static void attack_search(AttackSearch *s, unsigned used, unsigned dead,
     if (depth) n = min(n, 3);
     for (i = 0; i < n; i++) {
         Attack m = moves[i], root = depth ? first : m;
-        int next_damage = damage + m.damage;
+        int next_damage = damage + m.damage, wins = next_damage >= s->b->enemy_lp;
         int next_score = score + m.gain;
-        int ranked = next_score + (next_damage >= s->b->enemy_lp ? HM_WIN : 0);
-        if (ranked > s->best.score || (ranked == s->best.score && ranked > 0 &&
+        int ranked = next_score + (wins ? HM_WIN : 0);
+        /* A wall's attack counts only in a sequence that wins the duel. */
+        if ((wins || !(walled || m.walled)) && (ranked > s->best.score ||
+            (ranked == s->best.score && ranked > 0 &&
             s->best.selection[9] && s->b->own[root.a].attack <
-            s->b->own[s->best.selection[9]-1].attack)) {
+            s->b->own[s->best.selection[9]-1].attack))) {
             s->best.score = ranked;
             s->best.result = 2;
             s->best.selection[9] = (unsigned char)(root.a + 1);
@@ -155,7 +255,7 @@ static void attack_search(AttackSearch *s, unsigned used, unsigned dead,
         }
         if (!m.uncertain && depth < 4 && next_damage < s->b->enemy_lp)
             attack_search(s, used | (1u << m.a), dead | (m.t < 0 ? 0 : 1u << m.t),
-                          next_damage, next_score, depth + 1, root);
+                          next_damage, next_score, depth + 1, root, walled || m.walled);
     }
 }
 
@@ -163,19 +263,11 @@ static HmDecision attacks(const HmBoard *b, const HmOptions *o)
 {
     AttackSearch s = {b, o, {{0}, 0, 0, 0}, 0};
     Attack first = {0};
-    if (!b->pinned) attack_search(&s, 0, 0, 0, 0, 0, first);
+    if (!b->pinned) attack_search(&s, 0, 0, 0, 0, 0, first, 0);
     s.best.nodes = s.nodes;
     return s.best;
 }
 
-static int wall(int id)
-{
-    static const int ids[] = {72, 362, 366, 2, 40, 83, 88, 121, 156, 170,
-                              255, 274, 277, 369, 416, 418, 449, 468, 497, 518, 0};
-    int i;
-    for (i = 0; ids[i]; i++) if (ids[i] == id) return 1;
-    return 0;
-}
 static int stays(int id)
 {
     return id == 380 || id == 374 || id == 67 || id == 713 || id == 217 ||
@@ -201,34 +293,55 @@ static int removal_type(int effect)
     }
 }
 
-/* Returns utility and an own-field target (equips only). Unknown effects are
- * left set, never speculatively activated. The live game resolves all effects. */
+/* What the opponent's next turn threatens: each monster's loss in its safer
+ * stance (or the one it is held in after attacking), and, when every one
+ * falls, the direct attacks of the enemies left over after one each; past
+ * the AI's LP that is the duel. */
+static int guarded(const HmBoard *b)
+{
+    int i, j, loss = 0, mine = 0, falls = 1, n = 0, hit = 0, power[5];
+    if (b->enemy_pinned) return 0;
+    for (i = 0; i < 5; i++) if (monster(b->own[i])) {
+        HmCard c = b->own[i];
+        int up = safety(b, c, 0), down = safety(b, c, 1);
+        int held = (c.flags & HM_USED) ? ((c.flags & HM_DEFENSE) ? down : up) : min(up, down);
+        loss += held; mine++;
+        if (!held) falls = 0;
+    }
+    for (i = 0; i < 5; i++) if (b->enemy[i].id) {
+        int p = b->enemy[i].id < 0 ? HM_UNSEEN : b->enemy[i].attack;
+        for (j = n++; j && power[j-1] < p; j--) power[j] = power[j-1];
+        power[j] = p;
+    }
+    if (falls) for (i = mine; i < n; i++) hit += power[i];
+    return loss + hit + (hit > 0 && hit >= b->lp ? HM_WIN / 2 : 0);
+}
+
+/* Returns utility and an own-field target (equips only); *first is set when
+ * the value is a better attack sequence, so the card goes before the
+ * attacks. Unknown effects are left set, never speculatively activated. The
+ * live game resolves all effects. */
 static int spell(const HmBoard *b, const HmOptions *o, const HmRules *r,
-                 HmCard c, int *target)
+                 HmCard c, int *target, int *first)
 {
     int i, score = 0, id = c.effect, amount, type = removal_type(id);
-    *target = 0;
+    *target = 0; *first = 0;
     if (id >= 343 && id <= 347) {
         static const int burn[] = {50, 100, 200, 500, 1000};
         amount = burn[id - 343];
         /* Known reflection is actionable information, hidden traps are not. */
-        for (i = 0; i < 5; i++) if (b->enemy_back[i].effect == 687) return 0;
+        for (i = 0; i < 5; i++) if (b->enemy_back[i].id > 0 && b->enemy_back[i].effect == 687) return 0;
         return amount * 4 + (amount >= b->enemy_lp ? HM_WIN : 0);
     }
     if (id >= 338 && id <= 342) {
         static const int heal[] = {200, 500, 1000, 2000, 5000};
-        for (i = 0; i < 5; i++) if (b->enemy_back[i].effect == 688) return 0;
+        for (i = 0; i < 5; i++) if (b->enemy_back[i].id > 0 && b->enemy_back[i].effect == 688) return 0;
         amount = max(0, min(heal[id - 338], b->max_lp - b->lp));
         return amount * (b->lp < 2500 ? 3 : 1);
     }
     if (id == 672) return occupied(b->enemy_back) * 1600;
     if (id >= 330 && id <= 335) return max(0, terrain_delta(b, r, id - 329) * 2);
-    if (id == 348) {
-        if (b->enemy_pinned) return 0;
-        for (i = 0; i < 5; i++) if (b->enemy[i].id)
-            score += b->enemy[i].id < 0 ? 600 : b->enemy[i].attack / 2;
-        return score;
-    }
+    if (id == 348) return guarded(b); /* nothing threatened, nothing to stop */
     if (id == 350) {
         for (i = 0; i < 5; i++) if (b->enemy[i].id < 0) score += 500;
         return score;
@@ -252,9 +365,20 @@ static int spell(const HmBoard *b, const HmOptions *o, const HmRules *r,
         }
         return max(0, score);
     }
-    if (id == 349 || id == 669) {
-        for (i = 0; i < 5; i++) if (b->enemy[i].id) score += 700;
-        return score;
+    if (id == 349 || id == 669) { /* every visible enemy one level, or two, down */
+        HmBoard next = *b;
+        HmOptions cheap = *o;
+        int cut = id == 669 ? b->shadow_spell : b->spellbinding, before, after;
+        cheap.budget = min(128, o->budget);
+        for (i = 0; i < 5; i++) if (next.enemy[i].id > 0) {
+            int was = value(next.enemy[i]);
+            next.enemy[i].attack = clamp(next.enemy[i].attack - cut);
+            next.enemy[i].defense = clamp(next.enemy[i].defense - cut);
+            next.enemy[i].worth += was - value(next.enemy[i]);
+        }
+        before = attacks(b, &cheap).score; after = attacks(&next, &cheap).score;
+        *first = after > before;
+        return max(0, after - before) + guarded(b) - guarded(&next);
     }
     if (id == 320) { /* Stop Defense: only use when it improves our attack sequence. */
         HmBoard next = *b;
@@ -263,6 +387,7 @@ static int spell(const HmBoard *b, const HmOptions *o, const HmRules *r,
         cheap.budget = min(128, o->budget);
         for (i = 0; i < 5; i++) next.enemy[i].flags &= ~HM_DEFENSE;
         before = attacks(b, &cheap); after = attacks(&next, &cheap);
+        *first = after.score > before.score;
         return max(0, after.score - before.score);
     }
     if (c.type == 23) {
@@ -276,6 +401,7 @@ static int spell(const HmBoard *b, const HmOptions *o, const HmRules *r,
             gain = bonus + max(0, attacks(&next, &cheap).score - attacks(b, &cheap).score);
             if (gain > score) { score = gain; *target = i + 1; }
         }
+        *first = score > 0; /* the bonus helps any attack it comes before */
         return score;
     }
     if (c.type == 22 && r->ritual(c.id)) return 2000;
@@ -286,7 +412,7 @@ HmDecision Hm_PlanField(const HmBoard *b, const HmOptions *o, const HmRules *r,
                         const HmDecision *retail)
 {
     HmDecision best = {{0}, 0, 0, 0}, a;
-    int i, target, score;
+    int i, target, score, first, lead;
     if (retail && !o->attacks && !o->defense && !o->spells) return *retail;
     if (retail && retail->result == 2) {
         int slot = retail->selection[9];
@@ -294,13 +420,14 @@ HmDecision Hm_PlanField(const HmBoard *b, const HmOptions *o, const HmRules *r,
         if ((slot >= 6 && !o->spells) || (!is_attack && slot <= 5 && !o->defense)) return *retail;
         if (is_attack && !o->attacks) { best = *retail; best.score = 1; }
     }
-    if (!o->defense && !retail) for (i = 0; i < 5; i++)
-        if (b->own[i].id && !(b->own[i].flags & HM_USED) && wall(b->own[i].effect)) {
-            best.result = 2; best.selection[9] = i + 1; best.selection[11] = 1; return best;
-        }
     if (o->attacks) best = attacks(b, o);
+    lead = o->attacks ? best.score : 0;
     if (o->spells) for (i = 0; i < 5; i++) if (b->back[i].id && !(b->back[i].flags & HM_USED)) {
-        score = spell(b, o, r, b->back[i], &target);
+        score = spell(b, o, r, b->back[i], &target, &first);
+        /* A card that makes the attacks better is worth those attacks and
+           more: it is played before them, not after (an equip on a monster
+           that has already attacked adds no damage). */
+        if (first && lead > 0 && lead < HM_WIN) score += lead;
         if (score > best.score) {
             a = (HmDecision){{0}, 2, score, best.nodes};
             a.selection[9] = i + 6;
@@ -308,13 +435,31 @@ HmDecision Hm_PlanField(const HmBoard *b, const HmOptions *o, const HmRules *r,
             best = a;
         }
     }
+    /* Without situational defense the retail order holds: a back-row card
+       first, then its walls to defense before any attack (also when the
+       planner played no card where the script would have). */
+    if (!o->defense && !(best.result && best.selection[9] >= 6)) for (i = 0; i < 5; i++)
+        if (b->own[i].id && !(b->own[i].flags & HM_USED) && wall(b->own[i].effect)) {
+            a = (HmDecision){{0}, 2, 0, best.nodes};
+            a.selection[9] = i + 1; a.selection[11] = 1;
+            return a;
+        }
     if (best.result) return best;
-    if (retail && !o->defense) { best.result = 3; return best; }
+    /* With attack planning, no attack worth making leaves the retail
+       script's last rule: every unused monster to defense but the eight
+       that stay (below). Without it, the retail attacks that would come
+       first are unknown here, so the field phase ends. */
+    if (retail && !o->defense && !o->attacks) { best.result = 3; return best; }
     for (i = 0; i < 5; i++) if (b->own[i].id && !(b->own[i].flags & HM_USED)) {
+        HmCard c = b->own[i];
+        int down = safety(b, c, 1), up = safety(b, c, 0);
         best.result = 2;
         best.selection[9] = i + 1;
+        /* Equally safe (nothing visible can attack): the stronger stance,
+           since what comes down next turn is unknown and a monster in
+           defense still attacks (the game turns it first). */
         best.selection[11] = o->defense ?
-            safety(b, b->own[i], 1) < safety(b, b->own[i], 0) : !stays(b->own[i].effect);
+            down < up || (down == up && c.defense > c.attack) : !stays(c.effect);
         return best;
     }
     best.result = 3;
@@ -348,12 +493,12 @@ static void consider_monster(HandSearch *s, HmCard card, int count, int field)
     /* Field snapshots contain the selected star; output byte 7 is instead
      * an index into the card's original pair. Re-establish that pair. */
     card.star = identity.star; card.star2 = identity.star2;
-    choice = s->o->guardian ? Hm_ChooseStar(s->b, card, s->b->pinned) : 0;
+    choice = s->o->guardian ? Hm_ChooseStar(s->b, s->o, card, s->b->pinned) : 0;
     if (choice) card.star = card.star2;
     for (i = 0; i < 5; i++) if (s->b->enemy[i].id > 0 && !s->b->pinned) {
         HmCard e = s->b->enemy[i];
         int diff = card.attack + Hm_StarBonus(card.star, e.star) -
-            ((e.flags & HM_DEFENSE) ? e.defense : e.attack);
+            ((e.flags & HM_DEFENSE) ? e.defense : e.attack) + attack_edge(s->b, card, i);
         if (diff > 0) hit = max(hit, value(e) / 2 + ((e.flags & HM_DEFENSE) ? 0 : diff));
         if (!(e.flags & HM_DEFENSE) && diff >= s->b->enemy_lp) hit = HM_WIN;
     }
@@ -409,7 +554,7 @@ static void fusion_search(HandSearch *s, HmCard card, unsigned used, int count, 
 HmDecision Hm_PlanHand(const HmBoard *b, const HmOptions *o, const HmRules *r)
 {
     HandSearch s = {b, o, r, {{0}, 0, 0, 0}, 0, {0}};
-    int i, j, slot, target, score, immediate;
+    int i, j, slot, target, score, immediate, first;
     /* Score every single-card option before spending the bounded fusion budget. */
     for (i = 0; i < b->hand_count; i++) {
         HmCard c = b->hand[i];
@@ -426,7 +571,7 @@ HmDecision Hm_PlanHand(const HmBoard *b, const HmOptions *o, const HmRules *r)
             for (j = 0; j < 5; j++) if (!b->back[j].id) { slot = j + 6; break; }
             if (c.type == 22 && slot < 0) continue;
             target = 0;
-            score = o->spells ? spell(b, o, r, c, &target) : 0;
+            score = o->spells ? spell(b, o, r, c, &target, &first) : 0;
             /* Traps are reactive even when ai_effect gives them a useful
              * tactical analogue: set them for the duel's trigger logic,
              * never try to cast them as a Magic card. */
@@ -448,7 +593,7 @@ HmDecision Hm_PlanHand(const HmBoard *b, const HmOptions *o, const HmRules *r)
                     equipped.attack = clamp(equipped.attack + bonus);
                     equipped.defense = clamp(equipped.defense + bonus);
                     equipped.star = identity.star; equipped.star2 = identity.star2;
-                    s.best.selection[7] = Hm_ChooseStar(b, equipped, b->pinned);
+                    s.best.selection[7] = Hm_ChooseStar(b, o, equipped, b->pinned);
                 }
             }
         }

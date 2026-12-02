@@ -69,6 +69,40 @@ static int number(const char *text, int hex, uint32_t *out)
     return 0;
 }
 
+/* A signed decimal within +-100000 (a picture coordinate). */
+static int signed_number(const char *text, int *out)
+{
+    int negative = 0, value = 0;
+    if (!text) return -1;
+    if (*text == '-') {
+        negative = 1;
+        text++;
+    }
+    if (!*text) return -1;
+    for (; *text; text++) {
+        if (*text < '0' || *text > '9') return -1;
+        value = value * 10 + (*text - '0');
+        if (value > 100000) return -1;
+    }
+    *out = negative ? -value : value;
+    return 0;
+}
+
+/* peek's and poke's address: hex, or @NAME[+OFF], a game variable by its name
+ * (OFF hex); the game finds where NAME is in this build. */
+static int address_argument(char *text, ControlCommand *command)
+{
+    char *plus;
+    if (!text || text[0] != '@') return number(text, 1, &command->address);
+    command->symbol = text + 1;
+    plus = strchr(command->symbol, '+');
+    if (plus) {
+        *plus = '\0';
+        if (number(plus + 1, 1, &command->offset)) return -1;
+    }
+    return *command->symbol ? 0 : -1;
+}
+
 static int at_end(char **cursor)
 {
     return word(cursor) == NULL;
@@ -95,6 +129,31 @@ int ControlProtocol_Parse(char *line, ControlCommand *command, uint8_t *data, ch
         if (number(word(&cursor), 1, &value) || value > 0xFFFFu || !at_end(&cursor))
             return fail(error, error_size, "usage: pad P BITS (BITS is hex, up to ffff)");
         command->bits = (uint16_t)value;
+    } else if (!strcmp(name, "pointer")) {
+        const char *x = word(&cursor);
+        command->kind = CONTROL_POINTER;
+        if (x && !strcmp(x, "off")) {
+            command->pointer_off = 1;
+            if (!at_end(&cursor)) return fail(error, error_size, "usage: pointer off");
+            return 0;
+        }
+        if (signed_number(x, &command->pointer_x) || signed_number(word(&cursor), &command->pointer_y))
+            return fail(error, error_size, "usage: pointer X Y [BTN] | pointer off (X and Y are decimal)");
+        argument = word(&cursor);
+        if (argument && (number(argument, 1, &value) || value > 7u))
+            return fail(error, error_size, "usage: pointer X Y [BTN] (BTN is hex, up to 7)");
+        command->pointer_buttons = argument ? value : 0;
+        if (!at_end(&cursor)) return fail(error, error_size, "usage: pointer X Y [BTN]");
+    } else if (!strcmp(name, "key")) {
+        command->kind = CONTROL_KEY;
+        if (signed_number(word(&cursor), &command->pointer_x) || !at_end(&cursor) ||
+            !(command->pointer_x == 8 || command->pointer_x == 13 || command->pointer_x == 27 ||
+              (command->pointer_x >= 32 && command->pointer_x <= 126)))
+            return fail(error, error_size, "usage: key N (N is 8, 13, 27 or an ASCII code from 32 to 126, decimal)");
+    } else if (!strcmp(name, "wheel")) {
+        command->kind = CONTROL_WHEEL;
+        if (signed_number(word(&cursor), &command->pointer_x) || !at_end(&cursor))
+            return fail(error, error_size, "usage: wheel N (decimal, may be negative)");
     } else if (!strcmp(name, "shot") || !strcmp(name, "save") || !strcmp(name, "load")) {
         command->kind = name[0] == 's' ? (name[1] == 'h' ? CONTROL_SHOT : CONTROL_SAVE) : CONTROL_LOAD;
         command->path = rest(&cursor);
@@ -102,6 +161,15 @@ int ControlProtocol_Parse(char *line, ControlCommand *command, uint8_t *data, ch
             snprintf(error, error_size, "usage: %s PATH", name);
             return -1;
         }
+    } else if (!strcmp(name, "record")) {
+        command->kind = CONTROL_RECORD;
+        command->path = rest(&cursor);
+        if (!*command->path) return fail(error, error_size, "usage: record PATH | record stop");
+        if (!strcmp(command->path, "stop")) command->path = NULL;
+    } else if (!strcmp(name, "record_boot")) {
+        command->kind = CONTROL_RECORD_BOOT;
+        command->path = rest(&cursor);
+        if (!*command->path) return fail(error, error_size, "usage: record_boot PATH");
     } else if (!strcmp(name, "hash") || !strcmp(name, "info") || !strcmp(name, "quit")) {
         command->kind = name[0] == 'h' ? CONTROL_HASH : name[0] == 'i' ? CONTROL_INFO : CONTROL_QUIT;
         if (!at_end(&cursor)) {
@@ -122,14 +190,15 @@ int ControlProtocol_Parse(char *line, ControlCommand *command, uint8_t *data, ch
         }
     } else if (!strcmp(name, "peek")) {
         command->kind = CONTROL_PEEK;
-        if (number(word(&cursor), 1, &command->address) || number(word(&cursor), 0, &command->length) ||
+        if (address_argument(word(&cursor), command) || number(word(&cursor), 0, &command->length) ||
             !at_end(&cursor))
-            return fail(error, error_size, "usage: peek ADDR LEN (ADDR hex, LEN decimal)");
+            return fail(error, error_size, "usage: peek ADDR LEN (ADDR hex or @NAME[+OFF], LEN decimal)");
         if (command->length > CONTROL_DATA_MAX) return fail(error, error_size, "peek: at most 16384 bytes at once");
     } else if (!strcmp(name, "poke")) {
         size_t digits, i;
         command->kind = CONTROL_POKE;
-        if (number(word(&cursor), 1, &command->address)) return fail(error, error_size, "usage: poke ADDR HEX");
+        if (address_argument(word(&cursor), command))
+            return fail(error, error_size, "usage: poke ADDR HEX (ADDR hex or @NAME[+OFF])");
         argument = word(&cursor);
         if (!argument || !at_end(&cursor)) return fail(error, error_size, "usage: poke ADDR HEX");
         digits = strlen(argument);

@@ -16,12 +16,15 @@
  * so a data mod's patch of the same pool comes first and the edits here go
  * on top of it. */
 #include "tables.h"
+#include "fusion_table.h"
 #include "cards.h"
+#include "fields.h"
 #include "pc/free_duel/duelists.h"
 #include "pc/mods/mods.h"
 #include "pc/mods/json.h"
 #include "pc/debug/log.h"
 #include "pc/platform/paths.h"
+#include "pc/platform/loading.h"
 #include "pc/compat/fs.h"
 #include "game/card_constants.h"
 #include "game/duel_rank.h"
@@ -162,12 +165,6 @@ static const char *const pool_long_names[TABLES_POOL_COUNT] = {"deck", "sa-pow",
 #define POOL_TOTAL DUEL_DROP_WEIGHT_TOTAL
 #define DECK_POOL_MIN_CARDS ((DECK_SIZE + DECK_CARD_COPY_LIMIT - 1) / DECK_CARD_COPY_LIMIT)
 
-typedef struct {
-    unsigned short low, high;   /* the two cards, low <= high */
-    int result;                 /* 0: the fusion is forbidden */
-    unsigned order;             /* later rules win */
-} FusionRule;
-
 enum { TARGET_ANY, TARGET_TYPE, TARGET_CARD };
 typedef struct {
     unsigned short equip;
@@ -196,8 +193,6 @@ typedef struct {
     unsigned short *cards, *weights;
 } PoolEdit;
 
-static FusionRule *fusions;
-static int fusion_count, fusion_room;
 static unsigned char *removed_results;   /* by card id: no retail recipe makes it */
 static int removed_room;
 static int removed_all;                  /* {"remove": "all"}: no retail recipe makes anything */
@@ -231,9 +226,13 @@ static FixedDeck *fixed_decks;
 static int fixed_count, fixed_room;
 static long overflow_starchips;          /* per card the chest has no room for */
 static int chest_limit;                  /* copies the chest keeps; 0: the disc's 250 */
-#define TERRAINS 6                        /* DUEL_TERRAIN_COUNT: Forest to Yami, 1-6 */
-static short terrain_bonus[TERRAINS][CARD_TYPE_MAGIC];
-static unsigned char terrain_listed[TERRAINS][CARD_TYPE_MAGIC];
+#define TERRAINS FIELDS_MAX
+/* Retail types use the card record's five-bit field; custom monster types
+ * use cards.c's logical type bank.  A mod may provide a bonus for any
+ * declared monster type. */
+#define TABLE_TYPE_LIMIT 256
+static short terrain_bonus[TERRAINS][TABLE_TYPE_LIMIT];
+static unsigned char terrain_listed[TERRAINS][TABLE_TYPE_LIMIT];
 static long trap_threshold[DUEL_ATTACK_TRAP_COUNT];   /* House of Adhesive Tape to Widespread Ruin */
 static unsigned char trap_listed[DUEL_ATTACK_TRAP_COUNT];
 static const char *trap_from[DUEL_ATTACK_TRAP_COUNT];      /* the mod that set it */
@@ -265,7 +264,6 @@ static int is_edited(int duelist, int pool)
     return edited[(size_t)duelist * TABLES_POOL_COUNT + pool];
 }
 static unsigned order_counter;
-static int fusions_sorted;
 
 /* Grow an array by one; NULL when memory runs out. */
 static void *grow(void *array, int *room, int count, size_t size)
@@ -320,14 +318,7 @@ static int target(const char *mod, const char *where, const JsonValue *value, Eq
 
 static void add_fusion(int a, int b, int result)
 {
-    FusionRule *rule = grow(&fusions, &fusion_room, fusion_count, sizeof(*fusions));
-    if (!rule) return;
-    rule->low = (unsigned short)(a < b ? a : b);
-    rule->high = (unsigned short)(a < b ? b : a);
-    rule->result = result;
-    rule->order = ++order_counter;
-    fusion_count++;
-    fusions_sorted = 0;
+    FusionTable_Add(a, b, result, ++order_counter);
 }
 
 static int removes_all(const JsonValue *removed)
@@ -336,115 +327,113 @@ static int removes_all(const JsonValue *removed)
            Cards_Reference(removed) <= 0;
 }
 
+static void read_fusion(const char *mod, const JsonValue *rule, long i);
+
 static void read_fusions(const char *mod, const JsonValue *list)
 {
-    int i;
+    long i;
+    unsigned total;
     const JsonValue *rule;
-    char where[64];
     if (list && Json_TypeOf(list) != JSON_ARRAY) {
         Mods_Note(mod, "\"fusions\" is not an array");
         return;
     }
     /* One pass down the list: Json_Count and Json_At each walk it from the
      * start, which made a mod of every pair (261,003 rules, the editor's
-     * bulk fusions) take minutes to read. */
+     * bulk fusions) take minutes to read. One Json_Count is one walk, kept
+     * for the loading screen's bar. */
+    total = (unsigned)Json_Count(list);
     for (i = 0, rule = Json_At(list, 0); rule; i++, rule = Json_Next(rule)) {
-        const JsonValue *with = Json_Member(rule, "with");
-        const JsonValue *result = Json_Member(rule, "result");
-        const JsonValue *removed = Json_Member(rule, "remove");
-        int a, b, made = 0;
-        snprintf(where, sizeof(where), "fusions[%d]", i);
-        if (!Mods_EntryUsed(mod, rule, where)) continue;
-        if (removed) {
-            /* { "remove": card }: no recipe on the disc makes it any more;
-             * { "remove": "all" }: none makes anything (a card of that
-             * name first, as a type name for an equip's target). */
-            int id;
-            if (removes_all(removed)) {
-                removed_all = 1;
-                continue;
-            }
-            id = card(mod, where, removed);
-            if (!id) continue;
-            if (id >= removed_room) {
-                int room = gCard_nCount + 1 > id + 1 ? gCard_nCount + 1 : id + 1;
-                unsigned char *bigger = realloc(removed_results, (size_t)room);
-                if (!bigger) continue;
-                memset(bigger + removed_room, 0, (size_t)(room - removed_room));
-                removed_results = bigger;
-                removed_room = room;
-            }
-            removed_results[id] = 1;
-            continue;
-        }
-        if (Json_Count(with) != 2) {
-            Mods_Note(mod, "%s: \"with\" names two cards", where);
-            continue;
-        }
-        a = card(mod, where, Json_At(with, 0));
-        b = card(mod, where, Json_At(with, 1));
-        if (!a || !b) continue;
-        if (!result) {
-            Mods_Note(mod, "%s: \"result\" is a card, or null to forbid the fusion", where);
-            continue;
-        }
-        if (Json_TypeOf(result) != JSON_NULL && !(Json_TypeOf(result) == JSON_NUMBER && Json_Number(result, 0) == 0)) {
-            made = card(mod, where, result);
-            if (!made) continue;
-        }
-        add_fusion(a, b, made);
+        Loading_Step("Fusions", (unsigned)i, total);
+        read_fusion(mod, rule, i);
     }
 }
 
-static int by_pair(const void *left, const void *right)
+/* One entry of "fusions", from the manifest or from the file (Mods_EachFusion). */
+static void read_fusion(const char *mod, const JsonValue *rule, long i)
 {
-    const FusionRule *a = left, *b = right;
-    if (a->low != b->low) return a->low < b->low ? -1 : 1;
-    if (a->high != b->high) return a->high < b->high ? -1 : 1;
-    return a->order > b->order ? -1 : a->order < b->order;   /* the latest first */
+    char where[64];
+    const JsonValue *with = Json_Member(rule, "with");
+    const JsonValue *result = Json_Member(rule, "result");
+    const JsonValue *removed = Json_Member(rule, "remove");
+    int a, b, made = 0;
+    snprintf(where, sizeof(where), "fusions[%ld]", i);
+    if (!Mods_EntryUsed(mod, rule, where)) return;
+    if (removed) {
+        /* { "remove": card }: no recipe on the disc makes it any more;
+         * { "remove": "all" }: none makes anything (a card of that
+         * name first, as a type name for an equip's target). */
+        int id;
+        if (removes_all(removed)) {
+            removed_all = 1;
+            return;
+        }
+        id = card(mod, where, removed);
+        if (!id) return;
+        if (id >= removed_room) {
+            int room = gCard_nCount + 1 > id + 1 ? gCard_nCount + 1 : id + 1;
+            unsigned char *bigger = realloc(removed_results, (size_t)room);
+            if (!bigger) return;
+            memset(bigger + removed_room, 0, (size_t)(room - removed_room));
+            removed_results = bigger;
+            removed_room = room;
+        }
+        removed_results[id] = 1;
+        return;
+    }
+    if (Json_Count(with) != 2) {
+        Mods_Note(mod, "%s: \"with\" names two cards", where);
+        return;
+    }
+    a = card(mod, where, Json_At(with, 0));
+    b = card(mod, where, Json_At(with, 1));
+    if (!a || !b) return;
+    if (!result) {
+        Mods_Note(mod, "%s: \"result\" is a card, or null to forbid the fusion", where);
+        return;
+    }
+    if (Json_TypeOf(result) != JSON_NULL && !(Json_TypeOf(result) == JSON_NUMBER && Json_Number(result, 0) == 0)) {
+        made = card(mod, where, result);
+        if (!made) return;
+    }
+    add_fusion(a, b, made);
 }
 
-static const FusionRule *find_fusion(int a, int b)
+static int read_streamed_fusion(const JsonValue *rule, long index, void *mod)
 {
-    int low = 0, high = fusion_count;
-    FusionRule key;
-    key.low = (unsigned short)(a < b ? a : b);
-    key.high = (unsigned short)(a < b ? b : a);
-    while (low < high) {   /* the first rule for the pair: the latest */
-        int middle = (low + high) / 2;
-        const FusionRule *rule = &fusions[middle];
-        if (rule->low < key.low || (rule->low == key.low && rule->high < key.high)) low = middle + 1;
-        else high = middle;
-    }
-    if (low < fusion_count && fusions[low].low == key.low && fusions[low].high == key.high) return &fusions[low];
-    return NULL;
+    /* No total: the file is read an entry at a time, never counted. */
+    Loading_Step("Fusions", (unsigned)index, 0);
+    read_fusion(mod, rule, index);
+    return 1;
 }
 
 int Tables_Fusion(int a, int b, int *result)
 {
-    const FusionRule *rule;
-    int base_a, base_b;
-    if (!fusion_count || !Cards_Valid(a) || !Cards_Valid(b)) return 0;
-    if (!fusions_sorted) {
-        qsort(fusions, (size_t)fusion_count, sizeof(*fusions), by_pair);
-        fusions_sorted = 1;
-    }
-    rule = find_fusion(a, b);
+    int base_a, base_b, found;
+    unsigned order;
+    if (!FusionTable_Count() || !Cards_Valid(a) || !Cards_Valid(b)) return 0;
+    found = FusionTable_Find(a, b, result, &order);
     base_a = Cards_BaseId(a);
     base_b = Cards_BaseId(b);
     /* A copy fuses as its base, as it does in the disc's table; a rule
      * naming a copy itself is surer, so one that names both cards as they
      * are comes first, then one that names one of them (a copy with its
      * partner's base; of two such, the later), then the bases' own. */
-    if (!rule) {
-        const FusionRule *one = base_b != b ? find_fusion(a, base_b) : NULL;
-        const FusionRule *other = base_a != a ? find_fusion(base_a, b) : NULL;
-        rule = one && (!other || one->order > other->order) ? one : other;
+    if (!found) {
+        int one_result = 0, other_result = 0;
+        unsigned one_order = 0, other_order = 0;
+        int one = base_b != b && FusionTable_Find(a, base_b, &one_result, &one_order);
+        int other = base_a != a && FusionTable_Find(base_a, b, &other_result, &other_order);
+        if (one && (!other || one_order > other_order)) {
+            *result = one_result;
+            found = 1;
+        } else if (other) {
+            *result = other_result;
+            found = 1;
+        }
     }
-    if (!rule && base_a != a && base_b != b) rule = find_fusion(base_a, base_b);
-    if (!rule) return 0;
-    *result = rule->result;
-    return 1;
+    if (!found && base_a != a && base_b != b) found = FusionTable_Find(base_a, base_b, result, &order);
+    return found;
 }
 
 int Tables_FilterFusion(int result)
@@ -537,12 +526,12 @@ static void read_equip_bonus(const char *mod, int index, int equip, const JsonVa
         const char *name = Json_Name(member);
         int type = Cards_TypeNamed(name), attribute = Cards_AttributeNamed(name);
         snprintf(where, sizeof(where), "equips[%d].bonus_if \"%s\"", index, name);
-        if ((type < 0 || type >= CARD_TYPE_MAGIC) && attribute < 0) {
+        if ((type < 0 || !Cards_IsMonsterType(type)) && attribute < 0) {
             Mods_Note(mod, "%s: not a monster type or an attribute", where);
             continue;
         }
         if (!bonus_points(mod, where, member, &points)) continue;
-        if (type >= 0 && type < CARD_TYPE_MAGIC)
+        if (type >= 0 && Cards_IsMonsterType(type))
             add_bonus(equip, BONUS_TYPE, type, BONUS_ATTACK | BONUS_DEFENSE, points, points, order, (unsigned)j + 1);
         else
             add_bonus(equip, BONUS_ATTRIBUTE, attribute, BONUS_ATTACK | BONUS_DEFENSE, points, points, order,
@@ -562,16 +551,18 @@ static void read_equip_default(const char *mod, const JsonValue *value)
 
 static void read_equips(const char *mod, const JsonValue *list)
 {
-    int i, j, pass;
+    int i, j, pass, total;
     char where[80];
     if (list && Json_TypeOf(list) != JSON_ARRAY) {
         Mods_Note(mod, "\"equips\" is not an array");
         return;
     }
-    for (i = 0; i < Json_Count(list); i++) {
+    total = Json_Count(list);
+    for (i = 0; i < total; i++) {
         const JsonValue *entry = Json_At(list, i);
         unsigned order = ++order_counter;
         int equip;
+        Loading_Step("Equips", (unsigned)i, (unsigned)total);
         snprintf(where, sizeof(where), "equips[%d]", i);
         if (!Mods_EntryUsed(mod, entry, where)) continue;
         equip = card(mod, where, Json_Member(entry, "card"));
@@ -704,7 +695,7 @@ static int ritual_requirement(const char *mod, const char *where, const JsonValu
     v = Json_Member(value, "type");
     if (v) {
         if (Json_TypeOf(v) != JSON_STRING || (type = Cards_TypeNamed(Json_String(v, ""))) < 0 ||
-            type >= CARD_TYPE_MAGIC) {
+            !Cards_IsMonsterType(type)) {
             Mods_Note(mod, "%s: ritual tribute \"type\" is a monster type", where);
             return 0;
         }
@@ -1329,6 +1320,7 @@ static void read_pool_folder(const char *mod, const char *directory, int decks)
         const JsonValue *root;
         char identity[192];
         int duelist;
+        Loading_Step(decks ? "Duelist decks" : "Duelist drops", (unsigned)i, (unsigned)count);
         /* The file's name is the id the mod's own duelists/<id>.json gave it,
          * so the four folders are keyed alike; failing that, a name as any
          * other entry names an opponent, which is how a stock duelist or
@@ -1523,22 +1515,10 @@ const unsigned short *Tables_Pool(int pool, const unsigned short *retail)
 
 /* The terrains by gDuel_bTerrain's value, 1-6, as the field cards name them,
  * and the English words for the last three. */
-static const char *const terrain_names[TERRAINS][2] = {
-    {"Forest", NULL}, {"Wasteland", NULL}, {"Mountain", NULL}, {"Sogen", "Meadow"}, {"Umi", "Sea"}, {"Yami", "Dark"}};
-
-static int terrain_named(const char *text)
+int Tables_TerrainNamed(const char *text)
 {
-    int terrain;
-    if (strspn(text, "0123456789") == strlen(text) && *text) {
-        terrain = atoi(text);
-        return terrain >= 1 && terrain <= TERRAINS ? terrain : -1;
-    }
-    for (terrain = 0; terrain < TERRAINS; terrain++) {
-        if (same_letters(text, terrain_names[terrain][0]) ||
-            (terrain_names[terrain][1] && same_letters(text, terrain_names[terrain][1])))
-            return terrain + 1;
-    }
-    return -1;
+    Fields_Build();
+    return Fields_Find(text);
 }
 
 /* "terrain_bonus": { terrain: { type: points }, "replace": true }. A listed
@@ -1550,7 +1530,7 @@ static void read_terrain_bonus(const char *mod, const JsonValue *table)
     char where[128];
     if (!table) return;
     if (Json_TypeOf(table) != JSON_OBJECT) {
-        Mods_Note(mod, "\"terrain_bonus\" is an object of terrains (Forest, Wasteland, Mountain, Sogen, Umi, Yami)");
+        Mods_Note(mod, "\"terrain_bonus\" is an object of fields");
         return;
     }
     if (Json_Bool(Json_Member(table, "replace"), 0)) {
@@ -1563,9 +1543,9 @@ static void read_terrain_bonus(const char *mod, const JsonValue *table)
         int terrain;
         if (!strcmp(name, "replace")) continue;
         snprintf(where, sizeof(where), "terrain_bonus \"%s\"", name);
-        terrain = terrain_named(name);
+        terrain = Tables_TerrainNamed(name);
         if (terrain < 0) {
-            Mods_Note(mod, "%s: the terrains are Forest, Wasteland, Mountain, Sogen, Umi and Yami", where);
+            Mods_Note(mod, "%s: name a declared field", where);
             continue;
         }
         if (Json_TypeOf(entry) != JSON_OBJECT) {
@@ -1576,7 +1556,7 @@ static void read_terrain_bonus(const char *mod, const JsonValue *table)
             const JsonValue *member = Json_At(entry, j);
             int type = Cards_TypeNamed(Json_Name(member));
             long points = Json_Number(member, 0);
-            if (type < 0 || type >= CARD_TYPE_MAGIC) {
+            if (type < 0 || !Cards_IsMonsterType(type)) {
                 Mods_Note(mod, "%s \"%s\": not a monster type", where, Json_Name(member));
                 continue;
             }
@@ -1595,7 +1575,7 @@ static void read_terrain_bonus(const char *mod, const JsonValue *table)
 
 int Tables_TerrainBonus(int terrain, int type, int *bonus)
 {
-    if (terrain < 1 || terrain > TERRAINS || type < 0 || type >= CARD_TYPE_MAGIC) return 0;
+    if (terrain < 1 || terrain > TERRAINS || !Fields_Declared(terrain) || type < 0 || type >= TABLE_TYPE_LIMIT || !Cards_IsMonsterType(type)) return 0;
     if (!terrain_listed[terrain - 1][type]) return 0;
     *bonus = terrain_bonus[terrain - 1][type];
     return 1;
@@ -1878,9 +1858,13 @@ static void read_life_points(const char *mod, const JsonValue *value)
  *     "spellbinding_circle": n, "shadow_spell": n,
  *     "rank_score": {"start": n, "exodia": n, "deck_out": n},
  *     "starchip_prize": {"S": n, "A": n, "B": n, "C": n, "D": n},
- *     "new_game_starchips": n
+ *     "new_game_starchips": n,
+ *     "card_drops": n
  *
- * Each key's latest mod wins. A section is the key, a "." and the member. */
+ * Each key's latest mod wins. A section is the key, a "." and the member.
+ * "card_drops" locks the cards a won duel deals over the player's Game >
+ * Card drops (drops.c); its retail 0 is "no mod says", and a later mod's
+ * other number is noted beside the earlier mod, which no longer decides. */
 
 static const struct {
     const char *key;
@@ -1901,9 +1885,11 @@ static const struct {
     {"starchip_prize.A", 4, 0, TABLES_VALUE_PRIZE_MAX, "a win gives"},
     {"starchip_prize.S", 5, 0, TABLES_VALUE_PRIZE_MAX, "a win gives"},
     {"new_game_starchips", 0, 0, TABLES_LIMIT_STARCHIPS_MAX, "the game shows (eight digits)"},
+    {"card_drops", 0, 1, TABLES_VALUE_CARD_DROPS_MAX, NULL},
 };
 static long value_set[TABLES_VALUE_COUNT];
 static unsigned char value_given[TABLES_VALUE_COUNT];
+static char card_drops_by[64];      /* the mod whose "card_drops" decides */
 
 static void read_values(const char *mod, const JsonValue *limits)
 {
@@ -1950,10 +1936,26 @@ static void read_values(const char *mod, const JsonValue *limits)
         }
         if (limit_number(mod, where, value, value_keys[i].low, value_keys[i].high,
                          value_keys[i].storage ? value_keys[i].storage : "", &n)) {
+            if (i == TABLES_VALUE_CARD_DROPS) {
+                /* Two mods that lock the drops differently: the one applied
+                 * later decides, and the earlier one says so in the Mods
+                 * window. */
+                if (value_given[i] && value_set[i] != n && strcmp(card_drops_by, mod))
+                    Mods_Note(card_drops_by, "limits: \"card_drops\" %ld is not used: %s, applied later, "
+                              "locks it at %ld", value_set[i], mod, n);
+                snprintf(card_drops_by, sizeof(card_drops_by), "%s", mod);
+            }
             value_set[i] = n;
             value_given[i] = 1;
         }
     }
+}
+
+int Tables_CardDropsLock(const char **mod)
+{
+    int locked = value_given[TABLES_VALUE_CARD_DROPS] ? (int)value_set[TABLES_VALUE_CARD_DROPS] : 0;
+    if (mod) *mod = locked ? card_drops_by : NULL;
+    return locked;
 }
 
 long Tables_Value(int which, long retail)
@@ -1993,14 +1995,15 @@ static void read_limits(const char *mod, const JsonValue *limits)
         static const char *const keys[] = {"stats", "attack", "defense", "life_points", "two_player", "starchips",
                                             "chest", "free_duel_record", "two_player_record", "deck_copies",
                                             "swords_turns", "crush_card", "spellbinding_circle", "shadow_spell",
-                                            "rank_score", "starchip_prize", "new_game_starchips"};
+                                            "rank_score", "starchip_prize", "new_game_starchips", "card_drops"};
         const char *name = Json_Name(Json_At(limits, i));
         size_t k;
         for (k = 0; k < sizeof(keys) / sizeof(keys[0]) && strcmp(name, keys[k]); k++) {}
         if (k == sizeof(keys) / sizeof(keys[0]))
             Mods_Note(mod, "limits: no limit \"%s\" (stats, attack, defense, life_points, two_player, starchips, chest, "
                       "free_duel_record, two_player_record, deck_copies, swords_turns, crush_card, "
-                      "spellbinding_circle, shadow_spell, rank_score, starchip_prize, new_game_starchips)", name);
+                      "spellbinding_circle, shadow_spell, rank_score, starchip_prize, new_game_starchips, card_drops)",
+                      name);
     }
 #define STAT_STORAGE "the game keeps (a 16-bit number; more would mean widening every card record)"
     if (limit_number(mod, "\"stats\"", Json_Member(limits, "stats"), 0, TABLES_LIMIT_STAT_MAX, STAT_STORAGE, &n))
@@ -2379,14 +2382,24 @@ static void forget_pools(void)
 
 void Tables_AddFrom(const char *mod, const char *directory, const JsonValue *manifest)
 {
+    Fields_Build();
     forget_pools();
     pool_directory = directory;
+    Loading_Step("Fusions and equips", 0, 0);
     read_fusions(mod, Json_Member(manifest, "fusions"));
+    {
+        char why[128];
+        if (Mods_EachFusion(mod, read_streamed_fusion, (void *)mod, why, sizeof(why)) < 0)
+            Mods_Note(mod, "\"fusions\": %s", why);
+    }
     read_equips(mod, Json_Member(manifest, "equips"));
     read_equip_default(mod, Json_Member(manifest, "equip_bonus_default"));
+    Loading_Step("Rituals", 0, 0);
     read_rituals(mod, Json_Member(manifest, "rituals"));
+    Loading_Step("Drops and decks", 0, 0);
     read_pools(mod, Json_Member(manifest, "drops"), 0);
     read_pools(mod, Json_Member(manifest, "decks"), 1);
+    Loading_Step("Limits and passwords", 0, 0);
     read_chest_overflow(mod, Json_Member(manifest, "chest_overflow"));
     read_terrain_bonus(mod, Json_Member(manifest, "terrain_bonus"));
     read_trap_thresholds(mod, Json_Member(manifest, "trap_thresholds"));
@@ -2417,7 +2430,8 @@ void Tables_Clear(void)
             free(edits[i].weights);
         }
     }
-    fusion_count = equip_count = ritual_count = edit_count = fixed_count = bonus_count = 0;
+    FusionTable_Clear();
+    equip_count = ritual_count = edit_count = fixed_count = bonus_count = 0;
     overflow_starchips = chest_limit = 0;
     memset(shop_set, 0, sizeof(shop_set));
     memset(shop_from, 0, sizeof(shop_from));
@@ -2430,6 +2444,7 @@ void Tables_Clear(void)
     limit_life_max = limit_record = limit_two_player_record = duelist_life_count = 0;
     limit_starchips = -1;
     memset(value_given, 0, sizeof(value_given));
+    card_drops_by[0] = '\0';
     memset(terrain_bonus, 0, sizeof(terrain_bonus));
     memset(terrain_listed, 0, sizeof(terrain_listed));
     memset(trap_listed, 0, sizeof(trap_listed));
@@ -2457,9 +2472,9 @@ void Tables_Build(void)
         read_pool_folder("user", Paths_UserDir(), 0);
         read_pool_folder("user", Paths_UserDir(), 1);
     }
-    if (fusion_count || equip_count || bonus_count || equip_default_set || ritual_count || edit_count || fixed_count || overflow_starchips || chest_limit)
+    if (FusionTable_Count() || equip_count || bonus_count || equip_default_set || ritual_count || edit_count || fixed_count || overflow_starchips || chest_limit)
         LOG(LOG_MODS, "tables: %d fusion rules, %d equip rules, %d equip bonuses, %d rituals, %d pool edits, "
-            "%d fixed decks, a chest of %d with %ld starchips a card past it", fusion_count, equip_count,
+            "%d fixed decks, a chest of %d with %ld starchips a card past it", FusionTable_Count(), equip_count,
             bonus_count, ritual_count, edit_count, fixed_count, Tables_ChestLimit(), overflow_starchips);
     if (removed_all) LOG(LOG_MODS, "tables: every disc fusion removed");
     if (shop_count) LOG(LOG_MODS, "tables: %d Password screen entries", shop_count);
@@ -2477,4 +2492,6 @@ void Tables_Build(void)
         for (i = 0; i < TABLES_VALUE_COUNT; i++)
             if (value_given[i]) LOG(LOG_MODS, "tables: value %s %ld", value_keys[i].key, value_set[i]);
     }
+    /* Before any duel asks: sorting millions of rules takes seconds. */
+    FusionTable_Seal();
 }

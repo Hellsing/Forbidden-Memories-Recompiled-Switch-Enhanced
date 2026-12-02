@@ -25,8 +25,8 @@ with Game() as game:                    # its own settings, user folder and log;
 ```
 
 `step(n)`, `press("cross")`, `press_until(predicate, keys)`, `wait_until(predicate)`,
-`peek`/`poke`/`u8` (addresses or names from `config/pc/guest_addresses.txt`) are
-the primitives under it. Replays: `python3 tools/pc/replay.py run` before a PR.
+`peek`/`poke`/`u8` (addresses, or the names of game variables: the game itself
+says where a name is, see "Symbols" below) are the primitives under it. Replays: `python3 tools/pc/replay.py run` before a PR.
 
 Gotchas:
 - One client at a time; another is answered `err busy`. A client that leaves
@@ -63,9 +63,23 @@ Gotchas:
 
 `MEMORIES_DETERMINISTIC=1` alone gives the virtual clock, headless or
 windowed, with no frame dump needed and no exit. Proven by the smoke hashes
-staying the same and by two runs giving identical frame hashes. Stepping the
-mixer by virtual time is a separate change; until then, RAM comparisons mask
-`g_SDValue` and the spu, libspu, bss and data chunks.
+staying the same and by two runs giving identical frame hashes. With no
+audio device (`MEMORIES_NO_AUDIO=1`, `MEMORIES_DUMP_AUDIO=path`, headless,
+no window, or none opens) the switch also mixes the SPU on the game thread
+by virtual time, 44.1 frames for each 1 ms step, instead of on a thread
+paced by the host's clock, so the sound driver's memory (`g_SDValue` and
+its secondary state, 0x801E0000 to about 0x801E1B50) is the same in two
+lockstep runs too, as are the spu and libspu chunks of a state saved at the
+same VBlank. Before, that driver memory differed in every run, which is why
+replay.py's RAM comparisons once masked it; with the dead game stack
+scrubbed as well, they mask nothing: every byte of RAM and scratchpad is
+compared. Headless or `MEMORIES_NO_AUDIO=1` is the deterministic path: a
+run with a device keeps the device-paced mixer, and so does a
+windowed run with `SDL_AUDIODRIVER=dummy` (SDL's dummy device opens) or a
+windowed `yfm_control.py` game, which sets `MEMORIES_DETERMINISTIC` but
+not `MEMORIES_NO_AUDIO`: their driver memory still differs from run to
+run. The old combination (no `MEMORIES_DETERMINISTIC`) keeps the mixer
+thread as well, and Android keeps it in every case.
 
 **Landed** (`platform_common.c`, `virtual_clock()`). The old combination
 (HEADLESS or DETERMINISTIC, with DUMP_FRAME and SPEED=-1) still selects it,
@@ -95,11 +109,16 @@ build with the old combination; the eight smoke cases unchanged.
 | `pad P BITS` | hold pad P's active-high bits from now on, read at each VBlank |
 | `shot PATH` | write the presented picture as PNG, and keep running |
 | `hash` | the VRAM hash of the last presented frame |
-| `peek ADDR LEN` / `poke ADDR HEX` | guest memory |
+| `peek ADDR LEN` / `poke ADDR HEX` | guest memory; ADDR may be `@NAME[+OFF]`, a game variable by name (see below) |
 | `save PATH` / `load PATH` | a save state |
 | `info` | frame, VBlank, mode, build id |
+| `wheel N` | turn the mouse wheel N notches (decimal, signed, positive away from the player), once, for `host->wheel` |
+| `key N` | type a key for `host->text_key`, once: N the decimal ASCII code (32 to 126), 8 Backspace, 13 Enter or 27 Escape |
+| `pointer X Y [BTN]` / `pointer off` | put the mouse at picture coordinates (decimal, 320x240; widescreen x -53 to 372) holding BTN (hex: 1 left, 2 right, 4 middle) for `host->pointer`, until `pointer off` or the client leaves; the real mouse is ignored meanwhile. It makes no pad bits, so a mod that reads it drives itself |
 | `quit` | exit |
 | `jump TARGET [OPPONENT [DECK]]` | another screen, as Debug > Jump to goes there (step 6; added with it) |
+| `record PATH` / `record stop` | a player's recording from here, as Game > Record replay makes one (notes/replays.md): PATH a `.yfmreplay`, or a plain recording with its start state beside it; the `ok` comes at the next point, after the start state is loaded |
+| `record_boot PATH` | Game > Record replay from boot...: the game restarts and records PATH (a `.yfmreplay`, with no start state) from its first frame; the `ok` comes before the restart (a restart that works never returns, so no reply can wait for it): when it fails the request is taken back and the connection is closed, so the client sees EOF as it does after a working restart, and tells them apart by connecting again (only a game that did not restart answers); no client follows the new game (a restart drops `MEMORIES_CONTROL`), and the game, with the environment it had, ends the recording when it exits; refused while a recording or a play runs |
 
 **Landed** (`src/pc/debug/control.c`, `control_net.c`, `control_protocol.c`;
 `tools/pc/yfm_control.py` is the client, section 5):
@@ -126,10 +145,26 @@ build with the old combination; the eight smoke cases unchanged.
   port is the game's alone (`SO_EXCLUSIVEADDRUSE`). A restart (the language
   change's, the credits') drops `MEMORIES_CONTROL` from the new game's
   environment (`MEMORIES_RESTART_ENV` may set it again): no client follows.
-  Replies use nonblocking writes with a one-second deadline. While a client
-  is slow to read, the game continues servicing its window; a timeout or a
-  window-close request ends the send and drops the client. Its queued
-  commands and held pads are discarded, and another client can connect.
+  Replies use nonblocking writes with a one-second deadline, which is the
+  client's: it runs only while the socket is full and the client takes not
+  one byte, from the first write that would block, and it is read only
+  after another write was tried. Time the game itself is held (its window's
+  pump, a loaded machine not scheduling it) never counts against a client
+  that reads. (It used to run from the start of every reply, the pump
+  before the first write included: in menus runs through `goto duel` with
+  a window, on Windows and with no build running, the window's event pump
+  now and then held the game 1.4 to 2.8 s, SDL taking over a second over a
+  desktop-mode change. That dropped 5 runs of 20 before a byte of their
+  reply, a 3- to 25-byte `ok`, was written; the client saw "the game closed
+  the channel" with the game still running. A reply that fits the socket
+  now goes out without a pump, and the picture, frames and hashes of those
+  runs are unchanged.) While a client is slow to read, the game continues
+  servicing its window; a timeout (logged: "the client took none of a reply
+  for a second") or a window-close request ends the send and drops the
+  client. Its queued commands and held pads are discarded, and another
+  client can connect. `yfm_control.py`'s
+  `ControlError` for a closed channel says whether the game still runs and
+  ends with the log's last lines, where such a drop is named.
 - **The first client:** the game waits at its first `VSync(0)` for
   `MEMORIES_CONTROL_WAIT` seconds (10 unset; a negative number as long as it
   takes, which `yfm_control.py` sets, its game being its own; 0 not at
@@ -164,6 +199,61 @@ build with the old combination; the eight smoke cases unchanged.
   deterministic run, and a 3 s wait between two steps changes nothing.
   `MEMORIES_CLOCK=interrupt` keeps its timer running while the client holds
   the game (logged); lockstep needs the default cooperative clock.
+- **While the game is paused** (rate 0: a player's pause, the end of a
+  windowed play): the game waits inside a frame, not at a `Control_Point`,
+  and used to answer no one for as long as the pause lasted. Now its wait
+  calls `serve_paused` (`Platform_OnPaused`), which takes a client (as
+  `Control_Point` does) and answers, in order, `info`, `step 0`, `peek`,
+  `quit` and a line that does not parse: they read the game or ask it to
+  close, and run no clock, VBlank or guest code. Everything else (`pad`,
+  `pointer`, `wheel`, `key`, `step N`, `poke`, `jump`, `load`, `save`,
+  `shot`, `hash`, `record`...) waits queued until the game runs again, and
+  the first of them holds back the ones behind it, so replies stay in the
+  commands' order; a client attached before the pause, with a step in
+  flight, is answered `quit` only, and that ends the step: the step's
+  reply comes first, as `err the game quit before that command finished`,
+  then the quit's `ok` (one reply per command, in order); a line over the
+  size limit behind that step is a command too, its `err line too long`
+  goes out after the step's reply and before the quit's `ok`. While a command
+  waits, what the client sends goes on being read (unparsed, into the line
+  buffer, served when the game runs), so a client that closes is dropped at
+  once and the next one is taken, whatever it had sent behind the waiting
+  command; only a full buffer falls back to peeking one byte. The pause is
+  the player's until the next `Control_Point`: attaching does not end it and
+  a frame step ends the wait for one VBlank as it does without a client; what
+  waited is served at that `Control_Point`, in order. The player's pause
+  wins there too: at rate 0 on the real clock a client's `step N` taken at
+  that point still needs N VBlanks and the pause brings none, so it waits
+  until the player ends the pause (or is answered with an err on a quit).
+  Checked headless on the real clock (`MEMORIES_CRASH_TEST=pause@60`, CTest
+  `pc_control_paused`); the window's pause loop in `pace()` runs the same
+  function and is not run by that test.
+- **A pause where the game polls:** a game that polls `VSync(-1)` or
+  `VSync(1)` instead of waiting for a VBlank (the intro movie's wait for
+  sectors; `MEMORIES_CRASH_TEST=pause@600` headless) never reached the hook
+  on the real clock: `Platform_PollTime` only ran the clock. Paused there it
+  answered no one, a `quit` included (`vsync` returns early for
+  `VSync(-1)`, before its exit), spun the game's thread at full speed (about
+  two cores' CPU time measured over 3 s) and, in a window, pumped no events
+  (only the waits and a present reach `Platform_PumpEvents`, none of which a
+  polling loop runs): a player's pause during the movie left the window
+  unresponsive too, by the code; no window run has checked it. At rate 0 the poll is now one more pass of the
+  pause's wait: after its `service()` (which takes a frame step's VBlank, so
+  stepping works as before), it pumps the window's events, serves the hook
+  and naps 0.5 ms (not while a step is waiting), and `VSync(-1)` ends in
+  `LibEtc_ExitIfQuit` at rate 0 as `VSync(1)` does. Other rates are
+  untouched (the clock, the VBlank count and determinism are those of a
+  game that is not paused); the virtual clock's polls already reach
+  `pace()` and its loop, so they are not served twice; a poll inside the
+  game's own interrupt code is not served. Checked by `pause@600` in
+  `pc_control_paused`.
+- **A quit while the game waits outside `VSync(0)`:** the wait ends at once and
+  brings no VBlank, so a loop that waits for the count to move spun at full
+  speed and never reached `VSync`'s exit (`VSync(n)`, `MemCardSync`,
+  `Graphics_SyncFrame`; it came with closing the window too). They now end
+  through `LibEtc_ExitIfQuit`, the shutdown `VSync` always did (timers, then
+  the mods' hooks). Checked by `MEMORIES_CRASH_TEST=pausewait@60` (CTest
+  `pc_control_paused` too).
 - **Cost:** with `MEMORIES_CONTROL` unset, `Control_Point` returns at its
   first test and the pads it adds are 0. The eight smoke cases pass, and
   7000 frame hashes of a run without it equal the origin/master build's.
@@ -174,7 +264,10 @@ build with the old combination; the eight smoke cases unchanged.
     the game, with the keyboard's and the controllers' and like
     `MEMORIES_INPUT`'s: the mods' `INPUT` hooks see them, the deck slot
     screen holds them back with the rest, and View > Japanese buttons does
-    not exchange them. Pad 2 counts as connected once set.
+    not exchange them. Pad 2 counts as connected once set. While a replay is
+    recorded or played, the deck slot list the game opens answers these pads
+    too (the bits the `I` lines hold, `Recorder_DeckScreenPad`); outside
+    one it reads the keyboard and the controllers only.
   - `shot PATH`: `Memories_DumpFrame`'s picture (widescreen and the scaled
     picture as it dumps them) as PNG, or as PPM for a `.ppm` path.
   - `hash`: FNV-1a of VRAM, the hash `MEMORIES_FRAME_HASHES` writes. Taken
@@ -185,6 +278,26 @@ build with the old combination; the eight smoke cases unchanged.
     the scratchpad is `1F800000`-`1F8003FF`; anything else, or a range past
     an end, is refused. A poke into RAM tells the module registry
     (`Memories_GuestWritten`).
+  - `@NAME[+OFF]` in place of ADDR (OFF hex) is the game variable NAME
+    wherever this process keeps it, found in the build's own
+    `symbols/<build id>.vars.txt` (below). It is for the variables the game
+    units define, the small data (`.sdata`, `.sbss`: `gGraphics_sViewportX`)
+    among them: those are in the executable's `game_data`/`game_bss`, not at
+    the retail address of `config/pc/guest_addresses.txt`, which only a
+    *pinned* global (one the units leave undefined) has; so are the modules'
+    that have `ovl_*` sections of their own (which ones, and which keep
+    their variables in `game_data`, is whatever the target's link says; the
+    Win32 build has free_duel, overworld and password:
+    `gCampaignMap_Location`, `gPassword_ModuleState`) and those native code
+    defines (`gRand_dwSeed`). A constant in read-only data (`D_80180004`) can
+    be read, and a poke into it is `err ... is read-only`, since the write
+    would fault the game. A pinned name answers `err NAME is pinned at retail
+    address ADDR`: the client then peeks and pokes ADDR. The range is the
+    variable's own: a peek or poke past its end is `err` (never the next
+    variable), a name the build neither defines nor pins is `err no variable
+    NAME in this build`, a build without a variable table `err no variable
+    table`. A recording keeps the line with the name, so a replay finds the
+    variable in any build.
   - `save PATH`; `load PATH` resumes the state and answers at the next stop,
     one frame into it (`ok frame F vblank V`), or `err` with the reason
     (no notice on screen). The frame count is the run's own and is not in a
@@ -193,9 +306,13 @@ build with the old combination; the eight smoke cases unchanged.
     carry the random seed (chunk `rng`, which this check found missing), a
     pack bought from a state twice, loaded in place, deals the same cards.
     A state saved during the opening movie did not resume pixel-exact.
-  - `info`: `ok frame F vblank V mode M build B jumps J clock C` (M the raw
+  - `info`: `ok frame F vblank V mode M build B jumps J clock C replay R` (M the raw
     mode byte `D_8009B26C`, B the build id in hex, J the jumps taken so far,
-    step 6, and C `virtual` or `real`, the clock running).
+    step 6, C `virtual` or `real`, the clock running, and R, last, `none`, `playing`
+    or `parted <frame>`: a replay in play, and the frame of its own count at which it
+    first parted from its recording, notes/replays.md, "Out of step". `parted` is the
+    only value with a second word: a client that reads pairs of words, as `yfm_control.py`
+    did, reads that one by name (`replay` and `replay_frame` in `Game.info()`)).
   - `quit`: `ok`, then the game ends as when its window is closed (exit 0).
   - `jump TARGET [OPPONENT [DECK]]` (step 6): `ok` once accepted (or `err`
     with why: an unknown screen, a duel without a duelist, a deck without a
@@ -230,15 +347,40 @@ replay can begin at a state.
   when the game exits.
 - **Start:** from boot the indices are the VBlank count; with
   `MEMORIES_LOAD_STATE` the recording starts at the first safe point after
-  the startup load (`Memories_StateStartupDone`), and so does a play.
+  the startup load (`Memories_StateStartupDone`), and so does a play. The
+  frames count from there too (a state does not carry the presented frame
+  count), and until then both give the game no pads.
+- **At run time** (the channel's `record`, Game > Record replay): the
+  recording starts at a `VSync(0)` from a start state taken there and loaded
+  at once, so that it begins as a play of it does, with only what the state
+  holds; `record stop` (and a restart, which skips atexit on Windows) writes
+  its `E`; the `.yfmreplay` is packed on a thread of its own, and `record stop`
+  answers `ok` once it is whole, or `err ... still being packed` when the 30 s
+  wait ran out (the recording is stopped, the file appears when the pack ends;
+  notes/replays.md, "Packing"). That is the player's format (notes/replays.md): a `poke`, a
+  `jump`, a `load` or a host action ends it instead of being recorded. The
+  channel's `record_boot` (Game > Record replay from boot...) restarts the
+  game and records from boot instead, with no start state in the file.
 - **Play:** `MEMORIES_PLAY=path` gives the pads the file's bits (the live
-  ones are ignored) and ends the game at its `E`. A mod's `host->pad`
+  ones are ignored) and ends the game at its `E`; a player's `.yfmreplay`
+  in a window pauses there instead (notes/replays.md), unless
+  `MEMORIES_CONTROL` is set: a script that plays a replay waits for the game
+  to end, which a pause would not (the pause answers `info` and `quit` now,
+  but is no end). A mod's `host->pad`
   reads the played bits too (`Mods_PadSource`): it used to read the
   keyboard directly, so the hand camera's L1 was lost in a play. It now
   also sees a control client's bits, which it did not.
-- **Not recorded:** host actions (F5/F7, the deck slots on F6, the menus,
-  Esc), and a `load` through the channel (the indices would jump back): a
-  replay that needs those is a scripted one.
+- **Not recorded:** host actions (F5/F7, the menus, Esc), and a `load`
+  through the channel (the indices would jump back): a replay that needs
+  those is a scripted one.
+- **The deck slots and a game setting are recorded** (`A <index> <frame>
+  deck-slots`, `P <index> <frame> <key>=<value>`, notes/replays.md, "Host
+  actions in the file"): asked for between two safe points, written and done at
+  the next one, after its frame hash, and done again by a play at the same
+  point (written again when the play is recorded too, `--update` keeps them;
+  `replay.py parse` lists them and the check does not compare them). A plain
+  recording with `MEMORIES_RECORD` has them too, and `MEMORIES_DECKS_AT`
+  is the test's F6 through the same request.
 - **The client's `jump` and `poke` are recorded** (`C <index> <frame>
   <line>`, the command as sent), once the game has taken them, at the safe
   point where the client stopped; a play does them again at the same point,
@@ -251,7 +393,11 @@ replay can begin at a state.
 - **The clock:** only a run on the virtual clock plays back. The file says
   which ran (`F clock: virtual` or `real`, at its first frame), the game
   warns on stderr when it records on the real-time one, `replay.py record`
-  warns too, and `play` refuses such a replay. On the real-time clock each
+  warns too, and `play` refuses such a replay. Recording or playing now
+  turns the virtual clock on by itself (`Platform_SetVirtualClock`, from the
+  VSync a recording starts at), with the stepped mixer feeding the sound
+  device (`Platform_SetSteppedAudio`, notes/replays.md), so `F clock: real`
+  only comes from older builds. On the real-time clock each
   VBlank and each tick comes when the host's time says, at whichever
   service point the game reaches then (a VSync, one turn of a VBlank wait,
   a DrawSync, a `VSync(-1)` poll), so the same pad bits meet the game at
@@ -268,16 +414,17 @@ replay can begin at a state.
   the live pad, as before. With `MEMORIES_CLOCK=interrupt` the buffer the
   VBlank fills is taken with the timer's signal held.
 - **For phase 2** (a player's report from normal play, which runs on the
-  real-time clock): two ways, the first the plan.
+  real-time clock): two ways, the first the plan. The first is what Game >
+  Record replay does from the VSync it starts at (notes/replays.md); the
+  pacer for a slow host is not built: a frame that overruns slows the game.
   1. Run players on the virtual clock: `MEMORIES_DETERMINISTIC` in a window
      is already paced to the game speed, and pause and frame step work. What
      it changes: a host too slow for a frame slows the game instead of
      letting VBlanks pass (the console's way, and the real-time clock's, is
      a frame that counts two VBlanks), and the music's sequencer follows
-     game time, not the wall clock. The audio mixer stays on real time
-     (RAM comparisons mask `g_SDValue`). This needs a pacer that lets a
-     slow frame cost VBlanks the way real time does, decided only from
-     virtual time (for one, a frame that overruns its VBlank budget, as
+     game time, not the wall clock. The audio mixer stays on real time.
+     This needs a pacer that lets a slow frame cost VBlanks the way real
+     time does, decided only from virtual time (for one, a frame that overruns its VBlank budget, as
      measured in virtual time by the work done, gets its second VBlank),
      and a check that a played session looks and sounds the same.
   2. Record the real-time clock instead: at every `advance()` the elapsed
@@ -285,7 +432,8 @@ replay can begin at a state.
      `run_tick` in libetc.c) and at every `Platform_WaitVBlank` turn, keyed
      by a count of service calls since the start; a play feeds the same
      values to the same calls. About two thousand service calls a second
-     (the VBlank wait wakes every 0.5 ms), so a few tens of KB a second
+     (the VBlank wait wakes every 0.5 ms on Linux, about every millisecond
+     on Windows), so a few tens of KB a second
      before compression; the interrupt clock (`MEMORIES_CLOCK=interrupt`,
      the profiler) would be left out. Not built: the first way makes every
      session replayable with nothing recorded but the pads.
@@ -309,7 +457,7 @@ not decide the shape of the second.
 
 `tools/pc/replay.py play FILE --check` runs a replay and reports the first
 VBlank whose frame differs. When a state checkpoint exists, it also reports
-the first RAM range that differs, with the noisy ranges above masked.
+the first RAM range that differs, none of it masked.
 
 Replays live in `tests/pc/replays/`. They need the disc, which the port's CI
 does not have (only the matching build gets the retail executable, through a
@@ -343,7 +491,7 @@ CI can hold retail inputs.
   `MEMORIES_PLAY`, records the play, and names the first frame hash that
   differs (its VBlank and the frame it was; one the play does not reach,
   the run having ended or taken another path) and, at the first state
-  checkpoint whose RAM differs (the `memory` chunk; `g_SDValue` masked, the
+  checkpoint whose RAM differs (the `memory` chunk, all of it; the
   other chunks not compared), the first differing range. `--update` takes
   this build's hashes as the expected ones. A nonzero game exit, timeout,
   missing recording/end marker, or premature end fails playback, including
@@ -362,7 +510,11 @@ CI can hold retail inputs.
   `state-load-cpu` (scripted: a state saved while the CPU duelist thinks,
   loaded again in the same game, must replay its 600 frames; it failed at
   the first before "Port: a loaded state finishes the VSync(0) it resumes
-  in", and passes with it), and `x64-data-mods` (recorded with two data
+  in", and passes with it), `state-load-mips-stack` (scripted: record 330's
+  3D battle from a state, record 320's, then 330's from the same state
+  again must draw the same frames; it failed from +679 before "Port: save
+  states carry the interpreter's stack", and passes with it), and
+  `x64-data-mods` (recorded with two data
   mods, a card pack and a recolored texture pack, made by its `mods.py`:
   the 64-bit build's data mods gate), `dark-hole` and `spellbinding` (the
   bolt effect, 17 and 13, which crashed the 64-bit build until its vertex
@@ -392,7 +544,12 @@ CI can hold retail inputs.
   default; Wine for a Windows build off Windows (`smoke.launcher`). A free
   port is picked and retried if the game cannot listen on it. The process
   ends with its `Game` (`with`, `quit()`, or when the object or the
-  interpreter goes), since a game whose client has gone runs on.
+  interpreter goes), since a game whose client has gone runs on. A command
+  whose reply takes over `command_timeout` seconds (300 by default, `None`
+  for no limit) takes the game for hung: it is ended and `GameHung` (not a
+  `RuntimeError` or `TimeoutError`, which scenario loops catch to go on)
+  names the command, the last frame and the log's last lines, again for any
+  later command, instead of the client waiting for good.
 - **Primitives:** `step`, `info`, `mode`, `resident(module)` (an overlay's
   identifier word at its load address), `pad`, `press(keys, hold=6,
   after=6)` and `presses` (names: `start`, `cross`, `up+cross`...),
@@ -400,12 +557,45 @@ CI can hold retail inputs.
   keys)` (a press every so many VBlanks until something holds: dialogue
   and menus without counting frames), `shot`, `hash`, `peek`/`poke`/`u8`/
   `u16`/`u32` by address or symbol, `save`/`load`, `quit`.
-- **Symbols:** deviation from the plan: the table shipped for state
-  relocation (`symbols/<build id>.txt`) holds only host addresses (every
-  function, and the variables of the game's own sections), none of the
-  guest globals a test reads. The client reads names from
-  `config/pc/guest_addresses.txt`, the table the build pins those globals
-  with, and falls back to constants, each with the header it comes from.
+- **Symbols:** three kinds of name. A *pinned* global (a game unit declares
+  it and nothing defines it: `D_8009B26C`, `gDuel_aDeckCardRecords`) is at
+  its retail guest address, which the build's own `vars.txt` gives. A name
+  the build neither defines nor pins (`gDuel_wPlayerLifePoint`: no code of
+  the game's refers to it) has one copy, guest RAM at its retail address,
+  read from `config/pc/guest_addresses.txt` with constants as fallbacks, each
+  with the header it comes from. A variable a
+  game unit *defines* (all of the small data, `.sdata` and `.sbss`, and some
+  `.data`: `gGraphics_sViewportX`, `D_800907D8`) is in the executable at an
+  address of the build's own, and its retail address reads the guest RAM
+  beside it (0, with the Deck on screen; a poke there did nothing). The
+  build writes those to `symbols/<build id>.vars.txt` on every target: one
+  `address size name` line for every variable it defines that a client may
+  name (every data and bss symbol between the `game_data`, `game_bss` and
+  `ovl_*` markers, and the ones the retail table names that the game's or
+  the port's own objects define outside them, not a library's: `open` is
+  not the game's; those in read-only data end in ` ro`) and one `address 0
+  name pinned` line for each global it pins to its retail guest address. A
+  function's static is listed under the compiler's name
+  (`Duel_RitualFlight.flight`; GCC on Linux may add a number to it,
+  `passwords.6979`, which changes from one build to the next, so those
+  names are not stable across builds). It is a separate file,
+  since the table state relocation reads would have to find the variables in
+  the same place in two builds. The client (`Game.locate`) asks the game with
+  `peek @NAME 1`: a defined name is then read in the process, a pinned one
+  at the retail address the game gives, and a name the table does not have
+  at its address in the retail table, or a `KeyError` when that has no
+  such name either; a game with no variable table is a `ControlError`
+  naming the variable, not a guess, and a name with a `+`, a blank or other
+  characters a name does not have a `ValueError` (the offset is `peek`'s
+  argument). An executable too old to be asked (it
+  answers `usage`) gets the retail table, with a warning on stderr that says
+  it is wrong for small data. The file is shipped with the build: in the
+  desktop package (`symbols/`), in the APK (`build/symbols/<id>.vars.txt`,
+  unpacked by `android.c`) and by `tools/pc/android/device_run.py`. The
+  translated ARM64 backend has no table (`Memories_SymbolTablePath` in
+  `state_translated.c` always fails), so by name it raises until that backend
+  writes and loads its own.
+  `tests/pc/control_small_data_runtime.py` is the gate.
 - **`state()`:** the mode (and its flags), the opponent
   (`gDuel_bOpponentID`), the starchips, the deck (`gDuel_awPlayerDeck`),
   the chest (`gLibrary_abCardChest`) and, in the story or a duel, both sides
@@ -439,6 +629,13 @@ CI can hold retail inputs.
   the opponent's monster came, a second played and an attack on the
   opponent's defending monster (6500 LP after it, the attacker kept), and
   a fusion of two hand cards.
+- **A 3D battle without a duel:** from the debug menu (`goto("debug")`),
+  poke the two model records into `D_800EF658` (card id, then who wins,
+  defense and the guardian star), the mode to come back to into
+  `D_8009B269` and 1 into `D_8009B26C`; the battle runs as the duel's
+  Square would start it and ends when the mode byte leaves 1.
+  `tools/pc/model_oracle.py` runs every MODEL.MRG record's battle this way
+  (notes/pc-build.md, "The model modules' oracle").
 - **Acceptance rewrites:** see Acceptance below.
 
 ### 6. Jump to

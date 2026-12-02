@@ -2,6 +2,7 @@
 #include "image.h"
 #include "state.h"
 #include "pc/platform/platform.h"
+#include "pc/platform/loading.h"
 #include "pc/debug/log.h"
 #include "pc/debug/symbols.h"
 #include "pc/debug/crash.h"
@@ -9,6 +10,8 @@
 #include "pc/debug/crash_test.h"
 #include "pc/platform/settings.h"
 #include "pc/platform/paths.h"
+#include "pc/platform/mods_window.h"
+#include "pc/debug/recorder.h"
 #include "pc/mods/mods.h"
 #include "pc/mods/exports.h"
 #include "pc/platform/game_files.h"
@@ -62,6 +65,8 @@ static void restart_environment(void)
 
 int Platform_RestartGame(void)
 {
+    Recorder_BeforeRestart(); /* TerminateProcess skips atexit: the recording's E line and its file */
+    ModsWindow_StopJobs(); /* TerminateProcess skips atexit: no cut-off export is left behind */
     unsetenv("MEMORIES_CONTROL"); /* no client follows a restart (MEMORIES_RESTART_ENV may name one) */
     restart_environment();
     return Win32_Restart();
@@ -120,6 +125,8 @@ int Platform_RestartGame(void)
     free(path);
     if (!executable) return -1; /* restart only a verified absolute pathname */
  #endif
+    Recorder_BeforeRestart(); /* execv skips atexit: the recording's E line and its file */
+    ModsWindow_StopJobs(); /* execv skips atexit: no cut-off export is left behind */
     struct itimerval stopped = {0}, previous;
     struct sigaction ignored = {0}, old_action;
     ignored.sa_handler = SIG_IGN;
@@ -186,25 +193,23 @@ static int load_game(const char *named)
  * whenever a setting changes. */
 static void note_settings(SettingId changed, int value)
 {
-    char text[900];
-    size_t used = 0;
-    int id;
+    /* Buffers as long as the lines are, so that every key is in them however many there are (a fixed buffer cut
+     * the last keys off silently once the settings grew past it). Monitor_Fact holds as much as its block does. */
+    size_t need = Settings_Line(NULL, 0) + 1;
+    char *text = malloc(need);
     (void)changed;
     (void)value;
-    text[0] = '\0';
-    for (id = 0; id < SET_COUNT && used < sizeof(text); id++) {
-        const char *key = Settings_Key((SettingId)id);
-        if (!key) continue; /* a retired setting (settings.c): no key, not saved */
-        used += (size_t)snprintf(text + used, sizeof(text) - used, "%s%s=%d", used ? " " : "", key,
-                                 Settings_Get((SettingId)id));
+    if (text) {
+        Settings_Line(text, need);
+        Monitor_Fact("settings", "%s", text);
+        free(text);
     }
-    Monitor_Fact("settings", "%s", text);
-    used = 0;
-    text[0] = '\0';
-    for (id = 0; id < Mods_Count() && used < sizeof(text); id++) {
-        if (Mods_Enabled(id)) used += (size_t)snprintf(text + used, sizeof(text) - used, "%s%s", used ? " " : "", Mods_Id(id));
-    }
-    Monitor_Fact("mods", "%s", used ? text : "none");
+    need = Mods_EnabledLine(NULL, 0) + 1;
+    text = malloc(need);
+    if (!text) return;
+    Mods_EnabledLine(text, need);
+    Monitor_Fact("mods", "%s", text[0] ? text : "none");
+    free(text);
 }
 
 /* GCC's MIPS `main` prologue hook; nothing to construct natively. */
@@ -217,6 +222,16 @@ static void user_dir_fact(int writable, const char *why)
 {
     if (writable) Monitor_Fact("user dir", "%s; writable: yes", Paths_UserDir());
     else Monitor_Fact("user dir", "%s; writable: no: %s", Paths_UserDir(), why);
+}
+
+/* The loading screen's window was closed (or Back pressed): out the way the
+ * game's own exit goes (libetc.c, VSync), the clock first. */
+static void quit_while_loading(void)
+{
+    Monitor_Shared()->exiting = 1; /* a slow shutdown is not a freeze */
+    Platform_StopTimers();
+    Mods_Shutdown();
+    exit(0);
 }
 
 #ifdef __SWITCH__
@@ -282,7 +297,7 @@ int main(int argc, char **argv)
     CrashTest_Init();
     /* Guest globals are linked at fixed addresses: map before touching any. */
     if (Memories_GuestMap() != 0) {
-        char why[600];
+        char why[1000];
         if (Platform_GuestMemoryHelp(why, sizeof(why))) Platform_ShowError("Yu-Gi-Oh! Forbidden Memories", why);
         return 1;
     }
@@ -293,15 +308,26 @@ int main(int argc, char **argv)
     if (Memories_ModulesInit() != 0) {
         return 1;
     }
+    /* A replay to play is read here, before Platform_Open loads the settings and applies the mods, and before
+     * the text is built: it plays with the settings it was recorded with (recorder.h). The markers a restart
+     * left are taken here too, by the game's own process: the monitor returned above and never gets this far. */
+    Recorder_Prepare();
+    /* Platform_Open begins the loading screen once its window is open, before
+     * it reads the mods (loading.h). */
+    Loading_SetQuit(quit_while_loading);
     if (Platform_Open("Yu-Gi-Oh! Forbidden Memories") != 0) {
         return 1;
     }
     Update_Start(); /* in the background; a newer release shows a notice */
     /* The mods are applied by now (Platform_Open reads the settings), and
      * the executable is in place: the cards they add come after its own. */
+    Loading_Step("Text and fonts", 0, 0);
     Text_Build();   /* the mods' translations and fonts, which the cards' names may use */
     Cards_Build();
+    Loading_Step("Sorting cards", 0, 0);
     Text_SortCards();
+    Loading_Step("Starting the game", 0, 0);
+    Loading_Finish();   /* the picture the game draws next replaces it */
     note_settings(SET_COUNT, 0);
     Settings_Observe(note_settings);
 #ifndef _WIN32 /* the Windows runtime has no line buffering, and takes no size 0 */

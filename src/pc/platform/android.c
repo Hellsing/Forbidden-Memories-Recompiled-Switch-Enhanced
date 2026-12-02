@@ -10,9 +10,12 @@
  *
  * - The player's folder is the app's external files folder
  *   (/sdcard/Android/data/<package>/files): the disc image goes in its
- *   game/ folder (game_files.c), where the first run's file picker copies
- *   the one the player chooses (Platform_SelectDisc, below); adb can put it
- *   there too.
+ *   game/ folder (game_files.c), where the first run copies the one the
+ *   player chooses (Platform_SelectDisc, below), showing the copy in a box;
+ *   adb can put it there too. The picker is our own activity
+ *   (DiscPicker.java), which writes the answer to a file in the internal
+ *   files folder, so a choice made while the system ended this process is
+ *   taken up by the next one instead of being lost.
  * - stdout and stderr, where the port reports, go nowhere in an app: they
  *   are forwarded to the system log (adb logcat -s memories).
  * - No crash monitor process: it re-executes the program, and an app
@@ -44,6 +47,7 @@
 #include "platform.h"
 #include "paths.h"
 #include "game_files.h"
+#include "mods_window.h"
 #include "pc/guest/image.h"
 #include <SDL3/SDL.h>
 #include <android/log.h>
@@ -58,11 +62,15 @@
 #include <linux/ashmem.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/syscall.h>
+#include <sys/system_properties.h>
+#include <sys/utsname.h>
+#include <time.h>
 #include <unistd.h>
 #include <jni.h>
 #include "pc/guest/state.h"
@@ -99,11 +107,14 @@ int memories_ashmem_create(const char *name, unsigned size) /* android_compat.h 
 
 int main(int argc, char **argv); /* src/pc/guest/main.c */
 
-/* The game calls bzero (HOST_LIBC in build_game32.py); bionic has none. */
+#ifndef MEMORIES_TRANSLATED
+/* The game calls bzero (HOST_LIBC in build_game32.py); bionic has none.
+ * The translated build sends it to GuestRuntime_bzero instead. */
 void bzero(void *at, size_t size)
 {
     memset(at, 0, size);
 }
+#endif
 
 int Platform_HasDesktopGL(void)
 {
@@ -171,6 +182,7 @@ int Android_DensityChanged(void)
 
 /* --- the disc image, through the system's file picker ----------------- */
 
+/* SDL's file dialog: the Mods panel's .zip (below). */
 typedef struct Picked {
     SDL_AtomicInt done;
     char uri[2048];
@@ -185,57 +197,186 @@ static void SDLCALL picked(void *userdata, const char *const *files, int filter)
     else if (files[0] && strlen(files[0]) < sizeof(pick->uri)) {
         snprintf(pick->uri, sizeof(pick->uri), "%s", files[0]);
         pick->result = 1;
+    } else if (files[0]) {
+        fprintf(stderr, "memories-pc: the picker's answer is %u characters long: taken as no choice\n",
+                (unsigned)strlen(files[0]));
     }
     SDL_SetAtomicInt(&pick->done, 1); /* on the Java thread: published last */
 }
 
+static int java_failed(JNIEnv *env);
+static int java_ok(JNIEnv *env, const void *value);
+static int start_app_activity(const char *name, int pid, const char *id, int flags);
+
+#define DISC_TITLE "Yu-Gi-Oh! Forbidden Memories"
+
 /* The chosen document, open: 1 when it holds the game's executable, as
  * game_files.c checks an image (SLUS_014.11 on a raw ISO 9660 image), before
- * anything is copied. */
-static int is_the_disc(FILE *file)
+ * anything is copied. *bytes is then the image's length by its volume
+ * descriptor: the sectors it says the disc has, 2352 bytes each. */
+static int is_the_disc(FILE *file, Sint64 *bytes)
 {
     unsigned char sector[2048];
     unsigned lba, size;
-    return GameFiles_FindFile(file, "SLUS_014.11", &lba, &size) && size > 2048 && size < (4u << 20) &&
-           GameFiles_ReadSector(file, lba, sector) && !memcmp(sector, "PS-X EXE", 8);
+    if (!GameFiles_ReadSector(file, 16, sector)) return 0;
+    *bytes = (Sint64)(sector[80] | (unsigned)sector[81] << 8 | (unsigned)sector[82] << 16 |
+                      (unsigned)sector[83] << 24) * 2352;
+    return *bytes > 0 && GameFiles_FindFile(file, "SLUS_014.11", &lba, &size) && size > 2048 &&
+           size < (4u << 20) && GameFiles_ReadSector(file, lba, sector) && !memcmp(sector, "PS-X EXE", 8);
 }
 
-/* Copies the open document to `to` (through to.tmp): 1 when it was. */
-static int copy_disc(FILE *from, Sint64 size, const char *to, char *why, size_t why_size)
+/* DiscPicker.java, through JNI: the picker started, the copy's box shown
+ * or taken away, the document's lasting read right given back (one, or all
+ * but one). */
+enum { DISC_START, DISC_PROGRESS, DISC_CLOSE, DISC_RELEASE, DISC_RELEASE_ALL };
+typedef struct {
+    int what;
+    const char *text; /* DISC_START: the pick's id; DISC_PROGRESS: the box's
+                       * line; DISC_RELEASE: the URI; DISC_RELEASE_ALL: the
+                       * URI kept ("" for none) */
+    int done, total;  /* DISC_PROGRESS: MB; total 0 for a moving bar */
+    int ok;
+} DiscCall;
+
+static void disc_java(void *argument)
 {
-    char temporary[1100];
+    DiscCall *call = argument;
+    JNIEnv *env;
+    jobject activity;
+    jclass activity_class = NULL, loader_class = NULL, found = NULL;
+    jmethodID get_loader = NULL, load = NULL, method = NULL;
+    jobject loader = NULL;
+    jstring name = NULL, title = NULL, text = NULL;
+    int ready;
+    if (call->what == DISC_START) {
+        /* a task of its own, any earlier one of it cleared:
+         * FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_CLEAR_TASK */
+        call->ok = start_app_activity("org.yfmredecomp.game.DiscPicker", 0, call->text, 0x10000000 | 0x00008000);
+        return;
+    }
+    env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    activity = env ? (jobject)SDL_GetAndroidActivity() : NULL;
+    if (!activity) return;
+    if ((*env)->PushLocalFrame(env, 16) < 0) {
+        java_failed(env);
+        (*env)->DeleteLocalRef(env, activity);
+        return;
+    }
+    /* DiscPicker is the app's: through the activity's class loader, as
+     * MessageBox (java_box). */
+#define CHECKED(value) java_ok(env, (const void *)(value))
+    ready = CHECKED(activity_class = (*env)->GetObjectClass(env, activity)) &&
+            CHECKED(get_loader = (*env)->GetMethodID(env, activity_class, "getClassLoader",
+                                                     "()Ljava/lang/ClassLoader;")) &&
+            CHECKED(loader = (*env)->CallObjectMethod(env, activity, get_loader)) &&
+            CHECKED(loader_class = (*env)->GetObjectClass(env, loader)) &&
+            CHECKED(load = (*env)->GetMethodID(env, loader_class, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;")) &&
+            CHECKED(name = (*env)->NewStringUTF(env, "org.yfmredecomp.game.DiscPicker")) &&
+            CHECKED(found = (jclass)(*env)->CallObjectMethod(env, loader, load, name));
+    if (ready && call->what == DISC_PROGRESS) {
+        if (CHECKED(method = (*env)->GetStaticMethodID(env, found, "progress",
+                                                       "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;II)V")) &&
+            CHECKED(title = (*env)->NewStringUTF(env, DISC_TITLE)) &&
+            CHECKED(text = (*env)->NewStringUTF(env, call->text))) {
+            (*env)->CallStaticVoidMethod(env, found, method, activity, title, text, (jint)call->done, (jint)call->total);
+            call->ok = !java_failed(env);
+        }
+    } else if (ready && call->what == DISC_CLOSE) {
+        if (CHECKED(method = (*env)->GetStaticMethodID(env, found, "close", "(Landroid/app/Activity;)V"))) {
+            (*env)->CallStaticVoidMethod(env, found, method, activity);
+            call->ok = !java_failed(env);
+        }
+    } else if (ready && (call->what == DISC_RELEASE || call->what == DISC_RELEASE_ALL)) {
+        if (CHECKED(method = (*env)->GetStaticMethodID(env, found,
+                                                       call->what == DISC_RELEASE ? "release" : "releaseAll",
+                                                       "(Landroid/content/Context;Ljava/lang/String;)V")) &&
+            CHECKED(text = (*env)->NewStringUTF(env, call->text))) {
+            (*env)->CallStaticVoidMethod(env, found, method, activity, text);
+            call->ok = !java_failed(env);
+        }
+    }
+#undef CHECKED
+    (*env)->PopLocalFrame(env, NULL);
+    (*env)->DeleteLocalRef(env, activity);
+}
+
+static int disc_call(int what, const char *text, int done, int total)
+{
+    DiscCall call;
+    call.what = what;
+    call.text = text ? text : "";
+    call.done = done;
+    call.total = total;
+    call.ok = 0;
+    Memories_OnHostStack(disc_java, &call); /* JNI: never from the game stack */
+    return call.ok;
+}
+
+/* Copies the open document to `to` (through to.tmp): 1 when it was. `size`
+ * is the document's length as its provider tells it (0 or less: not told),
+ * `image` the image's length by its own volume descriptor (is_the_disc).
+ * The box shows how far the copy is. */
+static int copy_disc(FILE *from, Sint64 size, Sint64 image, const char *to, char *why, size_t why_size)
+{
+    char temporary[1100], line[160];
     static unsigned char buffer[1 << 20];
     struct statvfs space;
     char folder[1024], *slash;
     FILE *out;
-    Sint64 done = 0;
-    int ok;
+    Sint64 done = 0, need = size > 0 ? size : image;
+    int ok, complete;
     snprintf(folder, sizeof(folder), "%s", to);
     if ((slash = strrchr(folder, '/')) != NULL) *slash = '\0';
-    if (!statvfs(folder, &space) && (Sint64)space.f_bavail * (Sint64)space.f_frsize < size + (16 << 20)) {
+    snprintf(temporary, sizeof(temporary), "%s.tmp", to);
+    /* A copy cut short before (the app closed, or ended by the system)
+     * leaves its file: not counted against the free space, nor kept. */
+    if (!remove(temporary)) fprintf(stderr, "memories-pc: removed %s, left by a copy that did not finish\n", temporary);
+    if (!statvfs(folder, &space) && (Sint64)space.f_bavail * (Sint64)space.f_frsize < need + (16 << 20)) {
         snprintf(why, why_size, "There is not enough free space for the disc image: it needs %lld MB, and %lld MB "
-                 "are free.", (long long)(size >> 20), (long long)((Sint64)space.f_bavail * space.f_frsize >> 20));
+                 "are free.", (long long)(need >> 20), (long long)((Sint64)space.f_bavail * space.f_frsize >> 20));
         return 0;
     }
-    snprintf(temporary, sizeof(temporary), "%s.tmp", to);
+    /* is_the_disc read it out of order: back to its start, which a document
+     * that cannot seek refuses (rewind would not say). */
+    if (fseek(from, 0, SEEK_SET)) {
+        snprintf(why, why_size, "The file you chose could not be read from its start again (%s). "
+                 "Copy it to the phone's Download folder and choose it there.", strerror(errno));
+        return 0;
+    }
     if (!(out = fopen(temporary, "wb"))) {
         snprintf(why, why_size, "Could not write the disc image to %s: %s", folder, strerror(errno));
         return 0;
     }
-    rewind(from);
+    snprintf(line, sizeof(line), "Copying the disc image into the game's folder: 0 of %lld MB",
+             (long long)(need >> 20));
+    disc_call(DISC_PROGRESS, line, 0, (int)(need >> 20));
     for (;;) {
         size_t got = fread(buffer, 1, sizeof(buffer), from);
         if (!got) break;
         if (fwrite(buffer, 1, got, out) != got) break;
         done += (Sint64)got;
+        if (!(done & ((8 << 20) - 1))) {
+            snprintf(line, sizeof(line), "Copying the disc image into the game's folder: %lld of %lld MB",
+                     (long long)(done >> 20), (long long)(need >> 20));
+            disc_call(DISC_PROGRESS, line, (int)(done >> 20), (int)(need >> 20));
+        }
         if (!(done & ((64 << 20) - 1))) fprintf(stderr, "memories-pc: copying the disc image: %lld of %lld MB\n",
-                                                 (long long)(done >> 20), (long long)(size >> 20));
+                                                 (long long)(done >> 20), (long long)(need >> 20));
     }
-    ok = !ferror(from) && !ferror(out) && (size <= 0 || done == size);
+    /* All of it: the provider's length when it told one, else at least what
+     * the image's own descriptor says it holds. */
+    complete = size > 0 ? done == size : done >= image;
+    ok = !ferror(from) && !ferror(out) && complete;
     if (fclose(out)) ok = 0;
     if (!ok || rename(temporary, to)) {
-        snprintf(why, why_size, "Could not copy the disc image into %s (%s).", folder,
-                 ok ? strerror(errno) : "a read or a write failed");
+        if (ok)
+            snprintf(why, why_size, "Could not copy the disc image into %s (%s).", folder, strerror(errno));
+        else if (!complete && !ferror(from) && !ferror(out))
+            snprintf(why, why_size, "Could not copy the disc image into %s: the file you chose ended after %lld of "
+                     "%lld MB.", folder, (long long)(done >> 20), (long long)(need >> 20));
+        else
+            snprintf(why, why_size, "Could not copy the disc image into %s (a read or a write failed after %lld MB).",
+                     folder, (long long)(done >> 20));
         remove(temporary);
         return 0;
     }
@@ -243,20 +384,204 @@ static int copy_disc(FILE *from, Sint64 size, const char *to, char *why, size_t 
     return 1;
 }
 
-/* First run (game_files.h): the picker offers the documents the system can
- * reach (Downloads, SD cards, cloud drives); the chosen image is checked
- * where it is and then copied into the app's game/ folder, since the right
- * to read a picked document does not outlast the app. A file that is not
- * the disc says so and the picker comes back, as on the desktop. */
-int Platform_SelectDisc(char *path, size_t size, char *why, size_t why_size)
+/* DiscPicker's answer (DiscPicker.RECORD), in the internal files folder. */
+enum { PICK_NONE, PICK_CHOSEN, PICK_CANCELLED, PICK_FAILED, PICK_QUIT };
+
+static int pick_record(char *path, size_t size)
+{
+    const char *internal = SDL_GetAndroidInternalStoragePath();
+    return internal && *internal && snprintf(path, size, "%s/disc-pick.txt", internal) < (int)size;
+}
+
+/* How old an answer left by an earlier process may be and still be taken up
+ * at the start: one older than this is a choice made long ago (the copy it
+ * was for was never made, or the image came another way), not taken unasked. */
+#define PICK_FRESH_SECONDS (15 * 60)
+
+/* The answer, taken (read, then removed): PICK_NONE while there is none,
+ * else what it was, with the URI or the reason in *text (to free). Its first
+ * line is what it was and the pick's id (DiscPicker's "id" extra): with
+ * `expected`, an answer to another pick (a picker that a newer one cleared)
+ * is dropped as none; without (the start), an answer of any pick is taken
+ * if it is fresh (PICK_FRESH_SECONDS). */
+static int take_pick(const char *record, const char *expected, char **text)
+{
+    enum { MOST = 1 << 16 }; /* a document's URI is far shorter */
+    struct stat seen;
+    FILE *file;
+    char *data, *line, *id;
+    size_t length;
+    long long age = 0;
+    int what = PICK_FAILED;
+    *text = NULL;
+    if (!expected && !stat(record, &seen)) age = (long long)time(NULL) - (long long)seen.st_mtime;
+    if (!(file = fopen(record, "rb"))) return PICK_NONE;
+    data = malloc(MOST + 1);
+    length = data ? fread(data, 1, MOST, file) : 0;
+    fclose(file);
+    remove(record);
+    if (!data) return PICK_FAILED;
+    data[length] = '\0';
+    if ((line = strchr(data, '\n')) != NULL) *line++ = '\0';
+    else line = data + length;
+    line[strcspn(line, "\r\n")] = '\0';
+    if ((id = strchr(data, ' ')) != NULL) *id++ = '\0';
+    else id = data + strlen(data);
+    if (expected && strcmp(id, expected)) {
+        fprintf(stderr, "memories-pc: an answer to an earlier pick (%s), not this one's (%s): dropped\n", id, expected);
+        free(data);
+        return PICK_NONE;
+    }
+    if (age > PICK_FRESH_SECONDS) {
+        fprintf(stderr, "memories-pc: the picker's answer from before this start is %lld minutes old: dropped\n",
+                age / 60);
+        free(data);
+        return PICK_NONE;
+    }
+    if (length == MOST) snprintf(data, MOST, "The chosen file's address is too long (more than 64 KB).");
+    else {
+        if (!strcmp(data, "chosen") && *line) what = PICK_CHOSEN;
+        else if (!strcmp(data, "cancelled")) what = PICK_CANCELLED;
+        memmove(data, line, strlen(line) + 1);
+    }
+    *text = data;
+    return what;
+}
+
+/* The events so far, gone through: 1 when the app is asked to quit. */
+static int drain_events(void)
+{
+    SDL_Event event;
+    int quit = 0;
+    while (SDL_PollEvent(&event))
+        if (event.type == SDL_EVENT_QUIT) quit = 1;
+    return quit;
+}
+
+/* The game's activity going to the background and coming back, and the
+ * app's end: SDL does not queue these, it gives them to event watchers only,
+ * on the thread that pumps the events (this one). */
+typedef struct {
+    SDL_AtomicInt away, back, quit;
+} PickWatch;
+
+static bool SDLCALL pick_watch(void *userdata, SDL_Event *event)
+{
+    PickWatch *watch = userdata;
+    if (event->type == SDL_EVENT_DID_ENTER_BACKGROUND) {
+        SDL_SetAtomicInt(&watch->away, 1);
+        SDL_SetAtomicInt(&watch->back, 0);
+    } else if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND && SDL_GetAtomicInt(&watch->away)) {
+        SDL_SetAtomicInt(&watch->back, 1);
+    } else if (event->type == SDL_EVENT_TERMINATING || event->type == SDL_EVENT_QUIT) {
+        SDL_SetAtomicInt(&watch->quit, 1);
+    }
+    return true;
+}
+
+/* Waits for the picker's answer. SDL's event pump holds this thread while
+ * the game's activity is in the background, so this goes on once it is in
+ * front again: then the answer is there, since DiscPicker writes it before
+ * it ends. The game's activity back in front without one (the player came
+ * back to it from the recent apps or the launcher, not through the picker)
+ * is the picker given up: PICK_NONE, the welcome again; so is a picker
+ * whose task went away without a choice where the game's activity never
+ * left the screen (a free-form window, split screen), which DiscPicker
+ * answers "cancelled" as it ends. Only the answer to the pick `id` counts. */
+static int wait_pick(const char *record, const char *id, char **text)
+{
+    PickWatch watch;
+    Uint64 back_at = 0;
+    int what = PICK_NONE;
+    SDL_SetAtomicInt(&watch.away, 0);
+    SDL_SetAtomicInt(&watch.back, 0);
+    SDL_SetAtomicInt(&watch.quit, 0);
+    if (!SDL_AddEventWatch(pick_watch, &watch))
+        fprintf(stderr, "memories-pc: the picker's wait cannot see the app come back (%s)\n", SDL_GetError());
+    for (;;) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event))
+            if (event.type == SDL_EVENT_QUIT) SDL_SetAtomicInt(&watch.quit, 1);
+        if (SDL_GetAtomicInt(&watch.quit)) {
+            what = PICK_QUIT;
+            break;
+        }
+        if ((what = take_pick(record, id, text)) != PICK_NONE) break;
+        if (!SDL_GetAtomicInt(&watch.back)) back_at = 0;
+        else if (!back_at) back_at = SDL_GetTicks();
+        else if (SDL_GetTicks() - back_at > 2000) break; /* PICK_NONE */
+        SDL_Delay(20);
+    }
+    SDL_RemoveEventWatch(pick_watch, &watch);
+    return what;
+}
+
+/* The chosen document checked and copied into game/rpg-yfm.bin (`target`):
+ * 1 when it was; 0 when not, the reason shown in a box. */
+static int take_disc(const char *uri, char *target, size_t target_size, char *why, size_t why_size)
+{
+    SDL_IOStream *stream;
+    FILE *file;
+    Sint64 image = 0;
+    char said[600];
+    fprintf(stderr, "memories-pc: chosen: %s\n", uri);
+    disc_call(DISC_PROGRESS, "Checking the file you chose...", 0, 0);
+    stream = SDL_IOFromFile(uri, "rb");
+    snprintf(said, sizeof(said), "%s", stream ? "" : SDL_GetError());
+    file = stream ? SDL_GetPointerProperty(SDL_GetIOProperties(stream), SDL_PROP_IOSTREAM_STDIO_FILE_POINTER, NULL)
+                  : NULL;
+    if (!file || !is_the_disc(file, &image)) {
+        if (!stream) {
+            fprintf(stderr, "memories-pc: the chosen document could not be opened: %s\n", said);
+            snprintf(why, why_size, "That file could not be opened.\n\nChoose it again, or copy it to the phone's "
+                     "Download folder first and choose it there.\n\n(%s)", said);
+        } else {
+            snprintf(why, why_size, "That file could not be read as a Forbidden Memories (USA, SLUS-01411) disc.\n\n"
+                     "Choose the raw .bin file from your .bin/.cue pair, rather than the .cue file.");
+            SDL_CloseIO(stream);
+        }
+        disc_call(DISC_CLOSE, NULL, 0, 0);
+        disc_call(DISC_RELEASE, uri, 0, 0);
+        Platform_ShowError("Unable to use this ROM", why);
+        return 0;
+    }
+    Paths_WriteBegin();
+    if (Paths_User(target, target_size, "game/rpg-yfm.bin")) {
+        char folder[1100], reason[1300];
+        snprintf(folder, sizeof(folder), "%s/game", Paths_UserDir());
+        Paths_WriteError(reason, sizeof(reason), folder); /* mkdir's reason (Paths_MakeDirs) */
+        snprintf(why, why_size, "The game could not use its storage folder, so the disc image cannot be copied.\n\n"
+                 "Try again, or close the game and open it again.\n\n%s", reason);
+        SDL_CloseIO(stream);
+        disc_call(DISC_CLOSE, NULL, 0, 0);
+        disc_call(DISC_RELEASE, uri, 0, 0);
+        Platform_ShowError(DISC_TITLE, why);
+        return 0;
+    }
+    if (!copy_disc(file, SDL_GetIOSize(stream), image, target, why, why_size)) {
+        SDL_CloseIO(stream);
+        disc_call(DISC_CLOSE, NULL, 0, 0);
+        disc_call(DISC_RELEASE, uri, 0, 0);
+        Platform_ShowError("Unable to use this ROM", why);
+        return 0;
+    }
+    SDL_CloseIO(stream);
+    disc_call(DISC_CLOSE, NULL, 0, 0);
+    disc_call(DISC_RELEASE, uri, 0, 0); /* the copy is the game's own now */
+    return 1;
+}
+
+/* The welcome and the picker, again until a disc image is copied
+ * (`target`, 1), the player quits (0) or setup cannot go on (-1, the reason
+ * in `why`). `what` and `text` (taken, freed here) are an answer to take up
+ * before the first welcome: PICK_CHOSEN and its URI, else PICK_NONE. */
+static int select_disc(int what, char *text, const char *record, char *target, size_t target_size, char *why,
+                       size_t why_size)
 {
     static const SDL_MessageBoxButtonData buttons[] = {
         {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Quit"},
         {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Choose disc image..."}
     };
-    /* Any document: the system knows no type for a .bin, and the image is
-     * checked by what it holds. */
-    static const SDL_DialogFileFilter filters[] = {{"PlayStation disc image (.bin)", "*"}};
     const SDL_MessageBoxData welcome = {
         SDL_MESSAGEBOX_INFORMATION, NULL, "Welcome to Forbidden Memories Recompiled",
         "Choose your copy of Yu-Gi-Oh! Forbidden Memories to begin.\n\n"
@@ -264,74 +589,112 @@ int Platform_SelectDisc(char *path, size_t size, char *why, size_t why_size)
         "The game copies it into its own folder (about 500 MB), so you can remove the file you chose afterwards.",
         2, buttons, NULL
     };
-    char target[1024];
+    unsigned picks = 0;
+    for (;; what = PICK_NONE, text = NULL) {
+        if (what == PICK_NONE) {
+            char id[64];
+            int button = 0;
+            if (!Android_ShowMessageBox(&welcome, &button)) {
+                snprintf(why, why_size, "Could not open ROM setup: %s", SDL_GetError());
+                return -1;
+            }
+            if (button != 1 || drain_events()) return 0;
+            /* Each pick has its own id, so that only its answer counts: a
+             * picker started earlier and cleared by this one says
+             * "cancelled" as it ends, under its own. */
+            snprintf(id, sizeof(id), "%d-%u-%llu", (int)getpid(), ++picks, (unsigned long long)SDL_GetTicksNS());
+            remove(record);
+            if (!disc_call(DISC_START, id, 0, 0)) {
+                snprintf(why, why_size, "Could not open the file picker.");
+                return -1;
+            }
+            what = wait_pick(record, id, &text);
+        }
+        if (what == PICK_QUIT) return 0;
+        if (what == PICK_NONE) {
+            fprintf(stderr, "memories-pc: back in the game without an answer from the picker: the welcome again\n");
+        } else if (what == PICK_CANCELLED) { /* backed out of the picker, or its task closed */
+            fprintf(stderr, "memories-pc: no disc image chosen (%s)\n", text ? text : "");
+        } else if (what == PICK_FAILED) {
+            fprintf(stderr, "memories-pc: the picker gave no document: %s\n", text ? text : "");
+            snprintf(why, why_size, "The file picker gave back no file.\n\n%s", text ? text : "");
+            Platform_ShowError("Unable to use this ROM", why);
+        } else if (take_disc(text, target, target_size, why, why_size)) {
+            free(text);
+            return 1;
+        }
+        free(text);
+    }
+}
+
+/* A start with the disc image copied already: an answer the picker left
+ * (a picker given up and answered after all, an image put there another
+ * way) and every lasting read right are left over, and go. */
+static void forget_old_pick(const char *folder)
+{
+    char disc[1100], record[1024];
+    struct stat seen;
+    if (snprintf(disc, sizeof(disc), "%s/game/rpg-yfm.bin", folder) >= (int)sizeof(disc) || stat(disc, &seen)) return;
+    if (pick_record(record, sizeof(record)) && !remove(record))
+        fprintf(stderr, "memories-pc: the picker's answer left from before dropped: the disc image is there\n");
+    disc_call(DISC_RELEASE_ALL, "", 0, 0);
+}
+
+/* First run (game_files.h): the picker offers the documents the system can
+ * reach (Downloads, SD cards, cloud drives); the chosen image is checked
+ * where it is and then copied into the app's game/ folder, since the right
+ * to read a picked document does not outlast the app. A file that is not
+ * the disc says so and the picker comes back, as on the desktop.
+ *
+ * The picker is DiscPicker.java's, which writes the answer to a file: an
+ * answer there at the start is one the last process did not live to read
+ * (the system ended it while the picker was in front), taken up at once,
+ * without the welcome. The copy shows its progress in a box. */
+int Platform_SelectDisc(char *path, size_t size, char *why, size_t why_size)
+{
+    char record[1024], target[1024];
     int result = 0;
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
         snprintf(why, why_size, "Could not open ROM setup: %s", SDL_GetError());
         return -1;
     }
-    for (;;) {
-        Picked pick;
-        int button = 0;
-        SDL_IOStream *stream;
-        FILE *file;
-        memset(&pick, 0, sizeof(pick));
-        if (!SDL_ShowMessageBox(&welcome, &button)) {
-            snprintf(why, why_size, "Could not open ROM setup: %s", SDL_GetError());
-            result = -1;
-            break;
+    if (!pick_record(record, sizeof(record))) {
+        snprintf(why, why_size, "Could not open ROM setup: Android gave the app no internal folder.");
+        SDL_QuitSubSystem(SDL_INIT_VIDEO);
+        return -1;
+    }
+    /* A copy cut short (the app closed during it, or ended by the system)
+     * leaves its file: its space back at once, whether or not the player
+     * chooses again (copy_disc removes it too). */
+    if (snprintf(target, sizeof(target), "%s/game/rpg-yfm.bin.tmp", Paths_UserDir()) < (int)sizeof(target) &&
+        !remove(target))
+        fprintf(stderr, "memories-pc: removed %s, left by a copy that did not finish\n", target);
+    {
+        /* An answer the last process did not live to read (the system ended
+         * it while the picker was in front): a document is taken up at
+         * once, without the welcome; anything else is dropped. The lasting
+         * read rights of every other document go back (a copy cut short,
+         * a pick never taken up). */
+        char *text = NULL;
+        int what = take_pick(record, NULL, &text);
+        if (what != PICK_NONE)
+            fprintf(stderr, "memories-pc: the picker's answer from before this start: %s\n",
+                    what == PICK_CHOSEN ? "a document" : what == PICK_CANCELLED ? "none chosen" : "it failed");
+        disc_call(DISC_RELEASE_ALL, what == PICK_CHOSEN ? text : "", 0, 0);
+        if (what != PICK_CHOSEN) {
+            free(text);
+            text = NULL;
+            what = PICK_NONE;
         }
-        if (button != 1) {
-            result = 0;
-            break;
-        }
-        SDL_ShowOpenFileDialog(picked, &pick, NULL, filters, 1, NULL, false);
-        while (!SDL_GetAtomicInt(&pick.done)) {
-            SDL_PumpEvents();
-            SDL_Delay(10);
-        }
-        if (pick.result < 0) {
-            snprintf(why, why_size, "Could not open the file picker: %s", SDL_GetError());
-            result = -1;
-            break;
-        }
-        if (!pick.result) continue; /* backed out of the picker: the welcome again */
-        fprintf(stderr, "memories-pc: chosen: %s\n", pick.uri);
-        stream = SDL_IOFromFile(pick.uri, "rb");
-        file = stream ? SDL_GetPointerProperty(SDL_GetIOProperties(stream), SDL_PROP_IOSTREAM_STDIO_FILE_POINTER, NULL)
-                      : NULL;
-        if (!file || !is_the_disc(file)) {
-            snprintf(why, why_size, "That file could not be read as a Forbidden Memories (USA, SLUS-01411) disc.\n\n"
-                     "Choose the raw .bin file from your .bin/.cue pair, rather than the .cue file.");
-            if (stream) SDL_CloseIO(stream);
-            Platform_ShowError("Unable to use this ROM", why);
-            continue;
-        }
-        Paths_WriteBegin();
-        if (Paths_User(target, sizeof(target), "game/rpg-yfm.bin")) {
-            char folder[1100], reason[1300];
-            snprintf(folder, sizeof(folder), "%s/game", Paths_UserDir());
-            Paths_WriteError(reason, sizeof(reason), folder); /* mkdir's reason (Paths_MakeDirs) */
-            snprintf(why, why_size, "The game could not use its storage folder, so the disc image cannot be copied.\n\n"
-                     "Try again, or close the game and open it again.\n\n%s", reason);
-            SDL_CloseIO(stream);
-            Platform_ShowError("Yu-Gi-Oh! Forbidden Memories", why);
-            continue;
-        }
-        if (!copy_disc(file, SDL_GetIOSize(stream), target, why, why_size)) {
-            SDL_CloseIO(stream);
-            Platform_ShowError("Unable to use this ROM", why);
-            continue;
-        }
-        SDL_CloseIO(stream);
+        result = select_disc(what, text, record, target, sizeof(target), why, why_size);
+    }
+    if (result > 0) {
         if (strlen(target) >= size) {
             snprintf(why, why_size, "The ROM path is too long.");
             result = -1;
-            break;
+        } else {
+            snprintf(path, size, "%s", target);
         }
-        snprintf(path, size, "%s", target);
-        result = 1;
-        break;
     }
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
     return result;
@@ -348,6 +711,11 @@ int Platform_SelectDisc(char *path, size_t size, char *why, size_t why_size)
 static Picked mod_pick;
 static int mod_picking;
 
+/* A .zip the player opened with the game (OpenWith.java: "Open with" or
+ * Share in another app) is the picker's answer before the picker is asked:
+ * Platform_TakeOpenedMod keeps its URI here for the next Platform_PickModZip. */
+static char opened_uri[2048];
+
 int Platform_PickModZip(char *why, size_t why_size)
 {
     /* Any document, as for the disc: a .zip's type is not the same with
@@ -359,6 +727,13 @@ int Platform_PickModZip(char *why, size_t why_size)
     if (mod_picking) return 0;
     memset(&mod_pick, 0, sizeof(mod_pick));
     mod_picking = 1;
+    if (opened_uri[0]) {
+        snprintf(mod_pick.uri, sizeof(mod_pick.uri), "%s", opened_uri);
+        opened_uri[0] = '\0';
+        mod_pick.result = 1;
+        SDL_SetAtomicInt(&mod_pick.done, 1);
+        return 0;
+    }
     if (test && *test) {
         snprintf(mod_pick.uri, sizeof(mod_pick.uri), "%s", test);
         mod_pick.result = 1;
@@ -367,6 +742,57 @@ int Platform_PickModZip(char *why, size_t why_size)
     }
     SDL_ShowOpenFileDialog(picked, &mod_pick, NULL, filters, 1, NULL, false);
     return 0;
+}
+
+static int opened_record(char *path, size_t size)
+{
+    const char *internal = SDL_GetAndroidInternalStoragePath();
+    return internal && *internal && snprintf(path, size, "%s/open-with.txt", internal) < (int)size;
+}
+
+int Platform_OpenedModWaiting(void)
+{
+    char record[1100];
+    struct stat seen;
+    return opened_record(record, sizeof(record)) && !stat(record, &seen);
+}
+
+int Platform_TakeOpenedMod(char *why, size_t why_size)
+{
+    char record[1100], taken[1110], *text;
+    int what;
+    opened_uri[0] = '\0';
+    if (!opened_record(record, sizeof(record)) || snprintf(taken, sizeof(taken), "%s.taken", record) >= (int)sizeof(taken)) {
+        snprintf(why, why_size, "Could not find the file that was opened with the game.");
+        return 0;
+    }
+    /* renamed before it is read, so that a record OpenWith writes while it
+     * is read is a new one, not removed with this one */
+    if (rename(record, taken)) {
+        snprintf(why, why_size, "Could not find the file that was opened with the game.");
+        return 0;
+    }
+    what = take_pick(taken, NULL, &text);
+    if (what == PICK_CHOSEN && strncmp(text, "content://", 10)) {
+        snprintf(why, why_size, "The game cannot read that file; open it from a file manager or the Downloads app.");
+    } else if (what == PICK_CHOSEN && strlen(text) < sizeof(opened_uri)) {
+        snprintf(opened_uri, sizeof(opened_uri), "%s", text);
+        free(text);
+        fprintf(stderr, "memories-pc: opened with the game: a URI of %u characters\n", (unsigned)strlen(opened_uri));
+        return 1;
+    } else if (what == PICK_CHOSEN)
+        snprintf(why, why_size, "The address of that file is too long to open.");
+    else if (what == PICK_NONE)
+        snprintf(why, why_size, "That file was opened too long ago. Open it with the game again.");
+    else
+        snprintf(why, why_size, "%s", text ? text : "That file could not be opened.");
+    free(text);
+    return 0;
+}
+
+void Platform_DropOpenedMod(void)
+{
+    opened_uri[0] = '\0';
 }
 
 int Platform_PickedModZip(char *why, size_t why_size)
@@ -378,11 +804,17 @@ int Platform_PickedModZip(char *why, size_t why_size)
         return -2;
     }
     if (!mod_pick.result) return -1;
-    fprintf(stderr, "memories-pc: mod chosen: %s\n", mod_pick.uri);
+    fprintf(stderr, "memories-pc: mod chosen: a URI of %u characters\n", (unsigned)strlen(mod_pick.uri));
     return 1;
 }
 
-int Platform_FetchModZip(char *path, size_t size, char *why, size_t why_size)
+/* On the import's thread (import_job.h), never the game's: the copy of a
+ * big document takes minutes. The document is opened through SDL, which
+ * attaches the thread to Java itself (SDL_IOFromFile -> Android_JNI_GetEnv,
+ * detached when the thread ends), so no call here needs the game thread's
+ * JNIEnv. */
+int Platform_FetchModZip(char *path, size_t size, char *why, size_t why_size, unsigned *done, unsigned *total_size,
+                         const int *cancel)
 {
     static unsigned char buffer[1 << 16];
     char folder[1024];
@@ -397,9 +829,40 @@ int Platform_FetchModZip(char *path, size_t size, char *why, size_t why_size)
         return 0;
     }
     Mods_ImportCleanup(folder); /* what an import cut short left */
-    if (!(stream = SDL_IOFromFile(mod_pick.uri, "rb"))) {
+    /* A provider's SecurityException (a read right lost with a restart, or
+     * refused by the sender) is not caught by SDL and stays pending. */
+    stream = SDL_IOFromFile(mod_pick.uri, "rb");
+    if (java_failed((JNIEnv *)SDL_GetAndroidJNIEnv())) {
+        if (stream)
+            SDL_CloseIO(stream);
+        snprintf(why, why_size, "Could not read that file: the game may not open it any more.");
+        return 0;
+    }
+    if (!stream) {
         snprintf(why, why_size, "Could not read that file: %s", SDL_GetError());
         return 0;
+    }
+    {
+        /* The copy first needs room of its own (the import checks for the
+         * unpacked mods later); a size the provider does not give is -1. */
+        Sint64 known = SDL_GetIOSize(stream);
+        struct statvfs space;
+        if (known > (Sint64)MODS_IMPORT_ZIP_BYTES) {
+            snprintf(why, why_size, "That file is too large for a mod (more than %lu MB).",
+                     (unsigned long)(MODS_IMPORT_ZIP_BYTES >> 20) + 1);
+            SDL_CloseIO(stream);
+            return 0;
+        }
+        if (known > 0)
+            __atomic_store_n(total_size, (unsigned)known, __ATOMIC_RELEASE);
+        if (known > 0 && !statvfs(folder, &space) &&
+            (Sint64)space.f_bavail * (Sint64)space.f_frsize < known + (16 << 20)) {
+            snprintf(why, why_size, "There is not enough free space to copy the .zip: it needs %lld MB, and %lld MB "
+                     "are free.", (long long)(known >> 20) + 1,
+                     (long long)((Sint64)space.f_bavail * (Sint64)space.f_frsize >> 20));
+            SDL_CloseIO(stream);
+            return 0;
+        }
     }
     if (!(out = fopen(path, "wb"))) {
         snprintf(why, why_size, "Could not write in the mods folder: %s.", strerror(errno));
@@ -407,14 +870,20 @@ int Platform_FetchModZip(char *path, size_t size, char *why, size_t why_size)
         return 0;
     }
     while ((got = SDL_ReadIO(stream, buffer, sizeof(buffer))) > 0) {
+        if (__atomic_load_n(cancel, __ATOMIC_ACQUIRE)) {
+            snprintf(why, why_size, "Cancelled.");
+            ok = 0;
+            break;
+        }
         if (!total && (got < 4 || memcmp(buffer, "PK", 2) || (buffer[2] != 3 && buffer[2] != 5))) {
             snprintf(why, why_size, "That file is not a .zip.");
             ok = 0;
             break;
         }
         total += (Sint64)got;
-        if (total > (1 << 30)) {
-            snprintf(why, why_size, "That file is too large for a mod (more than 1 GB).");
+        if (total > (Sint64)MODS_IMPORT_ZIP_BYTES) {
+            snprintf(why, why_size, "That file is too large for a mod (more than %lu MB).",
+                     (unsigned long)(MODS_IMPORT_ZIP_BYTES >> 20) + 1);
             ok = 0;
             break;
         }
@@ -423,6 +892,7 @@ int Platform_FetchModZip(char *path, size_t size, char *why, size_t why_size)
             ok = 0;
             break;
         }
+        __atomic_add_fetch(done, (unsigned)got, __ATOMIC_RELEASE);
     }
     if (ok && SDL_GetIOStatus(stream) == SDL_IO_STATUS_ERROR) {
         snprintf(why, why_size, "Could not read that file: %s", SDL_GetError());
@@ -443,6 +913,199 @@ int Platform_FetchModZip(char *path, size_t size, char *why, size_t why_size)
     }
     fprintf(stderr, "memories-pc: mod .zip copied to %s (%lld bytes)\n", path, (long long)total);
     return 1;
+}
+
+/* --- a mods folder of the phone's storage (the Mods panel's Mods folder...) --- */
+
+/* ModsFolderPicker.java and ModsFolderAccess.java ask the system and write
+ * the answer to mods-folder.txt in the internal files folder (ModsFolderBase,
+ * read with take_pick as DiscPicker's is): the folder's path, then whether
+ * the game may read it ("All files access"). Both are asynchronous: the panel
+ * asks for the answer once per pump (mods_window.c, ModsWindow_SetFolderPicker
+ * and ModsWindow_SetFolderAccess). */
+static char folder_request[32];
+static int folder_asking;
+
+static int folder_record(char *path, size_t size)
+{
+    const char *internal = SDL_GetAndroidInternalStoragePath();
+    return internal && *internal && snprintf(path, size, "%s/mods-folder.txt", internal) < (int)size;
+}
+
+/* Starts activity `name` for a new request: any earlier answer is stale. */
+static int folder_start(const char *name, char *why, size_t why_size)
+{
+    char record[1024];
+    static int serial;
+    if (!folder_record(record, sizeof(record))) {
+        snprintf(why, why_size, "Android gave the app no internal folder.");
+        return -1;
+    }
+    remove(record);
+    snprintf(folder_request, sizeof(folder_request), "mf%d", ++serial);
+    /* a task of its own, any earlier one of it cleared: NEW_TASK | CLEAR_TASK */
+    if (!start_app_activity(name, 0, folder_request, 0x10000000 | 0x00008000)) {
+        snprintf(why, why_size, "The system would not open its screen for that.");
+        return -1;
+    }
+    folder_asking = 1;
+    return 0;
+}
+
+/* The answer: PICK_NONE while there is none, else the kind (PICK_*). A chosen
+ * folder's path goes whole into `path` (when there is one; the other kinds' text
+ * is the reason, in `why`): one that does not fit is no answer, as a cut path
+ * is another folder. */
+static int folder_answer(char *path, size_t size, char *why, size_t why_size)
+{
+    char record[1024], *taken = NULL;
+    int what;
+    if (!folder_asking || !folder_record(record, sizeof(record))) return PICK_NONE;
+    what = take_pick(record, folder_request, &taken);
+    if (what == PICK_NONE) return PICK_NONE;
+    folder_asking = 0;
+    why[0] = '\0';
+    if (what == PICK_CHOSEN && path) {
+        if (strlen(taken ? taken : "") >= size) {
+            snprintf(why, why_size, "That folder's path is too long for the game to keep.");
+            what = PICK_FAILED;
+        } else {
+            snprintf(path, size, "%s", taken ? taken : "");
+        }
+    } else {
+        snprintf(why, why_size, "%s", taken ? taken : "");
+    }
+    free(taken);
+    return what;
+}
+
+/* At the start, before the mods are scanned (menu.c): the folder the player
+ * chose in the picker when the system ended the last process while it was in
+ * front, so that nobody was there to read the answer. Taken as take_pick takes
+ * the disc's: a fresh one only. Only a folder is taken (1, its path); what the
+ * access page left, a refusal or a cancel is dropped. */
+int Platform_TakePendingModsFolder(char *path, size_t size)
+{
+    char record[1024], *taken = NULL;
+    int what, found = 0;
+    if (folder_asking || !folder_record(record, sizeof(record))) return 0; /* a pick of this process is its own */
+    what = take_pick(record, NULL, &taken);
+    if (what == PICK_CHOSEN && taken && taken[0] == '/' && strlen(taken) < size) {
+        snprintf(path, size, "%s", taken);
+        found = 1;
+    }
+    if (what != PICK_NONE)
+        fprintf(stderr, "memories-pc: an answer about the mods folder from before this start: %s\n",
+                found ? path : "dropped");
+    free(taken);
+    return found;
+}
+
+int Platform_PickModsFolder(char *why, size_t why_size)
+{
+    const char *test = getenv("MEMORIES_PICK_FOLDER");
+    if (test && *test) { /* scripted runs: this folder, without the picker */
+        folder_asking = 2;
+        return 0;
+    }
+    return folder_start("org.yfmredecomp.game.ModsFolderPicker", why, why_size);
+}
+
+int Platform_PickedModsFolder(char *path, size_t size, char *why, size_t why_size)
+{
+    int what;
+    if (folder_asking == 2) {
+        folder_asking = 0;
+        snprintf(path, size, "%s", getenv("MEMORIES_PICK_FOLDER"));
+        return 1;
+    }
+    what = folder_answer(path, size, why, why_size);
+    if (what == PICK_NONE) return 0;
+    if (what == PICK_CHOSEN) return 1;
+    if (what == PICK_CANCELLED) return -1;
+    if (!*why) snprintf(why, why_size, "The folder picker failed.");
+    return -2;
+}
+
+/* A question of ModsFolderAccess (`method`: "has" or "canAsk", both taking the
+ * Context and answering a boolean), through JNI (the host stack: callers are
+ * the panel's handlers, which run in the pump). What cannot be found out is
+ * answered yes: it is not asked about. */
+typedef struct {
+    const char *method;
+    int result;
+} FolderQuery;
+
+static void folder_ask_java(void *argument)
+{
+    FolderQuery *query = argument;
+    int *result = &query->result;
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject activity = env ? (jobject)SDL_GetAndroidActivity() : NULL;
+    jclass activity_class = NULL, loader_class = NULL, found = NULL;
+    jmethodID get_loader = NULL, load = NULL, method = NULL;
+    jobject loader = NULL;
+    jstring name = NULL;
+    *result = 1; /* what cannot be found out is not asked about */
+    if (!activity) return;
+    if ((*env)->PushLocalFrame(env, 16) < 0) {
+        java_failed(env);
+        (*env)->DeleteLocalRef(env, activity);
+        return;
+    }
+#define CHECKED(value) java_ok(env, (const void *)(value))
+    if (CHECKED(activity_class = (*env)->GetObjectClass(env, activity)) &&
+        CHECKED(get_loader = (*env)->GetMethodID(env, activity_class, "getClassLoader", "()Ljava/lang/ClassLoader;")) &&
+        CHECKED(loader = (*env)->CallObjectMethod(env, activity, get_loader)) &&
+        CHECKED(loader_class = (*env)->GetObjectClass(env, loader)) &&
+        CHECKED(load = (*env)->GetMethodID(env, loader_class, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;")) &&
+        CHECKED(name = (*env)->NewStringUTF(env, "org.yfmredecomp.game.ModsFolderAccess")) &&
+        CHECKED(found = (jclass)(*env)->CallObjectMethod(env, loader, load, name)) &&
+        CHECKED(method = (*env)->GetStaticMethodID(env, found, query->method, "(Landroid/content/Context;)Z"))) {
+        jboolean has = (*env)->CallStaticBooleanMethod(env, found, method, activity);
+        if (!java_failed(env)) *result = has ? 1 : 0;
+    }
+#undef CHECKED
+    (*env)->PopLocalFrame(env, NULL);
+    (*env)->DeleteLocalRef(env, activity);
+}
+
+static int folder_query(const char *method)
+{
+    FolderQuery query = {method, 1};
+    if (getenv("MEMORIES_PICK_FOLDER")) return 1; /* scripted runs */
+    Memories_OnHostStack(folder_ask_java, &query);
+    return query.result;
+}
+
+int Platform_ModsFolderAccess(void)
+{
+    return folder_query("has");
+}
+
+int Platform_ModsFolderCanAsk(void)
+{
+    return folder_query("canAsk");
+}
+
+const char *Platform_ModsFolderRight(void)
+{
+    return SDL_GetAndroidSDKVersion() >= 30 ? "All files access" : "Storage";
+}
+
+int Platform_AskModsFolderAccess(char *why, size_t why_size)
+{
+    return folder_start("org.yfmredecomp.game.ModsFolderAccess", why, why_size);
+}
+
+int Platform_AskedModsFolderAccess(char *why, size_t why_size)
+{
+    int what = folder_answer(NULL, 0, why, why_size);
+    if (what == PICK_NONE) return 0;
+    if (what == PICK_CHOSEN) return 1;
+    if (what == PICK_CANCELLED) return -1;
+    if (!*why) snprintf(why, why_size, "Android would not show its page for that.");
+    return -2;
 }
 
 #ifndef __LP64__
@@ -472,6 +1135,40 @@ static int four_gigabytes(void)
 }
 #endif
 
+/* printf onto a growing text (*text NULL at first; NULL again, and nothing
+ * more added, once memory ran out). */
+static void add_detail(char **text, size_t *used, size_t *room, const char *format, ...)
+{
+    va_list arguments;
+    int length;
+    for (;;) {
+        if (!*text && *used) return; /* out of memory earlier */
+        if (*text) {
+            va_start(arguments, format);
+            length = vsnprintf(*text + *used, *room - *used, format, arguments);
+            va_end(arguments);
+            if (length < 0) return;
+            if ((size_t)length < *room - *used) {
+                *used += (size_t)length;
+                return;
+            }
+        }
+        {
+            size_t wanted = *room ? *room * 2 : 16384;
+            char *grown = realloc(*text, wanted);
+            if (!grown) {
+                free(*text);
+                *text = NULL;
+                *used = 1;
+                return;
+            }
+            if (!*text) grown[0] = '\0';
+            *text = grown;
+            *room = wanted;
+        }
+    }
+}
+
 int Platform_GuestMemoryHelp(char *why, size_t size)
 {
     const char *failed = Memories_GuestMapError();
@@ -486,9 +1183,82 @@ int Platform_GuestMemoryHelp(char *why, size_t size)
         return 1;
     }
 #endif
-    snprintf(why, size, "The game could not set up the memory it runs in on this device: %s.\n\n"
-             "Please report it with the app's log (adb logcat -s memories).",
-             *failed ? failed : "the reason is in the log");
+    {
+        /* What the player sees (a screenshot of it is enough to go on) and
+         * the report Share and Save hand out, with the process's mappings
+         * below 4 GB, where the guest's fixed ranges are: who holds them
+         * (an app's Java runtime, notes/pc-build.md "Android arm64") is the
+         * whole question. */
+        const char *occupants = Memories_GuestMapOccupants();
+        char maker[PROP_VALUE_MAX], model[PROP_VALUE_MAX], release[PROP_VALUE_MAX], heap[PROP_VALUE_MAX];
+        char limit[PROP_VALUE_MAX], uffd[PROP_VALUE_MAX], message[900], text[512], range[48], holder[200];
+        char lead[300], facts[480];
+        char version[sizeof(((struct utsname *)0)->release)];
+        struct utsname kernel;
+        int refuses = Memories_KernelRefusesTakenRange(), shown, start_skip = 0, name_at = 0, parsed;
+        unsigned low = 0, high = 0;
+        size_t used = 0, room = 0;
+        char *details = NULL;
+        FILE *maps;
+#define PROPERTY(name, out) (out[0] = '\0', __system_property_get(name, out), out[0] ? out : "?")
+        if (uname(&kernel)) {
+            snprintf(kernel.release, sizeof(kernel.release), "?");
+            snprintf(kernel.machine, sizeof(kernel.machine), "?");
+        }
+        /* Short: the system's box does not scroll in landscape, and its
+         * buttons sit under the text. The kernel's version without its
+         * build suffix; of the first holder ("80000000-80200000 rw-p
+         * [anon:dalvik-free list large object space]") its range and name. */
+        snprintf(version, sizeof(version), "%.*s", (int)strcspn(kernel.release, "-"), kernel.release);
+        parsed = sscanf(failed, "the addresses from 0x%x to 0x%x", &low, &high) == 2;
+        snprintf(range, sizeof(range), "0x%08X-0x%08X", low, high);
+        snprintf(holder, sizeof(holder), "%.*s", (int)strcspn(occupants, "\n"), occupants);
+        if (sscanf(holder, "%*x-%*x%n %*s %n", &start_skip, &name_at) >= 0 && start_skip > 0 && name_at > 0 &&
+            (size_t)name_at < strlen(holder)) {
+            const char *name = holder + name_at;
+            size_t length = strlen(name);
+            if (!strncmp(name, "[anon:", 6) && length > 7 && name[length - 1] == ']') name += 6, length -= 7;
+            snprintf(text, sizeof(text), "%.*s %.*s", start_skip, holder, (int)length, name);
+            snprintf(holder, sizeof(holder), "%s", text);
+        }
+        /* A range that something holds, or another failure (no shared
+         * memory for the game's RAM, a refused mapping), told as it is. */
+        if (parsed && strstr(failed, "already holds"))
+            snprintf(lead, sizeof(lead), "%s already uses memory this game needs (%s).",
+                     strstr(occupants, "dalvik") ? "Android's Java runtime" : "Something else in the app", range);
+        else
+            snprintf(lead, sizeof(lead), "The game could not set up its memory: %s.",
+                     *failed ? failed : "the reason is in the report");
+        snprintf(facts, sizeof(facts), "%s %s, Android %s, Linux %s, heap %s\nHeld by %s",
+                 PROPERTY("ro.product.manufacturer", maker), PROPERTY("ro.product.model", model),
+                 PROPERTY("ro.build.version.release", release), version, PROPERTY("dalvik.vm.heapsize", heap),
+                 holder[0] ? holder : "nothing found there now");
+        snprintf(message, sizeof(message), "%s\nPlease tap Share and send the report to us on Discord or GitHub.\n\n%s",
+                 lead, facts);
+        add_detail(&details, &used, &room, "failed step: %s\n", *failed ? failed : "(none recorded)");
+        add_detail(&details, &used, &room, "kernel: %s %s; MAP_FIXED_NOREPLACE %s\n", kernel.release,
+                   kernel.machine, refuses > 0 ? "known (4.17+)"
+                                   : refuses == 0 ? "not known (before 4.17: taken as a hint)" : "not probed");
+        add_detail(&details, &used, &room, "dalvik.vm.heapsize %s, heapgrowthlimit %s, enable_uffd_gc %s\n", heap,
+                   PROPERTY("dalvik.vm.heapgrowthlimit", limit), PROPERTY("ro.dalvik.vm.enable_uffd_gc", uffd));
+        add_detail(&details, &used, &room, "held by:\n%s", occupants[0] ? occupants : "(nothing found there now)\n");
+        add_detail(&details, &used, &room, "\nthe process's mappings below 4 GB (/proc/self/maps):\n");
+        if ((maps = fopen("/proc/self/maps", "r")) != NULL) {
+            unsigned long long start;
+            while (fgets(text, sizeof(text), maps))
+                if (sscanf(text, "%llx-", &start) == 1 && start < 0x100000000ull)
+                    add_detail(&details, &used, &room, "%s", text);
+            fclose(maps);
+        }
+#undef PROPERTY
+        shown = Android_OfferStartupReport("The game cannot start", message,
+                                           details ? details : "(no memory for the details)");
+        free(details);
+        if (shown) return 0;
+        /* No box with buttons (a scripted run, or none could be shown):
+         * the caller's error box, whose text is all there is. */
+        snprintf(why, size, "%s\nPlease send a screenshot of this to us on Discord or GitHub.\n\n%s", lead, facts);
+    }
     return 1;
 }
 
@@ -501,16 +1271,26 @@ static int java_failed(JNIEnv *env)
     return 1;
 }
 
-/* Starts Restart.java's activity (a process of its own) with this process's
- * id: 1 when the system took the request. */
-static int start_restart_activity(void)
+/* A JNI call's result, good when it is not NULL and no exception is
+ * pending: the exception is looked for even when the call gave NULL (a
+ * failed call does both), so none is left pending for the next call. */
+static int java_ok(JNIEnv *env, const void *value)
+{
+    return !java_failed(env) && value != NULL;
+}
+
+/* Starts the app's activity `name` (Restart.java's, a process of its own,
+ * with this process's id as the "pid" extra; DiscPicker.java's, with the
+ * pick's id as the "id" extra) with the Intent flags `flags`: 1 when the
+ * system took the request. pid 0 and id NULL put no extra. */
+static int start_app_activity(const char *name, int pid, const char *id, int flags)
 {
     JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
     jobject activity = env ? (jobject)SDL_GetAndroidActivity() : NULL;
     jclass intent_class = NULL, activity_class = NULL;
-    jmethodID make = NULL, set_class = NULL, put_int = NULL, add_flags = NULL, start = NULL;
+    jmethodID make = NULL, set_class = NULL, put_int = NULL, put_text = NULL, add_flags = NULL, start = NULL;
     jobject intent = NULL;
-    jstring name = NULL, key = NULL;
+    jstring class_name = NULL, key = NULL, id_key = NULL, id_text = NULL;
     int ok = 0;
     if (!activity) return 0;
     if ((*env)->PushLocalFrame(env, 16) < 0) {
@@ -520,21 +1300,25 @@ static int start_restart_activity(void)
     }
     /* Each call is checked before the next: a JNI call with an exception
      * pending aborts the process under CheckJNI. */
-#define CHECKED(value) ((value) && !java_failed(env))
+#define CHECKED(value) java_ok(env, (const void *)(value))
     if (CHECKED(intent_class = (*env)->FindClass(env, "android/content/Intent")) &&
         CHECKED(make = (*env)->GetMethodID(env, intent_class, "<init>", "()V")) &&
         CHECKED(set_class = (*env)->GetMethodID(env, intent_class, "setClassName",
                                                 "(Landroid/content/Context;Ljava/lang/String;)Landroid/content/Intent;")) &&
         CHECKED(put_int = (*env)->GetMethodID(env, intent_class, "putExtra", "(Ljava/lang/String;I)Landroid/content/Intent;")) &&
+        CHECKED(put_text = (*env)->GetMethodID(env, intent_class, "putExtra",
+                                               "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;")) &&
         CHECKED(add_flags = (*env)->GetMethodID(env, intent_class, "addFlags", "(I)Landroid/content/Intent;")) &&
         CHECKED(activity_class = (*env)->GetObjectClass(env, activity)) &&
         CHECKED(start = (*env)->GetMethodID(env, activity_class, "startActivity", "(Landroid/content/Intent;)V")) &&
         CHECKED(intent = (*env)->NewObject(env, intent_class, make)) &&
-        CHECKED(name = (*env)->NewStringUTF(env, "org.yfmredecomp.game.Restart")) &&
+        CHECKED(class_name = (*env)->NewStringUTF(env, name)) &&
         CHECKED(key = (*env)->NewStringUTF(env, "pid")) &&
-        CHECKED((*env)->CallObjectMethod(env, intent, set_class, activity, name)) &&
-        CHECKED((*env)->CallObjectMethod(env, intent, put_int, key, (jint)getpid())) &&
-        CHECKED((*env)->CallObjectMethod(env, intent, add_flags, (jint)0x10000000))) { /* FLAG_ACTIVITY_NEW_TASK */
+        CHECKED((*env)->CallObjectMethod(env, intent, set_class, activity, class_name)) &&
+        (pid <= 0 || CHECKED((*env)->CallObjectMethod(env, intent, put_int, key, (jint)pid))) &&
+        (!id || (CHECKED(id_key = (*env)->NewStringUTF(env, "id")) && CHECKED(id_text = (*env)->NewStringUTF(env, id)) &&
+                 CHECKED((*env)->CallObjectMethod(env, intent, put_text, id_key, id_text)))) &&
+        CHECKED((*env)->CallObjectMethod(env, intent, add_flags, (jint)flags))) {
         (*env)->CallVoidMethod(env, activity, start, intent);
         ok = !java_failed(env);
     }
@@ -546,7 +1330,7 @@ static int start_restart_activity(void)
 
 static void restart_on_host(void *result)
 {
-    if (!start_restart_activity()) {
+    if (!start_app_activity("org.yfmredecomp.game.Restart", (int)getpid(), NULL, 0x10000000)) { /* FLAG_ACTIVITY_NEW_TASK */
         fprintf(stderr, "memories-pc: restart: the restart activity did not start; close the app and open it again\n");
         *(int *)result = -1;
         return;
@@ -565,8 +1349,105 @@ static void restart_on_host(void *result)
 int Platform_RestartGame(void)
 {
     int result = 0;
+    ModsWindow_StopJobs(); /* the activity ends this process: atexit never runs */
     Memories_OnHostStack(restart_on_host, &result); /* JNI: never from the game stack */
     return result;
+}
+
+/* --- message boxes, through MessageBox.java (platform.h) -------------- */
+
+typedef struct {
+    const SDL_MessageBoxData *data;
+    int button;
+    int shown;
+} JavaBox;
+
+/* The box in the system's alert (MessageBox.show): box->shown stays 0 when
+ * it could not be, and SDL's is shown instead. */
+static void java_box(void *argument)
+{
+    JavaBox *box = argument;
+    const SDL_MessageBoxData *data = box->data;
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject activity = env ? (jobject)SDL_GetAndroidActivity() : NULL;
+    jclass activity_class = NULL, loader_class = NULL, string_class = NULL, found = NULL;
+    jmethodID get_loader = NULL, load = NULL, show = NULL;
+    jobject loader = NULL;
+    jstring name = NULL, title = NULL, message = NULL;
+    jobjectArray texts = NULL;
+    jintArray ids = NULL, flags = NULL;
+    jint id[3], flag[3];
+    int i, ok;
+    if (!activity) return;
+    if (data->numbuttons < 1 || data->numbuttons > 3 || (*env)->PushLocalFrame(env, 24) < 0) {
+        java_failed(env);
+        (*env)->DeleteLocalRef(env, activity);
+        return;
+    }
+    for (i = 0; i < data->numbuttons; i++) {
+        id[i] = data->buttons[i].buttonID;
+        flag[i] = (jint)data->buttons[i].flags;
+    }
+    /* MessageBox is the app's: a thread native code attached finds only the
+     * system's classes with FindClass, so it comes through the activity's
+     * class loader, as HdDownload does. */
+#define CHECKED(value) java_ok(env, (const void *)(value))
+    ok = CHECKED(activity_class = (*env)->GetObjectClass(env, activity)) &&
+         CHECKED(get_loader = (*env)->GetMethodID(env, activity_class, "getClassLoader", "()Ljava/lang/ClassLoader;")) &&
+         CHECKED(loader = (*env)->CallObjectMethod(env, activity, get_loader)) &&
+         CHECKED(loader_class = (*env)->GetObjectClass(env, loader)) &&
+         CHECKED(load = (*env)->GetMethodID(env, loader_class, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;")) &&
+         CHECKED(name = (*env)->NewStringUTF(env, "org.yfmredecomp.game.MessageBox")) &&
+         CHECKED(found = (jclass)(*env)->CallObjectMethod(env, loader, load, name)) &&
+         CHECKED(show = (*env)->GetStaticMethodID(env, found, "show",
+                                                  "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;"
+                                                  "[Ljava/lang/String;[I[I)I")) &&
+         CHECKED(string_class = (*env)->FindClass(env, "java/lang/String")) &&
+         CHECKED(title = (*env)->NewStringUTF(env, data->title ? data->title : "")) &&
+         CHECKED(message = (*env)->NewStringUTF(env, data->message ? data->message : "")) &&
+         CHECKED(texts = (*env)->NewObjectArray(env, data->numbuttons, string_class, NULL)) &&
+         CHECKED(ids = (*env)->NewIntArray(env, data->numbuttons)) &&
+         CHECKED(flags = (*env)->NewIntArray(env, data->numbuttons));
+    for (i = 0; ok && i < data->numbuttons; i++) {
+        jstring text = NULL;
+        ok = CHECKED(text = (*env)->NewStringUTF(env, data->buttons[i].text ? data->buttons[i].text : ""));
+        if (ok) {
+            (*env)->SetObjectArrayElement(env, texts, i, text);
+            ok = !java_failed(env);
+        }
+    }
+#undef CHECKED
+    if (ok) {
+        (*env)->SetIntArrayRegion(env, ids, 0, data->numbuttons, id);
+        (*env)->SetIntArrayRegion(env, flags, 0, data->numbuttons, flag);
+        ok = !java_failed(env);
+    }
+    if (ok) {
+        jint chosen = (*env)->CallStaticIntMethod(env, found, show, activity, title, message, texts, ids, flags);
+        if (!java_failed(env) && chosen != -2) {
+            box->button = (int)chosen;
+            box->shown = 1;
+        }
+    } else {
+        fprintf(stderr, "memories-pc: MessageBox.java could not show the box: SDL's instead\n");
+    }
+    (*env)->PopLocalFrame(env, NULL);
+    (*env)->DeleteLocalRef(env, activity);
+}
+
+int Android_ShowMessageBox(const SDL_MessageBoxData *data, int *button)
+{
+    JavaBox box;
+    box.data = data;
+    box.button = -1;
+    box.shown = 0;
+    Memories_OnHostStack(java_box, &box); /* JNI: never from the game stack */
+    if (!box.shown) return SDL_ShowMessageBox(data, button);
+    /* as SDL_ShowMessageBox does: a key held when the box came up is let
+     * go, not left down in SDL's state */
+    SDL_ResetKeyboard();
+    if (button) *button = box.button;
+    return 1;
 }
 
 /* --- the HD pack's download (hd_pack.h), through Java ------------------- */
@@ -1151,6 +2032,10 @@ static void unpack_program(void)
         snprintf(asset, sizeof(asset), "build/symbols/%s.txt", id);
         snprintf(path, sizeof(path), "%s/symbols/%s.txt", directory, id);
         ok = copy_asset(asset, path);
+        /* The variable table (control channel, symbols.c): not needed to play. */
+        snprintf(asset, sizeof(asset), "build/symbols/%s.vars.txt", id);
+        snprintf(path, sizeof(path), "%s/symbols/%s.vars.txt", directory, id);
+        copy_asset(asset, path);
         ok = unpack_files(directory) && ok;
         snprintf(path, sizeof(path), "%s/commit", directory);
         copy_asset("build/commit", path);
@@ -1162,10 +2047,13 @@ static void unpack_program(void)
     setenv("MEMORIES_PROGRAM_DIR", directory, 0);
 }
 
+#ifndef MEMORIES_TRANSLATED
 /* The loader could not put the game where it was linked (android_loader.c):
  * the addresses in a state saved now would not hold in the next launch, nor
  * those of the states saved before in this one. States then go to a folder
- * of this launch alone, emptied at the start. */
+ * of this launch alone, emptied at the start. Not for the translated game,
+ * which is loaded anywhere and carries its states by its build ID
+ * (translated_state_backend.c). */
 static void check_load_bias(void)
 {
     const char *bias = getenv("MEMORIES_ANDROID_LOAD_BIAS");
@@ -1188,28 +2076,104 @@ static void check_load_bias(void)
     fprintf(stderr, "memories-pc: the game is loaded %s bytes from its link address; save states are kept for "
                     "this launch only (%s)\n", bias, directory);
 }
+#endif
+
+/* Java's getExternalFilesDir(null), asked now, into `out`: 0, with the
+ * reason in `why`, when it gives no folder. Asking is also what has the
+ * system make the folder: under scoped storage (Android 11 on) the app
+ * cannot make its own Android/data/<package> folder, the system does when
+ * Java asks for it. SDL_GetAndroidExternalStoragePath keeps its first
+ * answer, so it asks only once. */
+static int external_files_dir(char *out, size_t size, char *why, size_t why_size)
+{
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject activity, file = NULL, text = NULL;
+    jclass type;
+    jmethodID method;
+    int ok = 0;
+    if (!env || !(activity = (jobject)SDL_GetAndroidActivity())) {
+        snprintf(why, why_size, "Android gave no activity to ask for the folder");
+        return 0;
+    }
+    if ((type = (*env)->GetObjectClass(env, activity)) != NULL &&
+        (method = (*env)->GetMethodID(env, type, "getExternalFilesDir", "(Ljava/lang/String;)Ljava/io/File;")) != NULL)
+        file = (*env)->CallObjectMethod(env, activity, method, (jstring)NULL);
+    if (type) (*env)->DeleteLocalRef(env, type);
+    if (file && !(*env)->ExceptionCheck(env) && (type = (*env)->GetObjectClass(env, file)) != NULL) {
+        if ((method = (*env)->GetMethodID(env, type, "getAbsolutePath", "()Ljava/lang/String;")) != NULL)
+            text = (*env)->CallObjectMethod(env, file, method);
+        (*env)->DeleteLocalRef(env, type);
+    }
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        snprintf(why, why_size, "Android's getExternalFilesDir failed");
+    } else if (!text) {
+        snprintf(why, why_size, "Android gave no folder (the shared storage is not mounted, or Android could not make the folder)");
+    } else {
+        const char *chars = (*env)->GetStringUTFChars(env, (jstring)text, NULL);
+        if (chars) {
+            ok = *chars && snprintf(out, size, "%s", chars) < (int)size;
+            (*env)->ReleaseStringUTFChars(env, (jstring)text, chars);
+        }
+        if (!ok) snprintf(why, why_size, "Android's folder name could not be read");
+    }
+    if (text) (*env)->DeleteLocalRef(env, text);
+    if (file) (*env)->DeleteLocalRef(env, file);
+    (*env)->DeleteLocalRef(env, activity);
+    return ok;
+}
+
+/* Why `files` could not be made (mkdir's `error`), with what is there of
+ * it: the folder, its package folder and Android/data, each there (its
+ * owner and mode) or stat's reason, beside the app's own user and the
+ * Android version, so a player's report tells which of them is in the way. */
+static void describe_folder(const char *files, int error, char *why, size_t why_size)
+{
+    char level[1024];
+    int used, i;
+    used = snprintf(why, why_size, "%s: %s; Android %d, the app is user %u", files,
+                    error ? strerror(error) : "the system gave no reason", SDL_GetAndroidSDKVersion(),
+                    (unsigned)getuid());
+    snprintf(level, sizeof(level), "%s", files);
+    for (i = 0; i < 3 && used >= 0 && (size_t)used < why_size; i++) {
+        struct stat seen;
+        char *name = strrchr(level, '/');
+        const char *label = name ? name + 1 : NULL;
+        int more;
+        if (!name || name == level) break;
+        if (i == 2) { /* "Android/data", as a player's file manager names it */
+            const char *above = name;
+            while (above > level && above[-1] != '/') above--;
+            label = above;
+        }
+        if (stat(level, &seen))
+            more = snprintf(why + used, why_size - (size_t)used, "; %s: %s", label, strerror(errno));
+        else
+            more = snprintf(why + used, why_size - (size_t)used, "; %s: there, owner %u, mode %03o", label,
+                            (unsigned)seen.st_uid, (unsigned)(seen.st_mode & 0777));
+        if (more < 0) break;
+        used += more;
+        *name = 0;
+    }
+}
 
 /* The player's folder (the external files folder, top of this file), made
  * if it is not there yet; NULL when it cannot be, with the reason in `why`.
  * While the shared storage is not mounted (it can be unmounted, and may
  * not be mounted yet just after a boot) Java's getExternalFilesDir gives
- * no folder, and SDL asks Java again on the next call: so a few seconds
- * of asking again, and the storage mounted meanwhile reaches this process
- * too. There is no other folder to fall back on: the disc image and the
- * saves are in this one, and a second folder would split them. */
+ * no folder; it is asked again each time (external_files_dir), so a few
+ * seconds of asking again, and the storage mounted meanwhile reaches this
+ * process too. There is no other folder to fall back on: the disc image and
+ * the saves are in this one, and a second folder would split them. */
 static const char *user_folder(char *why, size_t why_size)
 {
-    const char *files = NULL;
-    char said[600] = "";
+    static char files[1024];
+    char said[1000] = "";
     int attempt;
     for (attempt = 0; attempt < 40; attempt++) { /* 10 s */
         if (attempt) SDL_Delay(250);
-        SDL_ClearError();
-        files = SDL_GetAndroidExternalStoragePath();
-        if (!files || !*files) {
-            snprintf(why, why_size, "Android gave no folder: %s",
-                     *SDL_GetError() ? SDL_GetError() : "the system gave no reason");
-            files = NULL;
+        if (!external_files_dir(files, sizeof(files), why, why_size)) {
+            /* the reason is in `why` */
         } else if (!Paths_MakeDirs(files)) {
             if (attempt) fprintf(stderr, "memories-pc: the external files folder is there after %d ms\n", attempt * 250);
             return files;
@@ -1217,11 +2181,7 @@ static const char *user_folder(char *why, size_t why_size)
             /* Even "File exists" is waited for: just as the storage mounts,
              * Java may give the folder (made under /data/media) while mkdir
              * here says it exists, whether or not stat sees it yet. */
-            int error = errno;
-            struct stat seen;
-            int found = stat(files, &seen) ? errno : 0;
-            snprintf(why, why_size, "%s: %s; stat: %s", files, error ? strerror(error) : "the system gave no reason",
-                     found ? strerror(found) : "there");
+            describe_folder(files, errno, why, why_size);
         }
         if (strcmp(said, why)) { /* each new reason once */
             fprintf(stderr, "memories-pc: no external files folder yet after %d ms (%s); waiting for the storage\n",
@@ -1238,7 +2198,7 @@ int Memories_AndroidMain(int argc, char **argv)
 {
     static char name[] = "memories-pc";
     char *args[] = {name, NULL};
-    char why[600], message[900];
+    char why[1000], message[2000];
     const char *files;
     (void)argc;
     (void)argv;
@@ -1265,15 +2225,24 @@ int Memories_AndroidMain(int argc, char **argv)
             if (named && *named)
                 fprintf(stderr, "memories-pc: nor the MEMORIES_USER_DIR environment.txt names: %s: %s\n", named,
                         strerror(errno));
-            snprintf(message, sizeof(message), "The game could not use its storage folder right now.\n\n"
-                     "Close the game and open it again.\n\n(%s)", why);
+            snprintf(message, sizeof(message), "The game could not use its storage folder.\n\n"
+                     "Close the game and open it again. If this comes back:\n"
+                     "- restart the phone;\n"
+                     "- if a file manager shows the folder Android/data/org.yfmredecomp.game, delete it and open "
+                     "the game again (the saves in it go with it: copy them out first if you can);\n"
+                     "- if you never played, Settings > Apps > the game > Storage > Clear storage;\n"
+                     "- last, uninstall the game and install it again (this too removes the saves; a game of the "
+                     "same name signed by someone else must go first).\n\n(%s)", why);
             Platform_ShowError("Yu-Gi-Oh! Forbidden Memories", message);
             return 1;
         }
         fprintf(stderr, "memories-pc: environment.txt names the user folder: %s\n", named);
     }
     unpack_program();
+    if (files) forget_old_pick(files);
+#ifndef MEMORIES_TRANSLATED
     check_load_bias();
+#endif
     /* The window is resizable, which SDL takes for "any orientation";
      * the game is a landscape picture. Which landscape follows what is
      * asked again once the window is made (Android_ApplyScreenRotation). */
@@ -1290,10 +2259,18 @@ int Memories_AndroidMain(int argc, char **argv)
         /* Where the game is: its link address when the loader's range held
          * (load bias 0), so crash addresses are the build's symbols' own. */
         Dl_info info;
+#ifdef MEMORIES_TRANSLATED
+        /* Linked at 0 and loaded where the system puts it: symbolize a
+         * crash address as its offset from this. */
+        fprintf(stderr, "memories-pc: Android, user folder %s, libgame.so at %p (translated)\n",
+                getenv("MEMORIES_USER_DIR") ? getenv("MEMORIES_USER_DIR") : "?",
+                dladdr((void *)Memories_AndroidMain, &info) ? info.dli_fbase : NULL);
+#else
         fprintf(stderr, "memories-pc: Android, user folder %s, libgame.so at %p (load bias %s)\n",
                 getenv("MEMORIES_USER_DIR") ? getenv("MEMORIES_USER_DIR") : "?",
                 dladdr((void *)Memories_AndroidMain, &info) ? info.dli_fbase : NULL,
                 getenv("MEMORIES_ANDROID_LOAD_BIAS") ? getenv("MEMORIES_ANDROID_LOAD_BIAS") : "?");
+#endif
     }
     /* main's status through __wrap_exit, as the game's own exit() */
     exit(main(1, args));

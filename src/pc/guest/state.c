@@ -5,9 +5,11 @@
 #include "state_subsystems.h"
 #include "state_remap.h"
 #include "pc/platform/settings.h"
+#include "pc/platform/platform.h"
 #include "pc/platform/paths.h"
 #include "pc/mods/mods.h"
 #include "pc/mods/events.h"
+#include "pc/memory.h"
 #include "image.h"
 #include "retail_image.h"
 #include "pc/audio/spu.h"
@@ -24,6 +26,7 @@
 #include "pc/platform/title_screen.h"
 #include "pc/debug/crash.h"
 #include "pc/debug/log.h"
+#include "pc/tower/tower.h"
 #include "pc/compat/signal.h"
 #include <errno.h>
 #include <stdarg.h>
@@ -374,6 +377,7 @@ void Memories_StateRemapRange(MemoriesState *state, uint32_t from, uint32_t to, 
  * goes back to it instead of into a notice. */
 static char *refusal;
 static size_t refusal_size;
+static int tower_refused;   /* the last load was one a tower refused (Tower_Guard) */
 
 static void refuse(const char *format, ...)
 {
@@ -461,6 +465,14 @@ static void serialize(MemoriesState *state)
         MemoriesModEvent event = {MEMORIES_EVENT_SAVE, MEMORIES_BEFORE, 0, 0, 0, 0, 0};
         Mods_Dispatch(&event);
     }
+    if (Memories_ModPacketsUsed()) {
+        /* The state point is before GsDrawOt: the frame's ordering tables
+         * still link into the mods' packet area, so it goes with them. */
+        uint32_t physical = Memories_ModPacketPhysical;
+        MemoriesStateField fields[] = {{&physical, sizeof(physical)},
+                                       {Memories_ModPacketBase, Memories_ModPacketsUsed()}};
+        Memories_StateChunk(state, "mod-packets", fields, 2);
+    }
     state_subsystems(state);
     {
         MemoriesStateField fields[] = {{(void *)(uintptr_t)MEMORIES_STATE_ENTRY_SP(entry), STACK_TOP - MEMORIES_STATE_ENTRY_SP(entry)}};
@@ -475,6 +487,10 @@ static int save(const char *path, int tell)
     MemoriesState state = {0, NULL, NULL, 0};
     char partial[1024];
     int failed, length;
+    /* Every save comes here (the hotkeys, the menu, autosave, the control
+     * channel): a tower whose mod turns save states off refuses it while
+     * the player is in it (tower.h, Tower_Guard). */
+    if (Tower_Guard(TOWER_GUARD_SAVE_STATE, tell, NULL, 0)) return -1;
     Paths_WriteBegin();
     length = snprintf(partial, sizeof(partial), "%s.partial", path);
     if (length < 0 || (size_t)length >= sizeof(partial)) {
@@ -546,11 +562,29 @@ static void apply(void)
             fprintf(stderr, "memories-pc: state: zeroed variables of '%s' do not match this build\n", region->name);
         }
     }
+    Memories_ModPacketsFrame();
+    chunk = Memories_StateFindChunk(&state, "mod-packets", &size);
+    if (chunk && size > 4 && size - 4 <= MEMORIES_MOD_PACKETS_SIZE) {
+        /* Mapped here too: a new process has no mod that asked for it yet. */
+        uint32_t physical;
+        memcpy(&physical, chunk, sizeof(physical));
+        if (Memories_MapModPackets(physical)) {
+            memcpy(Memories_ModPacketBase, chunk + 4, size - 4);
+            Memories_SetModPacketsUsed((uint32_t)(size - 4));
+        } else {
+            fprintf(stderr, "memories-pc: state: no room for the mods' packet area\n");
+        }
+    }
     state_subsystems(&state);
     chunk = Memories_StateFindChunk(&state, "entry", &size);
     memcpy(&entry, chunk, sizeof(entry));
     chunk = Memories_StateFindChunk(&state, "stack", &size);
     memcpy((void *)(uintptr_t)MEMORIES_STATE_ENTRY_SP(entry), chunk, size);
+    /* The state resumes in the VSync's caller, past the wrapper that clears what the host code left below
+     * the game's frame (platform.h, PLATFORM_SCRUB_DEAD_STACK). Below the restored frames is still the
+     * session before the load's (its VSync, the load's own frames and what they read) until the game's next
+     * VSync(0) clears it, so it is cleared here: 256 KiB, the span of the VSync that presents (libetc.c). */
+    Platform_ScrubGameStackBelow(MEMORIES_STATE_ENTRY_SP(entry), 256u * 1024u);
     free(pending_image);
     pending_image = NULL;
     Spu_Hold(0);
@@ -798,6 +832,16 @@ static int load(const char *path)
     uint32_t header[2];
     size_t size;
     long length;
+    char why[256];
+    tower_refused = 0;
+    /* Every load comes here too: a tower whose mod turns save states off
+     * refuses it while the player is in it (Tower_Guard). */
+    if (Tower_Guard(TOWER_GUARD_LOAD_STATE, 0, why, sizeof(why))) {   /* refuse() tells */
+        if (file) fclose(file);
+        tower_refused = 1;
+        refuse("%s", why);
+        return -1;
+    }
     if (!file) {
         refuse("%s: %s", path, strerror(errno));
         return -1;
@@ -909,11 +953,12 @@ static int from_game_code(void)
 }
 
 int Memories_StateStartupDone(void) { return requests.startup_done; }
+int Memories_StateStartupFailed(void) { return requests.startup_failed; }
 
 static void load_requested(const char *path, int slot)
 {
     if (!load(path)) last_loaded_slot = slot;
-    else Crash_ReportSoft("state load failed", path);
+    else if (!tower_refused) Crash_ReportSoft("state load failed", path);   /* a refusal is no failure */
 }
 
 void Memories_StatePoint(unsigned presented_frames)
@@ -979,21 +1024,17 @@ static int add_region(const char *name, char *data, char *data_end, char *bss, c
 
 int Memories_StateRunGame(int (*entry)(void))
 {
-    void *stack = mmap((void *)(uintptr_t)STACK_BASE, STACK_SIZE, PROT_READ | PROT_WRITE,
-                       MAP_FIXED_NOREPLACE | MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    void *stack = Memories_MapFixed((void *)(uintptr_t)STACK_BASE, STACK_SIZE, PROT_READ | PROT_WRITE,
+                                    MAP_FIXED_NOREPLACE | MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     unsigned i;
     if (stack != (void *)(uintptr_t)STACK_BASE) {
         /* Never another address: the game's return addresses and pointers
-         * in a save state are on this one. MAP_FIXED_NOREPLACE refuses a
-         * range that holds a mapping (EEXIST); a kernel older than 4.17
-         * takes the address as a hint instead and may put it elsewhere. */
+         * in a save state are on this one. Memories_MapFixed refuses a
+         * range that holds a mapping (EEXIST) on every kernel. */
         int error = errno;
-        if (stack != MAP_FAILED) munmap(stack, STACK_SIZE);
         fprintf(stderr, "memories-pc: the game stack needs 0x%08x-0x%08x, %s; the game cannot run without it\n",
                 (unsigned)STACK_BASE, (unsigned)STACK_TOP,
-                stack == MAP_FAILED ? (error == EEXIST ? "which something else in this process already holds"
-                                                       : strerror(error))
-                                    : "which this system would not map there");
+                error == EEXIST ? "which something else in this process already holds" : strerror(error));
         return 1;
     }
     read_build_id();

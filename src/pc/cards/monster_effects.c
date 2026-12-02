@@ -1,6 +1,8 @@
 /* Monster effects: reading a card's "monster_effects" (monster_effects.h). */
 #include "monster_effects.h"
+#include "attributes.h"
 #include "cards.h"
+#include "fields.h"
 #include "pc/mods/json.h"
 #include "pc/mods/mods.h"
 #include "game/card_constants.h"
@@ -15,7 +17,7 @@ extern unsigned char gDuelEffect_abGroupByEffectId[];
 
 const char *const MonsterEffect_WhenNames[MONSTER_WHEN_COUNT] = {"summon", "flip", "draw", "combat", "destroyed",
                                                                  "destroy_opponent", "face_up"};
-const char *const MonsterEffect_DoNames[MONSTER_DO_COUNT] = {"magic", "boost", "heal", "damage", "destroy"};
+const char *const MonsterEffect_DoNames[MONSTER_DO_COUNT] = {"magic", "boost", "heal", "damage", "destroy", "change_field"};
 const char *const MonsterEffect_TargetNames[MONSTER_TARGET_COUNT] = {"self", "own", "others", "opponent", "all",
                                                                      "battle"};
 const char *const MonsterEffect_EachNames[MONSTER_EACH_COUNT] = {"", "own", "opponent", "all"};
@@ -38,6 +40,8 @@ int MonsterEffect_MagicUsable(int card)
 
 int MonsterEffect_Allowed(int when, int action, int target)
 {
+    if (action == MONSTER_DO_CHANGE_FIELD)
+        return when != MONSTER_WHEN_FACE_UP && when != MONSTER_WHEN_COMBAT;
     if (when == MONSTER_WHEN_FACE_UP)
         return action == MONSTER_DO_BOOST && target != MONSTER_TARGET_BATTLE;
     if (when == MONSTER_WHEN_COMBAT)
@@ -98,28 +102,34 @@ static int number(const char *mod, int index, int n, const JsonValue *entry, con
 /* An object's "type" and "attribute" (`where` names it in the notes):
  * 0 when one is wrong. */
 static int filter(const char *mod, int index, int n, const char *where, const JsonValue *object, signed char *type,
-                  signed char *attribute)
+                  signed short *attribute)
 {
     const JsonValue *value = Json_Member(object, "type");
     int v;
     if (value) {
-        v = Json_TypeOf(value) == JSON_NUMBER ? (int)Json_Number(value, -1) : Cards_TypeNamed(Json_String(value, ""));
-        if (v < 0 || v >= CARD_TYPE_MAGIC) {
+        long raw = Json_TypeOf(value) == JSON_NUMBER ? Json_Number(value, -1) : Cards_TypeNamed(Json_String(value, ""));
+        if (raw < 0 || raw > 255 || !Cards_IsMonsterType((int)raw)) {
             Mods_Note(mod, "cards[%d]: monster_effects[%d]: %s\"type\" must be a monster type", index, n, where);
+            return 0;
+        }
+        v = (int)raw;
+        /* The filter is a byte whose 0xFF is "any" (MonsterEffect.type). */
+        if (v == 0xFF) {
+            Mods_Note(mod, "cards[%d]: monster_effects[%d]: %s\"type\" 255 cannot filter a monster effect", index,
+                      n, where);
             return 0;
         }
         *type = (signed char)v;
     }
     value = Json_Member(object, "attribute");
     if (value) {
-        v = Json_TypeOf(value) == JSON_NUMBER ? (int)Json_Number(value, -1)
-                                              : Cards_AttributeNamed(Json_String(value, ""));
-        if (v < 0 || v > 5) {
-            Mods_Note(mod, "cards[%d]: monster_effects[%d]: %s\"attribute\" must be Light, Dark, Earth, Water, "
-                      "Fire or Wind", index, n, where);
+        v = Attributes_Value(value);
+        if (v < 0) {
+            Mods_Note(mod, "cards[%d]: monster_effects[%d]: %s\"attribute\" must be a retail or declared attribute",
+                      index, n, where);
             return 0;
         }
-        *attribute = (signed char)v;
+        *attribute = (signed short)v;
     }
     return 1;
 }
@@ -170,12 +180,13 @@ static int read_one(const char *mod, int index, int n, const JsonValue *entry, M
         return 0;
     }
     if (action < 0) {
-        Mods_Note(mod, "cards[%d]: monster_effects[%d]: \"do\" must be magic, boost, heal, damage or destroy", index,
+        Mods_Note(mod, "cards[%d]: monster_effects[%d]: \"do\" must be magic, boost, heal, damage, destroy or change_field", index,
                   n);
         return 0;
     }
     value = Json_Member(entry, "target");
-    target = value ? named(Json_String(value, NULL), MonsterEffect_TargetNames, MONSTER_TARGET_COUNT)
+    target = action == MONSTER_DO_CHANGE_FIELD ? MONSTER_TARGET_SELF
+             : value ? named(Json_String(value, NULL), MonsterEffect_TargetNames, MONSTER_TARGET_COUNT)
                    : card_effect ? ((action == MONSTER_DO_DAMAGE || action == MONSTER_DO_DESTROY)
                                         ? MONSTER_TARGET_OPPONENT : MONSTER_TARGET_OWN)
                                  : MonsterEffect_DefaultTarget(when, action);
@@ -198,7 +209,7 @@ static int read_one(const char *mod, int index, int n, const JsonValue *entry, M
      * "self", "others" or battle target.  Its owner is the active side
      * while it resolves, so own/opponent/all work just as they do for a
      * monster effect. */
-    if (card_effect && (target == MONSTER_TARGET_SELF || target == MONSTER_TARGET_OTHERS ||
+    if (card_effect && action != MONSTER_DO_CHANGE_FIELD && (target == MONSTER_TARGET_SELF || target == MONSTER_TARGET_OTHERS ||
                         target == MONSTER_TARGET_BATTLE ||
                         ((action == MONSTER_DO_HEAL || action == MONSTER_DO_DAMAGE) &&
                          target == MONSTER_TARGET_ALL))) {
@@ -209,6 +220,14 @@ static int read_one(const char *mod, int index, int n, const JsonValue *entry, M
     out->action = (unsigned char)action;
     out->target = (unsigned char)target;
     switch (action) {
+    case MONSTER_DO_CHANGE_FIELD:
+        v = Fields_Value(Json_Member(entry, "field"));
+        if (v < 1) {
+            Mods_Note(mod, "cards[%d]: monster_effects[%d]: \"field\" must name a declared field", index, n);
+            return 0;
+        }
+        out->card = (unsigned short)v;
+        break;
     case MONSTER_DO_MAGIC:
         v = Cards_Reference(Json_Member(entry, "card"));
         if (v < 1 || v > CARD_COUNT || !MonsterEffect_MagicUsable(v)) {

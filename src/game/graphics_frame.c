@@ -53,7 +53,9 @@ void Graphics_SyncFrame(void)
          * same VBlanks in the same order. */
         extern void Platform_WaitVBlank(unsigned count);
         extern unsigned Platform_VBlankCount(void);
+        extern void LibEtc_ExitIfQuit(void);
         Platform_WaitVBlank(Platform_VBlankCount());
+        LibEtc_ExitIfQuit(); /* a quit brings no VBlank: this would spin */
 #endif
     }
 
@@ -120,6 +122,14 @@ void Graphics_BeginFrame(void)
     gGraphics_pActiveFrameBuffer =
         &gGraphics_aFrameBuffers[gGraphics_bActiveBuffer];
     GsSetWorkBase((PACKET *)arg);
+#ifdef MEMORIES_PC
+    {
+        /* A slot drawing a bigger model starts its own half here too
+           (src/pc/cards/battle_models.h). */
+        extern void BattleModels_BeginFrame(void);
+        BattleModels_BeginFrame();
+    }
+#endif
     base = D_800E9D90;
     slot = base + 3;
     do {

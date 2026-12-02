@@ -23,6 +23,7 @@ add_library(memories_pc_core STATIC
     src/pc/compat/pgxp.c
     src/pc/compat/libgs_ot.c
     src/pc/memory.c
+    src/pc/mod_packets.c
     src/pc/render/packets.c
     src/pc/render/soft_gpu.c
     src/pc/render/texture_dump.c
@@ -82,6 +83,17 @@ if(BUILD_TESTING)
             target_compile_options(memories_trap_effects_test PRIVATE -mno-ms-bitfields)
         endif()
         add_test(NAME pc_trap_effects COMMAND memories_trap_effects_test)
+        add_executable(memories_monster_effects_ai_test tests/pc/monster_effects_ai_test.c)
+        target_include_directories(memories_monster_effects_ai_test PRIVATE src)
+        target_compile_definitions(memories_monster_effects_ai_test PRIVATE MEMORIES_PC)
+        # func_80027DF8.c's deck view is an asm label, which -std=c11 has no word for.
+        set_target_properties(memories_monster_effects_ai_test PROPERTIES C_EXTENSIONS ON)
+        target_compile_options(memories_monster_effects_ai_test PRIVATE -m32 -ffunction-sections -fdata-sections)
+        target_link_options(memories_monster_effects_ai_test PRIVATE -m32 -Wl,--gc-sections)
+        if(WIN32)
+            target_compile_options(memories_monster_effects_ai_test PRIVATE -mno-ms-bitfields)
+        endif()
+        add_test(NAME pc_monster_effects_ai COMMAND memories_monster_effects_ai_test)
         # Not "dispatch": Windows takes an unmanifested exe whose name has
         # "patch" in it for an installer and asks to elevate it.
         add_executable(memories_card_effects_start_test tests/pc/card_effects_start_test.c)
@@ -93,6 +105,24 @@ if(BUILD_TESTING)
             target_compile_options(memories_card_effects_start_test PRIVATE -mno-ms-bitfields)
         endif()
         add_test(NAME pc_card_effects_start COMMAND memories_card_effects_start_test)
+        # A turn that starts with a full hand draws nothing: the real
+        # DuelScene_UpdateDrawResolution, its externals stubbed.
+        add_executable(memories_draw_full_hand_test tests/pc/draw_full_hand_test.c)
+        target_include_directories(memories_draw_full_hand_test PRIVATE src)
+        target_compile_definitions(memories_draw_full_hand_test PRIVATE MEMORIES_PC)
+        # The unit defines DUEL_CARD_STAGING_DECK_VIEW, and duel_card_staging.h
+        # then labels the deck view with `asm`, a GNU keyword.
+        set_target_properties(memories_draw_full_hand_test PROPERTIES C_EXTENSIONS ON)
+        target_compile_options(memories_draw_full_hand_test PRIVATE -m32 -ffunction-sections -fdata-sections)
+        target_link_options(memories_draw_full_hand_test PRIVATE -m32 -Wl,--gc-sections)
+        if(WIN32)
+            target_compile_options(memories_draw_full_hand_test PRIVATE -mno-ms-bitfields)
+        endif()
+        if(MEMORIES_SANITIZERS)
+            target_compile_options(memories_draw_full_hand_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+            target_link_options(memories_draw_full_hand_test PRIVATE -fsanitize=address,undefined)
+        endif()
+        add_test(NAME pc_draw_full_hand COMMAND memories_draw_full_hand_test)
     endif()
     add_executable(memories_deck_draft_test tests/pc/deck_draft_test.c)
     target_include_directories(memories_deck_draft_test PRIVATE src)
@@ -143,17 +173,63 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME pc_rank_art COMMAND memories_rank_art_test)
     set_tests_properties(pc_rank_art PROPERTIES SKIP_RETURN_CODE 77)
+    # Which MODEL.MRG control modules are a mod's MIPS, against the disc
+    # (MEMORIES_DISC; skipped without one).
+    add_executable(memories_model_module_class_test tests/pc/model_module_class_test.c
+        src/pc/overlays/model_module_class.c src/pc/guest/sha256.c)
+    target_include_directories(memories_model_module_class_test PRIVATE src)
+    if(NOT MSVC)
+        target_compile_options(memories_model_module_class_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_model_module_class COMMAND memories_model_module_class_test)
+    set_tests_properties(pc_model_module_class PROPERTIES SKIP_RETURN_CODE 77)
+    # The control-module rows code mods register (mod API 29, src/pc/mods/model_rows.c).
+    add_executable(memories_model_rows_test tests/pc/model_rows_test.c src/pc/mods/model_rows.c src/pc/guest/sha256.c)
+    target_include_directories(memories_model_rows_test PRIVATE src)
+    if(NOT MSVC)
+        target_compile_options(memories_model_rows_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_model_rows COMMAND memories_model_rows_test)
+    # Who runs an update of a control module (src/pc/overlays/model_claim.h).
+    add_executable(memories_model_claim_test tests/pc/model_claim_test.c)
+    target_include_directories(memories_model_claim_test PRIVATE src)
+    if(NOT MSVC)
+        target_compile_options(memories_model_claim_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_model_claim COMMAND memories_model_claim_test)
+    # What a bigger mod model's banked polygons carry (src/pc/cards/battle_models.c,
+    # stamp). It takes the game's headers, whose layout checks and the packets'
+    # 32-bit guest addresses are 32-bit ones, so it is a 32-bit target only.
+    if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+        add_executable(memories_battle_models_stamp_test tests/pc/battle_models_stamp_test.c src/pc/render/packets.c)
+        target_include_directories(memories_battle_models_stamp_test PRIVATE src)
+        target_compile_definitions(memories_battle_models_stamp_test PRIVATE MEMORIES_PC _LANGUAGE_C LANGUAGE_C)
+        if(NOT MSVC)
+            # The game headers it takes in (psyq, game/model.h) are not warning-clean.
+            target_compile_options(memories_battle_models_stamp_test PRIVATE -Wall -Wextra -Werror
+                -Wno-incompatible-library-redeclaration -Wno-gnu-folding-constant -Wno-strict-prototypes)
+        endif()
+        add_test(NAME pc_battle_models_stamp COMMAND memories_battle_models_stamp_test)
+    endif()
     add_executable(memories_deck_shop_test tests/pc/deck_shop_test.c src/pc/saves/deck_shop.c)
     add_executable(memories_entry_layout_test tests/pc/entry_layout_test.c src/pc/text/entry_layout.c)
     add_executable(memories_state_remap_test tests/pc/state_remap_test.c src/pc/guest/state_remap.c)
     add_executable(memories_state_io_test tests/pc/state_io_test.c src/pc/guest/state_io.c)
+    add_executable(memories_translated_state_symbols_test tests/pc/translated_state_symbols_test.c
+                   src/pc/guest/translated_state_symbols.c)
     add_executable(memories_control_protocol_test tests/pc/control_protocol_test.c src/pc/debug/control_protocol.c)
     add_executable(memories_control_net_test tests/pc/control_net_test.c src/pc/debug/control_net.c)
+    add_executable(memories_symbols_test tests/pc/symbols_test.c src/pc/debug/symbols.c src/pc/compat/fs.c)
+    add_executable(memories_dead_stack_test tests/pc/dead_stack_test.c)
     if(WIN32)
         target_link_libraries(memories_control_net_test PRIVATE ws2_32)
+    else()
+        # Symbols_Module's dladdr: in libc since glibc 2.34, in libdl before.
+        target_link_libraries(memories_symbols_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
     foreach(target memories_deck_shop_test memories_entry_layout_test memories_state_remap_test
-            memories_state_io_test memories_control_protocol_test memories_control_net_test)
+            memories_state_io_test memories_control_protocol_test memories_control_net_test memories_symbols_test
+            memories_translated_state_symbols_test memories_dead_stack_test)
         target_include_directories(${target} PRIVATE src)
         if(NOT MSVC)
             target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
@@ -167,8 +243,13 @@ if(BUILD_TESTING)
     add_test(NAME pc_entry_layout COMMAND memories_entry_layout_test)
     add_test(NAME pc_state_remap COMMAND memories_state_remap_test)
     add_test(NAME pc_state_io COMMAND memories_state_io_test)
+    # Save states across translated builds: carried right or refused.
+    add_test(NAME pc_translated_state_symbols COMMAND memories_translated_state_symbols_test)
     add_test(NAME pc_control_protocol COMMAND memories_control_protocol_test)
     add_test(NAME pc_control_net COMMAND memories_control_net_test)
+    add_test(NAME pc_symbols COMMAND memories_symbols_test)
+    # What a host call leaves below a game call's frame is cleared (platform.h).
+    add_test(NAME pc_dead_stack COMMAND memories_dead_stack_test)
     set_tests_properties(pc_control_net PROPERTIES TIMEOUT 15)
     add_executable(memories_fusion_test tests/pc/fusion_test.c src/pc/cards/fusion.c)
     target_include_directories(memories_fusion_test PRIVATE src)
@@ -191,7 +272,7 @@ if(BUILD_TESTING)
         target_link_options(memories_fusion_rules_test PRIVATE -fsanitize=address,undefined)
     endif()
     add_test(NAME pc_fusion_rules COMMAND memories_fusion_rules_test)
-    add_executable(memories_duelists_test tests/pc/duelists_test.c src/pc/free_duel/duelists.c src/pc/mods/json.c)
+    add_executable(memories_duelists_test tests/pc/duelists_test.c src/pc/platform/loading.c src/pc/free_duel/duelists.c src/pc/mods/json.c)
     target_include_directories(memories_duelists_test PRIVATE src)
     target_compile_definitions(memories_duelists_test PRIVATE MEMORIES_PC)
     if(NOT MSVC)
@@ -308,6 +389,26 @@ if(BUILD_TESTING)
     add_executable(memories_soft_gpu_test tests/pc/soft_gpu_test.c)
     target_link_libraries(memories_soft_gpu_test PRIVATE memories_pc_core)
     add_test(NAME pc_soft_gpu COMMAND memories_soft_gpu_test)
+    # Each reader inside the software GPU settles what it reads
+    # (notes/pc-build.md, "Settling VRAM before it is read").
+    add_executable(memories_soft_gpu_settle_test tests/pc/soft_gpu_settle_test.c)
+    target_link_libraries(memories_soft_gpu_settle_test PRIVATE memories_pc_core)
+    if(WIN32)
+        target_link_libraries(memories_soft_gpu_settle_test PRIVATE memories_pc_fs) # setenv, for the texture dump
+    endif()
+    add_test(NAME pc_soft_gpu_settle COMMAND memories_soft_gpu_settle_test)
+    # Kept back or rastered as it comes, the same VRAM, stores, states, tags
+    # (notes/pc-build.md, "The deferred raster").
+    add_executable(memories_soft_gpu_deferred_test tests/pc/soft_gpu_deferred_test.c)
+    target_link_libraries(memories_soft_gpu_deferred_test PRIVATE memories_pc_core)
+    if(NOT MSVC AND NOT APPLE)
+        # The test counts what is allocated from its stand-in for the clock's
+        # tick, where nothing may be (a patch is made without allocating).
+        target_link_options(memories_soft_gpu_deferred_test PRIVATE
+            -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
+        target_compile_definitions(memories_soft_gpu_deferred_test PRIVATE SOFT_GPU_TEST_WRAP_ALLOC=1)
+    endif()
+    add_test(NAME pc_soft_gpu_deferred COMMAND memories_soft_gpu_deferred_test)
     add_executable(memories_settings_test tests/pc/settings_test.c src/pc/platform/settings.c
         src/pc/platform/paths.c)
     target_include_directories(memories_settings_test PRIVATE src)
@@ -357,6 +458,12 @@ if(BUILD_TESTING)
         target_compile_options(memories_quit_prompt_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
     add_test(NAME pc_quit_prompt COMMAND memories_quit_prompt_test)
+    add_executable(memories_loading_test tests/pc/loading_test.c src/pc/platform/loading.c)
+    target_include_directories(memories_loading_test PRIVATE src)
+    if(NOT MSVC)
+        target_compile_options(memories_loading_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_loading COMMAND memories_loading_test)
     add_executable(memories_host_actions_test tests/pc/host_actions_test.c src/pc/platform/host_actions.c
         src/pc/platform/controls.c src/pc/platform/quit_prompt.c)
     target_include_directories(memories_host_actions_test PRIVATE src)
@@ -370,6 +477,12 @@ if(BUILD_TESTING)
         target_compile_options(memories_button_layout_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
     add_test(NAME pc_button_layout COMMAND memories_button_layout_test)
+    add_executable(memories_model_gate_command_test tests/pc/model_gate_command_test.c)
+    target_include_directories(memories_model_gate_command_test PRIVATE src)
+    if(NOT MSVC)
+        target_compile_options(memories_model_gate_command_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_model_gate_command COMMAND memories_model_gate_command_test)
     add_executable(memories_touch_pad_test tests/pc/touch_pad_test.c src/pc/platform/touch_pad.c)
     target_include_directories(memories_touch_pad_test PRIVATE src)
     if(NOT MSVC)
@@ -415,10 +528,12 @@ if(BUILD_TESTING)
     # Guest addresses are 32-bit words: a 32-bit build only.
     if(NOT MSVC AND (CMAKE_SIZEOF_VOID_P EQUAL 4 OR NOT WIN32))
         add_executable(memories_mips_varargs_test tests/pc/mips_varargs_test.c src/pc/guest/mips.c
-            src/game/func_80058838.c)
+            src/pc/guest/state_io.c src/game/func_80058838.c)
         target_include_directories(memories_mips_varargs_test PRIVATE src)
         target_compile_definitions(memories_mips_varargs_test PRIVATE MEMORIES_PC _LANGUAGE_C LANGUAGE_C)
         target_compile_options(memories_mips_varargs_test PRIVATE -Wall)
+        # clock_gettime (mips.c's trace): winpthread's on MinGW
+        target_link_libraries(memories_mips_varargs_test PRIVATE Threads::Threads)
         set_source_files_properties(src/game/func_80058838.c PROPERTIES COMPILE_OPTIONS "-fno-strict-aliasing")
         if(NOT WIN32)
             target_compile_options(memories_mips_varargs_test PRIVATE -m32)
@@ -427,37 +542,79 @@ if(BUILD_TESTING)
             target_compile_options(memories_mips_varargs_test PRIVATE -mno-ms-bitfields)
         endif()
         add_test(NAME pc_mips_varargs COMMAND memories_mips_varargs_test)
+        # The interpreter's stack as save states carry it (chunk "mips-stack").
+        add_executable(memories_mips_stack_test tests/pc/mips_stack_test.c src/pc/guest/mips.c
+            src/pc/guest/state_io.c)
+        target_include_directories(memories_mips_stack_test PRIVATE src)
+        target_compile_definitions(memories_mips_stack_test PRIVATE MEMORIES_PC _LANGUAGE_C LANGUAGE_C)
+        target_compile_options(memories_mips_stack_test PRIVATE -Wall)
+        target_link_libraries(memories_mips_stack_test PRIVATE Threads::Threads)
+        if(NOT WIN32)
+            target_compile_options(memories_mips_stack_test PRIVATE -m32)
+            target_link_options(memories_mips_stack_test PRIVATE -m32)
+        else()
+            target_compile_options(memories_mips_stack_test PRIVATE -mno-ms-bitfields)
+        endif()
+        add_test(NAME pc_mips_stack COMMAND memories_mips_stack_test)
     endif()
     # mod_libc.c lends mods the indirect-branch thunks (src/pc/guest/branch_thunks.c).
-    add_executable(memories_mods_test tests/pc/mods_test.c src/pc/mods/mods.c src/pc/mods/events.c src/pc/mods/hooks.c src/pc/mods/manager.c src/pc/mods/overlap.c src/pc/mods/mod_libc.c
-        src/pc/mods/object_loader.c src/pc/mods/json.c src/pc/guest/branch_thunks.c
-        src/pc/platform/paths.c src/pc/platform/settings.c)
+    add_executable(memories_mods_test tests/pc/mods_test.c src/pc/platform/loading.c src/pc/mods/mods.c src/pc/mods/events.c src/pc/mods/hooks.c src/pc/mods/manager.c src/pc/mods/overlap.c src/pc/mods/mod_libc.c
+        src/pc/mods/object_loader.c src/pc/mods/json.c src/pc/guest/branch_thunks.c src/pc/mod_packets.c
+        src/pc/mods/model_rows.c src/pc/guest/sha256.c src/pc/platform/paths.c src/pc/platform/settings.c)
     target_include_directories(memories_mods_test PRIVATE src)
     # The mod C library hands mods the maths functions and reads the monotonic
-    # clock, which on Windows (clock_gettime) comes from the threads library.
+    # clock, which on Windows (clock_gettime) comes from the threads library;
+    # libpng reads a mod's pictures (host->load_image).
     find_package(Threads REQUIRED)
-    target_link_libraries(memories_mods_test PRIVATE m Threads::Threads)
+    find_package(PNG REQUIRED)
+    target_link_libraries(memories_mods_test PRIVATE m Threads::Threads PNG::PNG)
     if(NOT MSVC)
         target_compile_options(memories_mods_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
     add_test(NAME pc_mods COMMAND memories_mods_test)
-    set(MOD_TEST_SOURCES src/pc/mods/mods.c src/pc/mods/manager.c src/pc/mods/overlap.c src/pc/mods/events.c src/pc/mods/hooks.c
-        src/pc/mods/mod_libc.c src/pc/mods/object_loader.c src/pc/mods/json.c src/pc/guest/branch_thunks.c
-        src/pc/platform/paths.c src/pc/platform/settings.c)
+    set(MOD_TEST_SOURCES src/pc/platform/loading.c src/pc/mods/mods.c src/pc/mods/manager.c src/pc/mods/overlap.c src/pc/mods/events.c src/pc/mods/hooks.c
+        src/pc/mods/mod_libc.c src/pc/mods/object_loader.c src/pc/mods/json.c src/pc/guest/branch_thunks.c src/pc/mod_packets.c
+        src/pc/mods/model_rows.c src/pc/guest/sha256.c src/pc/platform/paths.c src/pc/platform/settings.c)
+    add_executable(memories_mods_signature_test tests/pc/mods_signature_test.c ${MOD_TEST_SOURCES})
+    target_include_directories(memories_mods_signature_test PRIVATE src)
+    target_link_libraries(memories_mods_signature_test PRIVATE m Threads::Threads PNG::PNG)
+    add_test(NAME pc_mods_signature COMMAND memories_mods_signature_test)
+    # A replay's mod set (mods.h, Mods_ReplayBegin): from boot and from a start state.
+    add_executable(memories_mods_replay_test tests/pc/mods_replay_test.c ${MOD_TEST_SOURCES})
+    target_include_directories(memories_mods_replay_test PRIVATE src)
+    target_link_libraries(memories_mods_replay_test PRIVATE m Threads::Threads PNG::PNG)
+    add_test(NAME pc_mods_replay COMMAND memories_mods_replay_test)
+    add_test(NAME pc_mods_replay_here COMMAND memories_mods_replay_test here)
     add_executable(memories_mods_manager_test tests/pc/mods_manager_test.c ${MOD_TEST_SOURCES})
     target_include_directories(memories_mods_manager_test PRIVATE src)
-    target_link_libraries(memories_mods_manager_test PRIVATE m Threads::Threads)
+    target_link_libraries(memories_mods_manager_test PRIVATE m Threads::Threads PNG::PNG)
     add_test(NAME pc_mods_manager COMMAND memories_mods_manager_test)
     # Code mods linked into the game (MEMORIES_BUILTIN_CODE_MODS, the Switch,
     # src/pc/mods/builtin_mods.h) instead of loaded from a file.
     add_executable(memories_mods_builtin_test tests/pc/mods_builtin_test.c ${MOD_TEST_SOURCES})
     target_compile_definitions(memories_mods_builtin_test PRIVATE MEMORIES_BUILTIN_CODE_MODS)
     target_include_directories(memories_mods_builtin_test PRIVATE src)
-    target_link_libraries(memories_mods_builtin_test PRIVATE m Threads::Threads)
+    target_link_libraries(memories_mods_builtin_test PRIVATE m Threads::Threads PNG::PNG)
     if(NOT MSVC)
         target_compile_options(memories_mods_builtin_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
     add_test(NAME pc_mods_builtin COMMAND memories_mods_builtin_test)
+    # The mods folder the player chose (src/pc/mods/mods.c, Mods_Folder): each case
+    # is a process of its own, as Mods_Load scans once.
+    find_package(ZLIB REQUIRED)
+    add_executable(memories_mods_folder_test tests/pc/mods_folder_test.c src/pc/mods/import.c ${MOD_TEST_SOURCES})
+    target_include_directories(memories_mods_folder_test PRIVATE src)
+    target_link_libraries(memories_mods_folder_test PRIVATE m Threads::Threads ZLIB::ZLIB PNG::PNG)
+    foreach(mods_folder_case file precedence missing notfolder owned owned-up owned-user env envempty exclusive code)
+        add_test(NAME pc_mods_folder_${mods_folder_case} COMMAND memories_mods_folder_test ${mods_folder_case})
+    endforeach()
+    # Modpacks across launches: the test runs itself once per launch, on one user directory.
+    add_executable(memories_modpack_test tests/pc/modpack_test.c ${MOD_TEST_SOURCES})
+    target_include_directories(memories_modpack_test PRIVATE src)
+    target_link_libraries(memories_modpack_test PRIVATE m Threads::Threads PNG::PNG)
+    add_test(NAME pc_modpack COMMAND memories_modpack_test)
+    # envempty has nothing to test on Windows, which removes a variable set to nothing: it exits 77 there.
+    set_tests_properties(pc_mods_folder_envempty PROPERTIES SKIP_RETURN_CODE 77)
     # What enabled mods change in common (src/pc/mods/overlap.c): the mods in
     # tests/pc/mod_overlaps, whose lines the FM Editor's check must find too.
     add_executable(memories_mods_overlap_test tests/pc/mods_overlap_test.c src/pc/mods/overlap.c src/pc/mods/json.c
@@ -476,8 +633,11 @@ if(BUILD_TESTING)
     add_test(NAME pc_starchip_award COMMAND memories_starchip_award_test)
     add_executable(memories_disc_test tests/pc/disc_test.c src/pc/sdk/libds.c ${MOD_TEST_SOURCES})
     target_include_directories(memories_disc_test PRIVATE src)
-    target_compile_definitions(memories_disc_test PRIVATE MEMORIES_PC _POSIX_C_SOURCE=200809L)
-    target_link_libraries(memories_disc_test PRIVATE m Threads::Threads)
+    # The bigger models' arenas where a test process (32 bits without
+    # --large-address-aware, or under ASan) can map them.
+    target_compile_definitions(memories_disc_test PRIVATE MEMORIES_PC _POSIX_C_SOURCE=200809L
+                               MODEL_ARENA_BASE=0x50000000u)
+    target_link_libraries(memories_disc_test PRIVATE m Threads::Threads PNG::PNG)
     if(NOT MSVC)
         target_compile_options(memories_disc_test PRIVATE -Wall -Wextra -Werror)
     endif()
@@ -488,18 +648,20 @@ if(BUILD_TESTING)
     add_test(NAME pc_disc COMMAND memories_disc_test)
     add_test(NAME pc_disc_capacity COMMAND memories_disc_test capacity)
     add_test(NAME pc_disc_failed_code COMMAND memories_disc_test failed-code)
+    add_test(NAME pc_disc_models COMMAND memories_disc_test models)
+    add_test(NAME pc_disc_bigger_models COMMAND memories_disc_test bigger-models)
     # The test includes cards.c and relies on --gc-sections to drop the parts
     # that need the game and renderer. ELF linkers resolve symbols after GC;
     # the PE linker reports them before it, so this test is ELF-only.
     if(NOT WIN32 AND NOT MSVC)
-        add_executable(memories_cards_identity_test tests/pc/cards_identity_test.c src/pc/platform/paths.c
+        add_executable(memories_cards_identity_test tests/pc/cards_identity_test.c src/pc/cards/fusion_table.c src/pc/platform/paths.c
                        src/pc/cards/monster_effects.c tests/pc/effect_groups_stub.c)
         target_include_directories(memories_cards_identity_test PRIVATE src)
         target_compile_definitions(memories_cards_identity_test PRIVATE MEMORIES_PC)
         target_compile_options(memories_cards_identity_test PRIVATE -ffunction-sections -fdata-sections)
         target_link_options(memories_cards_identity_test PRIVATE -Wl,--gc-sections)
         add_test(NAME pc_cards_identity COMMAND memories_cards_identity_test)
-        add_executable(memories_card_notes_test tests/pc/card_notes_test.c src/pc/cards/card_notes.c
+        add_executable(memories_card_notes_test tests/pc/card_notes_test.c src/pc/cards/fusion_table.c src/pc/cards/card_notes.c
                        src/pc/mods/json.c src/pc/platform/paths.c)
         target_include_directories(memories_card_notes_test PRIVATE src)
         target_compile_definitions(memories_card_notes_test PRIVATE MEMORIES_PC)
@@ -511,13 +673,20 @@ if(BUILD_TESTING)
     target_include_directories(memories_password_data_test PRIVATE src)
     target_compile_definitions(memories_password_data_test PRIVATE MEMORIES_PC)
     add_test(NAME pc_password_data COMMAND memories_password_data_test)
-    add_executable(memories_tables_test tests/pc/tables_test.c tests/pc/duelists_stubs.c src/pc/mods/json.c)
+    add_executable(memories_tables_test tests/pc/tables_test.c src/pc/platform/loading.c src/pc/cards/fusion_table.c tests/pc/duelists_stubs.c tests/pc/fields_texture_pack_stub.c src/pc/cards/fields.c src/pc/mods/json.c)
     target_include_directories(memories_tables_test PRIVATE src)
     target_compile_definitions(memories_tables_test PRIVATE MEMORIES_PC)
     if(NOT MSVC)
         target_compile_options(memories_tables_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
     add_test(NAME pc_tables COMMAND memories_tables_test)
+    add_executable(memories_fields_test tests/pc/fields_test.c src/pc/mods/json.c)
+    target_include_directories(memories_fields_test PRIVATE src)
+    target_compile_definitions(memories_fields_test PRIVATE MEMORIES_PC)
+    if(NOT MSVC)
+        target_compile_options(memories_fields_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_fields COMMAND memories_fields_test)
     # Guardian Stars: the matchup table a mod's "guardian_stars" gives, pair by
     # pair against tests/pc/guardian_stars/*.expected, which the FM Editor's
     # test checks its own arithmetic against too.
@@ -530,9 +699,16 @@ if(BUILD_TESTING)
         target_compile_options(memories_stars_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
     add_test(NAME pc_stars COMMAND memories_stars_test)
+    add_executable(memories_attributes_test tests/pc/attributes_test.c src/pc/mods/json.c)
+    target_include_directories(memories_attributes_test PRIVATE src)
+    target_compile_definitions(memories_attributes_test PRIVATE MEMORIES_PC)
+    if(NOT MSVC)
+        target_compile_options(memories_attributes_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_attributes COMMAND memories_attributes_test)
     # A card's "stars" through cards.c's own add_entry, on a stand-in for the
     # disc's tables (notes/modding.md, "No star").
-    add_executable(memories_cards_stars_test tests/pc/cards_stars_test.c src/pc/cards/stars.c
+    add_executable(memories_cards_stars_test tests/pc/cards_stars_test.c src/pc/platform/loading.c src/pc/cards/fusion_table.c tests/pc/attribute_icons_stub.c tests/pc/fields_texture_pack_stub.c src/pc/cards/stars.c src/pc/cards/attributes.c src/pc/cards/fields.c
                    src/pc/mods/json.c src/pc/cards/monster_effects.c tests/pc/effect_groups_stub.c)
     target_include_directories(memories_cards_stars_test PRIVATE src)
     target_compile_definitions(memories_cards_stars_test PRIVATE MEMORIES_PC)
@@ -542,21 +718,81 @@ if(BUILD_TESTING)
     if(NOT MSVC)
         target_compile_options(memories_cards_stars_test PRIVATE -Wall -Wextra)
     endif()
+    # Under the sanitizers a value kept into a freed "cards" document is an error.
+    if(MEMORIES_SANITIZERS)
+        target_compile_options(memories_cards_stars_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(memories_cards_stars_test PRIVATE -fsanitize=address,undefined)
+    endif()
     add_test(NAME pc_cards_stars COMMAND memories_cards_stars_test)
+    if(MEMORIES_SANITIZERS)
+        # What it builds lives until exit, as in the game: use after free, not leaks.
+        set_tests_properties(pc_cards_stars PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
+    endif()
     # Two mods' "cards" in the load order the settings give, through the real
     # mod loader and cards.c's Cards_Build: once as the folders sort, once
     # with the second moved first (notes/more-cards.md).
-    add_executable(memories_cards_order_test tests/pc/cards_order_test.c src/pc/cards/stars.c ${MOD_TEST_SOURCES}
+    add_executable(memories_cards_order_test tests/pc/cards_order_test.c src/pc/cards/fusion_table.c tests/pc/battle_models_stub.c tests/pc/attribute_icons_stub.c tests/pc/fields_texture_pack_stub.c src/pc/cards/stars.c src/pc/cards/attributes.c src/pc/cards/fields.c ${MOD_TEST_SOURCES}
                    src/pc/cards/monster_effects.c tests/pc/effect_groups_stub.c)
     target_include_directories(memories_cards_order_test PRIVATE src)
     target_compile_definitions(memories_cards_order_test PRIVATE MEMORIES_PC)
-    target_link_libraries(memories_cards_order_test PRIVATE m Threads::Threads)
+    target_link_libraries(memories_cards_order_test PRIVATE m Threads::Threads PNG::PNG)
     if(NOT MSVC)
         target_compile_options(memories_cards_order_test PRIVATE -Wall -Wextra)
     endif()
     add_test(NAME pc_cards_order_found COMMAND memories_cards_order_test found)
     add_test(NAME pc_cards_order_moved COMMAND memories_cards_order_test b-first)
-    add_executable(memories_free_duel_progress_test tests/pc/free_duel_progress_test.c tests/pc/duelists_stubs.c src/pc/mods/json.c)
+    add_test(NAME pc_cards_order_gone COMMAND memories_cards_order_test gone)
+    # A card's variants (cards.c, notes/more-cards.md): the family index, the
+    # roll by each variant's own chance, and the deck limit's family count.
+    add_executable(memories_card_variants_test tests/pc/card_variants_test.c src/pc/cards/fusion_table.c tests/pc/battle_models_stub.c tests/pc/attribute_icons_stub.c tests/pc/fields_texture_pack_stub.c src/pc/cards/stars.c src/pc/cards/attributes.c src/pc/cards/fields.c ${MOD_TEST_SOURCES}
+                   src/pc/cards/monster_effects.c tests/pc/effect_groups_stub.c)
+    target_include_directories(memories_card_variants_test PRIVATE src)
+    target_compile_definitions(memories_card_variants_test PRIVATE MEMORIES_PC)
+    target_link_libraries(memories_card_variants_test PRIVATE m Threads::Threads PNG::PNG)
+    if(NOT MSVC)
+        target_compile_options(memories_card_variants_test PRIVATE -Wall -Wextra)
+    endif()
+    add_test(NAME pc_card_variants COMMAND memories_card_variants_test)
+    # The Build Deck's chest with a card and its variants as one row
+    # (build_deck_fold.c): the picks, the steps, the row's flag.
+    add_executable(memories_build_deck_fold_test tests/pc/build_deck_fold_test.c src/pc/cards/build_deck_fold.c)
+    target_include_directories(memories_build_deck_fold_test PRIVATE src)
+    target_compile_definitions(memories_build_deck_fold_test PRIVATE MEMORIES_PC)
+    if(NOT MSVC)
+        target_compile_options(memories_build_deck_fold_test PRIVATE -Wall -Wextra)
+    endif()
+    add_test(NAME pc_build_deck_fold COMMAND memories_build_deck_fold_test)
+    # Custom monster types (API 15, cards.c's "card_types"):
+    # a retail type renamed, the whole 24-255 bank, a retail card converted
+    # to and from a custom monster type, a name collision, two mods
+    # redefining one id, and a name the game has no letters for.
+    add_executable(memories_card_types_test tests/pc/card_types_test.c src/pc/cards/fusion_table.c tests/pc/battle_models_stub.c tests/pc/attribute_icons_stub.c tests/pc/fields_texture_pack_stub.c src/pc/cards/stars.c src/pc/cards/attributes.c src/pc/cards/fields.c ${MOD_TEST_SOURCES}
+                   src/pc/cards/monster_effects.c tests/pc/effect_groups_stub.c)
+    target_include_directories(memories_card_types_test PRIVATE src)
+    target_compile_definitions(memories_card_types_test PRIVATE MEMORIES_PC)
+    target_link_libraries(memories_card_types_test PRIVATE m Threads::Threads PNG::PNG)
+    if(NOT MSVC)
+        target_compile_options(memories_card_types_test PRIVATE -Wall -Wextra)
+    endif()
+    add_test(NAME pc_card_types_rename COMMAND memories_card_types_test rename)
+    add_test(NAME pc_card_types_range COMMAND memories_card_types_test range)
+    add_test(NAME pc_card_types_magic_to_monster COMMAND memories_card_types_test magic-to-monster)
+    add_test(NAME pc_card_types_monster_to_trap COMMAND memories_card_types_test monster-to-trap)
+    add_test(NAME pc_card_types_collision COMMAND memories_card_types_test collision)
+    add_test(NAME pc_card_types_multi_mod COMMAND memories_card_types_test multi-mod)
+    add_test(NAME pc_card_types_bad_glyphs COMMAND memories_card_types_test bad-glyphs)
+    # Custom monster type icons (type_icons.c): a successful load's slot
+    # math, a missing/corrupt PNG's throttled retry, a lost HD
+    # registration's diagnostic, and the mark/cell round trip the duel's and
+    # the card view's drawing use to find a type's icon.
+    add_executable(memories_type_icons_test tests/pc/type_icons_test.c)
+    target_include_directories(memories_type_icons_test PRIVATE src)
+    target_compile_definitions(memories_type_icons_test PRIVATE MEMORIES_PC)
+    if(NOT MSVC)
+        target_compile_options(memories_type_icons_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_type_icons COMMAND memories_type_icons_test)
+    add_executable(memories_free_duel_progress_test tests/pc/free_duel_progress_test.c src/pc/platform/loading.c src/pc/cards/fusion_table.c tests/pc/duelists_stubs.c tests/pc/fields_texture_pack_stub.c src/pc/cards/fields.c src/pc/mods/json.c)
     target_include_directories(memories_free_duel_progress_test PRIVATE src)
     target_compile_definitions(memories_free_duel_progress_test PRIVATE MEMORIES_PC)
     if(NOT MSVC)
@@ -573,7 +809,7 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME pc_font_art COMMAND memories_font_art_test)
     set_tests_properties(pc_font_art PROPERTIES SKIP_RETURN_CODE 77)
-    add_executable(memories_card_drops_test tests/pc/card_drops_test.c src/pc/cards/tables.c tests/pc/duelists_stubs.c src/pc/mods/json.c)
+    add_executable(memories_card_drops_test tests/pc/card_drops_test.c src/pc/platform/loading.c src/pc/cards/tables.c src/pc/cards/fusion_table.c tests/pc/duelists_stubs.c tests/pc/fields_texture_pack_stub.c src/pc/cards/fields.c src/pc/mods/json.c)
     target_include_directories(memories_card_drops_test PRIVATE src)
     target_compile_definitions(memories_card_drops_test PRIVATE MEMORIES_PC)
     # The game's headers (drops.c's save and reward layouts) are 32-bit.
@@ -615,6 +851,48 @@ if(BUILD_TESTING)
         target_compile_options(memories_title_config_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
     add_test(NAME pc_title_config COMMAND memories_title_config_test)
+    # A duelist's bust (src/pc/free_duel/busts.c): "bust" as read, and the
+    # records it is made into read back as the game reads a character's
+    # parts bank, on the test's own pictures.
+    add_executable(memories_busts_test tests/pc/busts_test.c src/pc/platform/loading.c src/pc/mods/json.c)
+    target_include_directories(memories_busts_test PRIVATE src)
+    target_compile_definitions(memories_busts_test PRIVATE MEMORIES_PC)
+    if(NOT MSVC)
+        target_compile_options(memories_busts_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    if(MEMORIES_SANITIZERS)
+        target_compile_options(memories_busts_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(memories_busts_test PRIVATE -fsanitize=address,undefined)
+    endif()
+    add_test(NAME pc_busts COMMAND memories_busts_test)
+    # The mods' "tower" key and a save's progress in it
+    # (src/pc/tower/tower_config.c): manifests and numbers only.
+    add_executable(memories_tower_test tests/pc/tower_test.c src/pc/mods/json.c)
+    target_include_directories(memories_tower_test PRIVATE src)
+    target_compile_definitions(memories_tower_test PRIVATE MEMORIES_PC)
+    if(NOT MSVC)
+        target_compile_options(memories_tower_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    if(MEMORIES_SANITIZERS)
+        target_compile_options(memories_tower_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(memories_tower_test PRIVATE -fsanitize=address,undefined)
+    endif()
+    add_test(NAME pc_tower COMMAND memories_tower_test)
+    # What the game asks of the tower (src/pc/tower/tower.c): its unlock,
+    # the floor's rules only in its own duel, the duelists' conditions, and
+    # the progress beside the save, with the game's bytes as variables.
+    add_executable(memories_tower_game_test tests/pc/tower_game_test.c src/pc/tower/tower.c
+        src/pc/tower/tower_config.c src/pc/mods/json.c)
+    target_include_directories(memories_tower_game_test PRIVATE src)
+    target_compile_definitions(memories_tower_game_test PRIVATE MEMORIES_PC)
+    if(NOT MSVC)
+        target_compile_options(memories_tower_game_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    if(MEMORIES_SANITIZERS)
+        target_compile_options(memories_tower_game_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(memories_tower_game_test PRIVATE -fsanitize=address,undefined)
+    endif()
+    add_test(NAME pc_tower_game COMMAND memories_tower_game_test)
     # The mods' "ui" key as read (src/pc/platform/ui_config.c): manifests only,
     # so at the host's own width too.
     add_executable(memories_ui_config_test tests/pc/ui_config_test.c src/pc/mods/json.c)
@@ -657,6 +935,24 @@ if(BUILD_TESTING)
         target_compile_options(memories_text_listing_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
     add_test(NAME pc_text_listing COMMAND memories_text_listing_test)
+    # The duel results screens' names (View > Opponent's name for COM) when a
+    # translation has result strings of its own: translation.c is included,
+    # with the rest stubbed.
+    add_executable(memories_results_names_test tests/pc/results_names_test.c src/pc/text/listing.c
+                   src/pc/text/utf8.c)
+    target_include_directories(memories_results_names_test PRIVATE src)
+    target_compile_definitions(memories_results_names_test PRIVATE MEMORIES_PC)
+    if(NOT WIN32)
+        target_compile_options(memories_results_names_test PRIVATE -m32)
+        target_link_options(memories_results_names_test PRIVATE -m32)
+    else()
+        target_compile_options(memories_results_names_test PRIVATE -mno-ms-bitfields)
+    endif()
+    if(MEMORIES_SANITIZERS)
+        target_compile_options(memories_results_names_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(memories_results_names_test PRIVATE -fsanitize=address,undefined)
+    endif()
+    add_test(NAME pc_results_names COMMAND memories_results_names_test)
     add_executable(memories_menu_cut_test tests/pc/menu_cut_test.c src/pc/text/menu_cut.c)
     target_include_directories(memories_menu_cut_test PRIVATE src)
     if(NOT MSVC)
@@ -687,24 +983,34 @@ if(BUILD_TESTING)
     # Import mod... (src/pc/mods/import.c) inflates with zlib.
     find_package(ZLIB REQUIRED)
     add_executable(memories_mods_window_test tests/pc/mods_window_test.c src/pc/platform/mods_window.c
-        src/pc/mods/import.c src/pc/mods/hd_pack.c src/pc/platform/update.c ${MOD_TEST_SOURCES})
-    target_link_libraries(memories_mods_window_test PRIVATE m Threads::Threads ZLIB::ZLIB)
+        src/pc/mods/import.c src/pc/mods/hd_pack.c src/pc/mods/import_job.c src/pc/platform/update.c ${MOD_TEST_SOURCES})
+    target_link_libraries(memories_mods_window_test PRIVATE m Threads::Threads ZLIB::ZLIB PNG::PNG)
     target_include_directories(memories_mods_window_test PRIVATE src)
     if(NOT MSVC)
         target_compile_options(memories_mods_window_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
     add_test(NAME pc_mods_window COMMAND memories_mods_window_test)
+    # Mods folder...: the run where MEMORIES_MODS_DIR is not set.
+    add_test(NAME pc_mods_window_folder COMMAND memories_mods_window_test folder)
     # The same with no code mod loader (MEMORIES_NO_CODE_MODS, which no game
     # build sets now): what an import says about a code mod there.
     add_executable(memories_mods_window_no_code_test tests/pc/mods_window_test.c src/pc/platform/mods_window.c
-        src/pc/mods/import.c src/pc/mods/hd_pack.c src/pc/platform/update.c ${MOD_TEST_SOURCES})
+        src/pc/mods/import.c src/pc/mods/hd_pack.c src/pc/mods/import_job.c src/pc/platform/update.c ${MOD_TEST_SOURCES})
     target_compile_definitions(memories_mods_window_no_code_test PRIVATE MEMORIES_NO_CODE_MODS)
-    target_link_libraries(memories_mods_window_no_code_test PRIVATE m Threads::Threads ZLIB::ZLIB)
+    target_link_libraries(memories_mods_window_no_code_test PRIVATE m Threads::Threads ZLIB::ZLIB PNG::PNG)
     target_include_directories(memories_mods_window_no_code_test PRIVATE src)
     if(NOT MSVC)
         target_compile_options(memories_mods_window_no_code_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
     add_test(NAME pc_mods_window_no_code COMMAND memories_mods_window_no_code_test)
+    # The Modpack form's text fields (src/pc/platform/text_edit.h): UTF-8
+    # cursor moves, paste, selection and wrapped hit testing.
+    add_executable(memories_text_edit_test tests/pc/text_edit_test.c)
+    target_include_directories(memories_text_edit_test PRIVATE src)
+    if(NOT MSVC)
+        target_compile_options(memories_text_edit_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_text_edit COMMAND memories_text_edit_test)
     # Audio replacement: WAV/Ogg decoding, resampling, the "audio" manifest
     # object and the mixer side. stb_vorbis is upstream's file, built as is.
     add_executable(memories_audio_replace_test tests/pc/audio_replace_test.c src/pc/audio/replace.c
@@ -717,6 +1023,58 @@ if(BUILD_TESTING)
         target_compile_options(memories_audio_replace_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
     add_test(NAME pc_audio_replace COMMAND memories_audio_replace_test)
+    # The mixer against a golden stream, with a save state's round trip
+    # (tests/pc/spu_mix_test.c). The digests are the same on every compiler
+    # and width, so Linux also runs it as an i386 program (the 32-bit game's).
+    # spu.c naps in Spu_Hold (nanosleep: POSIX, and winpthreads on Windows).
+    # -fwrapv as every game build compiles it (build_game32.py, guest_build.py):
+    # the master volume's product wraps there when two dozen loud voices
+    # overflow it, and the digests hold that.
+    set(memories_spu_mix_tests memories_spu_mix_test)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        list(APPEND memories_spu_mix_tests memories_spu_mix_m32_test)
+    endif()
+    foreach(target IN LISTS memories_spu_mix_tests)
+        add_executable(${target} tests/pc/spu_mix_test.c src/pc/audio/spu.c)
+        target_include_directories(${target} PRIVATE src)
+        target_compile_definitions(${target} PRIVATE _POSIX_C_SOURCE=200809L)
+        if(NOT MSVC)
+            target_compile_options(${target} PRIVATE -O2 -fwrapv -Wall -Wextra -Wpedantic -Werror)
+        endif()
+        if(target STREQUAL "memories_spu_mix_m32_test")
+            target_compile_options(${target} PRIVATE -m32)
+            target_link_options(${target} PRIVATE -m32)
+        else()
+            find_package(Threads REQUIRED)
+            target_link_libraries(${target} PRIVATE Threads::Threads)
+        endif()
+        if(MEMORIES_SANITIZERS)
+            target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+            target_link_options(${target} PRIVATE -fsanitize=address,undefined)
+        endif()
+    endforeach()
+    add_test(NAME pc_spu_mix COMMAND memories_spu_mix_test)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME pc_spu_mix_m32 COMMAND memories_spu_mix_m32_test)
+    endif()
+    # The stepped mixer's FIFO to a device (src/pc/audio/fifo.h): the game's
+    # side of the sound is the same however the device drains it.
+    add_executable(memories_audio_fifo_test tests/pc/audio_fifo_test.c src/pc/audio/spu.c)
+    target_include_directories(memories_audio_fifo_test PRIVATE src)
+    target_compile_definitions(memories_audio_fifo_test PRIVATE _POSIX_C_SOURCE=200809L)
+    if(NOT MSVC)
+        target_compile_options(memories_audio_fifo_test PRIVATE -O2 -fwrapv -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    find_package(Threads REQUIRED)
+    target_link_libraries(memories_audio_fifo_test PRIVATE Threads::Threads)
+    add_test(NAME pc_audio_fifo COMMAND memories_audio_fifo_test)
+    # The HUD's audio underruns: late device callbacks (src/pc/audio/late_callback.h).
+    add_executable(memories_audio_late_test tests/pc/audio_late_test.c)
+    target_include_directories(memories_audio_late_test PRIVATE src)
+    if(NOT MSVC)
+        target_compile_options(memories_audio_late_test PRIVATE -O2 -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_audio_late COMMAND memories_audio_late_test)
     add_executable(memories_controls_test tests/pc/controls_test.c src/pc/platform/controls.c)
     target_include_directories(memories_controls_test PRIVATE src)
     if(NOT MSVC)
@@ -737,6 +1095,38 @@ if(BUILD_TESTING)
     target_sources(memories_audio_replace_test PRIVATE ${memories_platform_support})
     target_sources(memories_disc_test PRIVATE ${memories_platform_support})
     target_link_libraries(memories_audio_replace_test PRIVATE Threads::Threads)
+    # The software SPU's master volume with two dozen loud voices
+    # (tests/pc/spu_master_test.c). -fwrapv as every game build compiles it
+    # (build_game32.py, guest_build.py), so the old 32-bit product wraps the
+    # same way everywhere and the test fails on it. Linux also runs it as an
+    # i386 program, the 32-bit game's width. spu.c naps in Spu_Hold
+    # (nanosleep: POSIX, and winpthreads on Windows).
+    set(memories_spu_master_tests memories_spu_master_test)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        list(APPEND memories_spu_master_tests memories_spu_master_m32_test)
+    endif()
+    foreach(target IN LISTS memories_spu_master_tests)
+        add_executable(${target} tests/pc/spu_master_test.c src/pc/audio/spu.c)
+        target_include_directories(${target} PRIVATE src)
+        target_compile_definitions(${target} PRIVATE _POSIX_C_SOURCE=200809L)
+        if(NOT MSVC)
+            target_compile_options(${target} PRIVATE -O2 -fwrapv -Wall -Wextra -Wpedantic -Werror)
+        endif()
+        if(target STREQUAL "memories_spu_master_m32_test")
+            target_compile_options(${target} PRIVATE -m32)
+            target_link_options(${target} PRIVATE -m32)
+        else()
+            target_link_libraries(${target} PRIVATE Threads::Threads)
+        endif()
+        if(MEMORIES_SANITIZERS)
+            target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+            target_link_options(${target} PRIVATE -fsanitize=address,undefined)
+        endif()
+    endforeach()
+    add_test(NAME pc_spu_master COMMAND memories_spu_master_test)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME pc_spu_master_m32 COMMAND memories_spu_master_m32_test)
+    endif()
     # controls_evdev_test.c drives the /dev/input reader, which is Linux only.
     set(memories_controls_parts config runtime window)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -766,6 +1156,18 @@ if(BUILD_TESTING)
         target_compile_options(memories_texture_pack_test PRIVATE -Wall -Wextra -Werror)
     endif()
     add_test(NAME pc_texture_pack COMMAND memories_texture_pack_test)
+    # The card frames' bank pictures (card_layout_art.c) against the real texture pack:
+    # the card-viewer back per style, and pictures read again after a mod change.
+    add_executable(memories_card_layout_art_test tests/pc/card_layout_art_test.c src/pc/render/texture_pack.c
+        src/pc/mods/json.c src/pc/platform/paths.c ${memories_platform_support})
+    target_compile_definitions(memories_card_layout_art_test PRIVATE _POSIX_C_SOURCE=200809L)
+    target_include_directories(memories_card_layout_art_test PRIVATE src)
+    target_link_libraries(memories_card_layout_art_test PRIVATE memories_pc_core PNG::PNG Threads::Threads)
+    if(NOT MSVC)
+        # -Wno-comment: card_layout_art.c writes "*w/*h" inside a comment.
+        target_compile_options(memories_card_layout_art_test PRIVATE -Wall -Wextra -Wno-comment -Werror)
+    endif()
+    add_test(NAME pc_card_layout_art COMMAND memories_card_layout_art_test)
     # A mod's .zip into the mods folder (src/pc/mods/import.c, the Android
     # Mods panel's Import): layouts, what counts as code, Replace, and the
     # .zip files refused before anything is written.
@@ -777,6 +1179,83 @@ if(BUILD_TESTING)
         target_compile_options(memories_mod_import_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
     add_test(NAME pc_mod_import COMMAND memories_mod_import_test)
+    # A recording's .yfmreplay packed on a thread of its own (src/pc/debug/replay_file.c,
+    # notes/replays.md "Packing"): whole and at once, nothing left on a failure, the folder
+    # not touched while it runs, several at once, bounded waits.
+    find_package(Threads REQUIRED)
+    add_executable(memories_replay_pack_test tests/pc/replay_pack_test.c src/pc/debug/replay_file.c src/pc/mods/import.c
+        src/pc/mods/json.c src/pc/platform/paths.c)
+    target_include_directories(memories_replay_pack_test PRIVATE src tests/pc)
+    target_link_libraries(memories_replay_pack_test PRIVATE ZLIB::ZLIB Threads::Threads)
+    if(NOT MSVC)
+        target_compile_options(memories_replay_pack_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_replay_pack COMMAND memories_replay_pack_test)
+    # A pack under way when the process ends in exit(), in a process of its own and cold.
+    add_test(NAME pc_replay_pack_exit COMMAND memories_replay_pack_test exit)
+    set_tests_properties(pc_replay_pack_exit PROPERTIES TIMEOUT 60)
+    # The fusions mods add (src/pc/cards/fusion_table.c), against a plain list.
+    add_executable(memories_fusion_table_test tests/pc/fusion_table_test.c src/pc/cards/fusion_table.c)
+    target_include_directories(memories_fusion_table_test PRIVATE src)
+    if(NOT MSVC)
+        target_compile_options(memories_fusion_table_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_fusion_table COMMAND memories_fusion_table_test)
+    # Where the translated game's token arena puts an allocation
+    # (src/pc/guest/translated_runtime.c), which needs 64-bit host pointers.
+    # A search that looks at every region again after each step does not
+    # finish in the time limit.
+    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+        add_executable(memories_translated_arena_test tests/pc/translated_arena_test.c
+            src/pc/guest/translated_runtime.c src/pc/guest/translated_alloc.c src/pc/memory.c)
+        target_include_directories(memories_translated_arena_test PRIVATE src)
+        target_compile_definitions(memories_translated_arena_test PRIVATE _DEFAULT_SOURCE)
+        if(NOT MSVC)
+            target_compile_options(memories_translated_arena_test PRIVATE -O2 -Wall -Wextra -Wpedantic -Werror)
+        endif()
+        add_test(NAME pc_translated_arena COMMAND memories_translated_arena_test)
+        add_executable(memories_saved_text_test tests/pc/saved_text_test.c
+            src/pc/guest/translated_runtime.c src/pc/guest/translated_alloc.c src/pc/memory.c)
+        target_include_directories(memories_saved_text_test PRIVATE src)
+        target_compile_definitions(memories_saved_text_test PRIVATE _DEFAULT_SOURCE)
+        add_test(NAME pc_saved_text COMMAND memories_saved_text_test)
+        set_tests_properties(pc_translated_arena PROPERTIES TIMEOUT 60)
+        # The registry from several threads, as Import and the picture reader
+        # use it beside the game: this file natively, with no game around it.
+        find_package(Threads REQUIRED)
+        target_link_libraries(memories_translated_arena_test PRIVATE Threads::Threads)
+        add_executable(memories_translated_race_test tests/pc/translated_race_test.c
+            src/pc/guest/translated_runtime.c src/pc/guest/translated_alloc.c src/pc/memory.c)
+        target_include_directories(memories_translated_race_test PRIVATE src)
+        target_compile_definitions(memories_translated_race_test PRIVATE _DEFAULT_SOURCE)
+        target_link_libraries(memories_translated_race_test PRIVATE Threads::Threads)
+        if(NOT MSVC)
+            target_compile_options(memories_translated_race_test PRIVATE -O2)
+        endif()
+        add_test(NAME pc_translated_race COMMAND memories_translated_race_test)
+        set_tests_properties(pc_translated_race PROPERTIES TIMEOUT 120)
+        # And from a signal handler on the very thread that is changing it.
+        if(NOT WIN32)
+            add_executable(memories_translated_signal_test tests/pc/translated_signal_test.c
+                src/pc/guest/translated_alloc.c src/pc/memory.c)
+            target_include_directories(memories_translated_signal_test PRIVATE src)
+            target_compile_definitions(memories_translated_signal_test PRIVATE _DEFAULT_SOURCE)
+            target_link_libraries(memories_translated_signal_test PRIVATE Threads::Threads)
+            if(NOT MSVC)
+                target_compile_options(memories_translated_signal_test PRIVATE -O2)
+            endif()
+            add_test(NAME pc_translated_signal COMMAND memories_translated_signal_test)
+            set_tests_properties(pc_translated_signal PROPERTIES TIMEOUT 60)
+        endif()
+    endif()
+    # What Cards_Named finds through its tables (src/pc/cards/name_index.inc),
+    # against going down the names.
+    add_executable(memories_name_index_test tests/pc/name_index_test.c)
+    target_include_directories(memories_name_index_test PRIVATE src)
+    if(NOT MSVC)
+        target_compile_options(memories_name_index_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_name_index COMMAND memories_name_index_test)
     # Card title plates (src/pc/cards/art.c), set from a name in the serif
     # face as a translated card's is: where FreeType is at hand (beside
     # libpng, as in the Windows dependencies), and skipped (77) on a system
@@ -802,6 +1281,33 @@ if(BUILD_TESTING)
         endif()
         add_test(NAME pc_card_plate COMMAND memories_card_plate_test)
         set_tests_properties(pc_card_plate PROPERTIES SKIP_RETURN_CODE 77)
+        # The records art.c makes of a PNG, byte for byte (card picture,
+        # thumbnail, field cutout, portrait) against hashes held.
+        add_executable(memories_card_art_test tests/pc/card_art_test.c src/pc/cards/art.c)
+        target_include_directories(memories_card_art_test PRIVATE src ${MEMORIES_FREETYPE_INCLUDE})
+        target_link_libraries(memories_card_art_test PRIVATE ${MEMORIES_FREETYPE_LIBRARY} ${memories_plate_fonts}
+            PNG::PNG)
+        if(WIN32)
+            target_link_libraries(memories_card_art_test PRIVATE memories_pc_fs)
+        endif()
+        if(NOT MSVC)
+            target_compile_options(memories_card_art_test PRIVATE -Wall -Wextra -Werror)
+        endif()
+        add_test(NAME pc_card_art COMMAND memories_card_art_test "${CMAKE_CURRENT_BINARY_DIR}/card-art-test")
+        # What a duelist's bust costs the start (busts.c Busts_Make with the
+        # real art.c): the biggest bust and a typical one, drawn at runtime.
+        add_executable(memories_busts_make_test tests/pc/busts_make_test.c src/pc/platform/loading.c src/pc/cards/art.c src/pc/mods/json.c)
+        target_include_directories(memories_busts_make_test PRIVATE src ${MEMORIES_FREETYPE_INCLUDE})
+        target_compile_definitions(memories_busts_make_test PRIVATE MEMORIES_PC)
+        target_link_libraries(memories_busts_make_test PRIVATE ${MEMORIES_FREETYPE_LIBRARY} ${memories_plate_fonts}
+            PNG::PNG)
+        if(WIN32)
+            target_link_libraries(memories_busts_make_test PRIVATE memories_pc_fs)
+        endif()
+        if(NOT MSVC)
+            target_compile_options(memories_busts_make_test PRIVATE -Wall -Wextra -Werror)
+        endif()
+        add_test(NAME pc_busts_make COMMAND memories_busts_make_test "${CMAKE_CURRENT_BINARY_DIR}/busts-make-test")
     endif()
     # The update check's version order and release choice
     # (src/pc/platform/update.h, notes/updates.md); no network. The program's
@@ -917,6 +1423,28 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME pc_mod_cache
             COMMAND "${Python3_EXECUTABLE}" tools/pc/test_mod_cache.py
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        # What build_mod.py says when the 64-bit targets cannot be built, and
+        # the llvm-mingw it points to (no compiler needed).
+        add_test(NAME pc_build_mod_toolchain
+            COMMAND "${Python3_EXECUTABLE}" tools/pc/test_build_mod_toolchain.py
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        # Every function the SDK's C library declares is lent to a mod of the
+        # translated game (Android, macOS), not only to the Windows ones.
+        add_test(NAME pc_mod_libc_lent
+            COMMAND "${Python3_EXECUTABLE}" tools/pc/test_mod_libc_lent.py
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        # The SDK's one-click build (tools/pc/sdk): the pins the launchers carry,
+        # the embeddable Python's sys.path, and both launchers run on a fake SDK with
+        # archives made in the test (nothing downloaded, no compiler started).
+        add_test(NAME pc_sdk_launchers
+            COMMAND "${Python3_EXECUTABLE}" tools/pc/test_sdk_launchers.py
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        # The guest pass an SDK ships (tools/pc/build_sdk_guest_ir.py): its
+        # pin, the check of an LLVM archive, and package.py's use of it
+        # (synthetic archives, nothing downloaded, no compiler started).
+        add_test(NAME pc_build_sdk_guest_ir
+            COMMAND "${Python3_EXECUTABLE}" tools/pc/test_build_sdk_guest_ir.py
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
         # check_mod_abi.py unpacks only the release packages whose sha256
         # mod_compat.txt pins (synthetic packages, nothing downloaded).
         add_test(NAME pc_mod_compat_fetch
@@ -949,9 +1477,64 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME pc_replay_check
             COMMAND "${Python3_EXECUTABLE}" tests/pc/replay_check_test.py
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        # The player's replays against the game (notes/replays.md): from boot,
+        # started and stopped at run time, played with a scratch copy of the
+        # saves, and a C line refused. Needs the game and MEMORIES_DISC;
+        # skipped without them, as on CI.
+        add_test(NAME pc_player_replay
+            COMMAND "${Python3_EXECUTABLE}" tests/pc/player_replay_test.py
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        set_tests_properties(pc_player_replay PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800)
+        # A control client is answered while the game is paused: info, step 0, peek
+        # and quit; the rest waits (notes/agent-control.md). Needs the game and
+        # MEMORIES_DISC; skipped without them, as on CI.
+        add_test(NAME pc_control_paused
+            COMMAND "${Python3_EXECUTABLE}" tests/pc/control_paused_test.py
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        set_tests_properties(pc_control_paused PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+        # yfm_control.py's replies against a made-up game: slow, closed, hung
+        # (notes/agent-control.md).
+        add_test(NAME pc_control_client
+            COMMAND "${Python3_EXECUTABLE}" tests/pc/control_client_test.py
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        set_tests_properties(pc_control_client PROPERTIES TIMEOUT 60)
+        # config/pc/model_span_words.csv covers every native row's span words,
+        # and each row's digest is the C the tree has (no compiler needed);
+        # with clang as the check compiler also the analysis of a few rows
+        # and of made-up modules (tools/pc/model_span_words.py).
+        add_test(NAME pc_model_span_words
+            COMMAND "${Python3_EXECUTABLE}" tools/pc/test_model_span_words.py
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        # The model-migration tool in an SDK, without a disc: an SDK written
+        # as a build writes it, moved outside the checkout, and `model_gate.py
+        # mod-check` run from it (tools/pc/model_sdk.py, model_layout.py).
+        add_test(NAME pc_model_sdk
+            COMMAND "${Python3_EXECUTABLE}" tools/pc/test_model_sdk.py
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        set_tests_properties(pc_model_sdk PROPERTIES TIMEOUT 1800)
+        # model_oracle.py's comparison and coverage on made-up games
+        # (notes/pc-build.md, "MIPS-only effects").
+        add_test(NAME pc_model_oracle_check
+            COMMAND "${Python3_EXECUTABLE}" tests/pc/model_oracle_test.py
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        # model_gate.py mod-migrate's classifier (tools/pc/model_migrate.py)
+        # says what the game's says of the disc's modules, changed here
+        # (MEMORIES_DISC; skipped without it).
+        if(TARGET memories_model_module_class_test)
+            add_test(NAME pc_model_migrate_class
+                COMMAND "${Python3_EXECUTABLE}" tools/pc/test_model_migrate.py --only class
+                        --classifier "$<TARGET_FILE:memories_model_module_class_test>"
+                        --out "${CMAKE_CURRENT_BINARY_DIR}/model-migrate-class"
+                WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+            set_tests_properties(pc_model_migrate_class PROPERTIES SKIP_RETURN_CODE 77)
+        endif()
         # Native units that name files reach compat/fs.h (notes/pc-build.md).
         add_test(NAME pc_utf8_paths
             COMMAND "${Python3_EXECUTABLE}" tools/pc/check_utf8_paths.py
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        # And so do the readers outside it (the same notes, "Settling").
+        add_test(NAME pc_vram_readers
+            COMMAND "${Python3_EXECUTABLE}" tools/pc/check_vram_readers.py
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     endif()
 endif()
@@ -1007,7 +1590,7 @@ if(BUILD_TESTING)
     # (src/pc/guest/low_memory.h): real functions in a 64-bit clang build,
     # malloc and free elsewhere, where low_memory.c compiles to nothing.
     foreach(target memories_duelists_test memories_stars_test memories_cards_stars_test memories_cards_order_test
-                   memories_cards_identity_test memories_card_notes_test)
+                   memories_cards_identity_test memories_card_notes_test memories_card_types_test)
         if(TARGET ${target})
             target_sources(${target} PRIVATE src/pc/guest/low_memory.c)
         endif()

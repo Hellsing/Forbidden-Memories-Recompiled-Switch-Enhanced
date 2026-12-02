@@ -14,7 +14,6 @@ on:
         options:
           - all
           - macos-arm64
-          - switch
         default: all
 
 permissions:
@@ -26,7 +25,13 @@ concurrency:
 
 jobs:
   package:
-    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all'
+    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'macos-arm64'
+    # Each archive's SDK carries every mod target's export list
+    # (tools/pc/package.py): the arm64 game's from the android job, the
+    # 64-bit Windows game's from sdk-exports-x64, built from this commit; and
+    # the guest pass of its system (sdk-guest-ir), which build_mod.py runs the
+    # Android object through.
+    needs: [android, sdk-exports-x64, sdk-guest-ir]
     strategy:
       fail-fast: false
       matrix:
@@ -41,6 +46,8 @@ jobs:
       # Whether the repository has a VirusTotal key; the key itself is
       # handed only to the step that uses it.
       VT_ENABLED: ${{ secrets.VT_API_KEY != '' }}
+      # Whether the sdk-guest-ir job built this system's guest pass.
+      GUEST_IR_BUILT: ${{ needs.sdk-guest-ir.outputs[format('built-{0}', matrix.system)] }}
     defaults:
       run:
         shell: bash
@@ -67,7 +74,8 @@ jobs:
             tmp/pc/linux-sysroot-downloads
             tmp/pc/sdl-source
             tmp/pc/sdl-m32-portable
-          key: release-linux-${{ runner.os }}-${{ hashFiles('tools/pc/build_linux_sysroot.py', 'tools/pc/fetch_tools.py') }}
+            tmp/pc/llvm-mingw
+          key: release-linux-${{ runner.os }}-${{ hashFiles('tools/pc/build_linux_sysroot.py', 'tools/pc/fetch_tools.py', 'tools/pc/build_win32_deps.py') }}
       - name: Cache Windows dependencies
         if: runner.os == 'Windows'
         uses: actions/cache@v4
@@ -88,10 +96,59 @@ jobs:
           fi
       # Public runners never receive a game ROM. The regular PC workflow
       # runs the full adapter suite; this checks setup and the archives.
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-exports-aarch64-translated
+          path: tmp/sdk-exports/android-arm64-v8a
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-exports-x86_64-windows
+          path: tmp/sdk-exports/win64
+      # The guest pass of this system. The sdk-guest-ir job did not build one
+      # only for a pull request that touches nothing it is made of while the
+      # LLVM cache (filled by master) is cold: that run packs SDKs without
+      # the pass (--no-guest-ir) and tests them as such. Any other run
+      # without it stops here: a release never ships an SDK that cannot
+      # build the Android object.
+      - uses: actions/download-artifact@v4
+        if: env.GUEST_IR_BUILT == 'true'
+        with:
+          name: sdk-guest-ir-${{ matrix.system }}
+          path: tmp/sdk-guest-ir
+      - name: Guest pass for the SDK
+        run: |
+          if [ "$GUEST_IR_BUILT" = true ]; then
+            echo "GUEST_IR_ARGS=--guest-ir tmp/sdk-guest-ir/memories-guest-ir${{ matrix.system == 'windows' && '.exe' || '' }}" >> "$GITHUB_ENV"
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::notice title=SDK guest pass::not built in this pull request (it touches none of its inputs and master's LLVM cache is cold): the SDKs are packed without it"
+            echo "GUEST_IR_ARGS=--no-guest-ir" >> "$GITHUB_ENV"
+          else
+            echo "::error title=SDK guest pass::the sdk-guest-ir job built no guest pass, and a release SDK carries one"
+            exit 1
+          fi
       - name: Build and package
-        run: python tools/pc/package.py "${{ matrix.system }}" --skip-smoke --version "$PACKAGE_VERSION"
+        run: >-
+          python tools/pc/package.py "${{ matrix.system }}" --skip-smoke --version "$PACKAGE_VERSION"
+          --exports-from tmp/sdk-exports/android-arm64-v8a --exports-from tmp/sdk-exports/win64
+          $GUEST_IR_ARGS
       - name: Test archive structure
-        run: python tools/pc/test_package.py --archives dist
+        run: python tools/pc/test_package.py --archives dist $([ "$GUEST_IR_ARGS" = --no-guest-ir ] && echo --no-guest-ir)
+      # What a modder does with the SDK alone: unpack it and build a bundled
+      # code mod for Android with its own llvm-mingw clang and guest pass (no
+      # NDK, no checkout's pass). The IR from clang (*.raw.ll) and from the
+      # pass (*.ll) is kept: diff it against sdk-mod-ir-llvm21 (the same mod
+      # through the game's own LLVM 21 pass, the android job).
+      - name: Android code mod from the packed SDK
+        if: env.GUEST_IR_BUILT == 'true'
+        run: python tools/pc/check_sdk_mod.py "dist/yfm-redecomp-$PACKAGE_VERSION-${{ matrix.system }}.${{ matrix.system == 'windows' && 'zip' || 'tar.gz' }}" --ir-out tmp/sdk-mod-ir
+      - name: Upload the SDK pass's IR
+        if: always() && env.GUEST_IR_BUILT == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-mod-ir-${{ matrix.system }}
+          path: tmp/sdk-mod-ir
+          if-no-files-found: warn
+          retention-days: 14
       # The SDK just built against every release in tools/pc/mod_compat.txt:
       # a mod made with one of them must still load and run (no disc needed).
       - name: Mods from earlier releases
@@ -131,7 +188,7 @@ jobs:
       - name: VirusTotal
         if: runner.os == 'Windows' && (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && env.VT_ENABLED == 'true'
         continue-on-error: true
-        timeout-minutes: 30
+        timeout-minutes: 45
         env:
           VT_API_KEY: ${{ secrets.VT_API_KEY }}
           VT_MAX_DETECTIONS: "2"
@@ -141,7 +198,12 @@ jobs:
           version = os.environ["PACKAGE_VERSION"]
           target = os.path.join(os.environ["RUNNER_TEMP"], "vt")
           os.makedirs(target, exist_ok=True)
+          # The guest pass is in the SDK (sdk/tools/): a program of the archive as much as the game.
+          # So is the one-click launcher, a script that downloads a compiler: the kind of file
+          # scanners look at hardest, and it is public anyway.
           for archive, name in ((f"dist/yfm-redecomp-{version}-windows.zip", "/memories-pc.exe"),
+                                (f"dist/yfm-redecomp-{version}-windows.zip", "/memories-guest-ir.exe"),
+                                (f"dist/yfm-redecomp-{version}-windows.zip", "/build-mod.bat"),
                                 (f"dist/fm-editor-{version}-windows.zip", "/fm-editor.exe")):
               with zipfile.ZipFile(archive) as package:
                   member = next(entry for entry in package.namelist() if entry.endswith(name))
@@ -149,11 +211,11 @@ jobs:
                       handle.write(package.read(member))
           EOF
           status=0
-          # --timeout 600: two new files' analyses still leave the step's
-          # 30 minutes room to write the summary.
+          # --timeout 600: four new files' analyses still leave the step's
+          # 45 minutes room to write the summary.
           python tools/pc/vt_check.py --max "$VT_MAX_DETECTIONS" --timeout 600 \
-            --markdown "$RUNNER_TEMP/vt.md" --label memories-pc.exe --label fm-editor.exe \
-            "$RUNNER_TEMP/vt/memories-pc.exe" "$RUNNER_TEMP/vt/fm-editor.exe" || status=$?
+            --markdown "$RUNNER_TEMP/vt.md" --label memories-pc.exe --label memories-guest-ir.exe --label build-mod.bat --label fm-editor.exe \
+            "$RUNNER_TEMP/vt/memories-pc.exe" "$RUNNER_TEMP/vt/memories-guest-ir.exe" "$RUNNER_TEMP/vt/build-mod.bat" "$RUNNER_TEMP/vt/fm-editor.exe" || status=$?
           {
             echo "### VirusTotal ($PACKAGE_VERSION)"
             echo
@@ -206,6 +268,303 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # The SDK's one-click mod build on a machine with nothing (notes/modding.md,
+  # "One click"): the SDK the package job packed, unpacked on a fresh runner, and
+  # its launcher run with PATH cut to the operating system, on the SDK's own
+  # example code mod. Windows: no Python and no clang on PATH at all. Linux: the
+  # system python3, which the launcher requires (it downloads only llvm-mingw),
+  # and the runner's own distribution clang, which cannot make the Android
+  # object, so that object coming out is the proof that the compiler the
+  # launcher fetched was the one used. The second run must download nothing.
+  # The objects are checked afterwards with the runner's Python
+  # (tools/pc/check_one_click.py: the three ELF files, their sections, the
+  # Android one when the SDK has the guest pass, what is left in toolchain/).
+  # The download is the proof and costs about 300 MB a run, so a pull request
+  # runs it only when it touches what the launchers are made of or ship
+  # (the scope step below); pushes, tags and manual runs always do. A pull
+  # request that does not touch them still gets a green job (every step but
+  # the scope one is skipped), so draft-release's dependency on it holds.
+  sdk-one-click:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'macos-arm64'
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: linux
+            runner: ubuntu-24.04
+          - system: windows
+            runner: windows-2022
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Two commits: a pull request's merge commit and the base it merges into.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Does this run touch the one-click build
+        id: scope
+        run: |
+          touched=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && ! git diff --name-only HEAD^1 HEAD | grep -Eq '^(tools/pc/sdk/|tools/pc/package\.py$|tools/pc/build_mod\.py$|tools/pc/check_one_click\.py$|tools/pc/model_[a-z_]+\.py$|tools/pc/yfm_control\.py$|src/(native_overlays|game|psyq)/|src/(types|port_ptr)\.h$|src/pc/(overlays/model_stale_locals|compat/pgxp_game)\.h$|config/pc/(model_|host_symbol_renames)|\.github/workflows/pc-release\.yml$)'; then
+            touched=false
+            echo "::notice title=SDK one-click build::not run: this pull request touches none of tools/pc/sdk/, package.py, build_mod.py, check_one_click.py, the model tool (tools/pc/model_*.py, yfm_control.py, its tables and C) or the workflow"
+          fi
+          echo "touched=$touched" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v5
+        if: steps.scope.outputs.touched == 'true'
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        if: steps.scope.outputs.touched == 'true'
+        with:
+          name: yfm-redecomp-${{ matrix.system }}
+          path: tmp/archives
+      # Unpacked as a player would: python's zipfile here, Explorer's there; the
+      # tar.gz keeps the mode of build-mod.sh, which is run as it is.
+      - name: Unpack the SDK
+        if: steps.scope.outputs.touched == 'true'
+        run: |
+          mkdir tmp/clean
+          if [ "${{ matrix.system }}" = windows ]; then
+            python -c "import glob, zipfile; zipfile.ZipFile(glob.glob('tmp/archives/yfm-redecomp-*-windows.zip')[0]).extractall('tmp/clean')"
+          else
+            tar -xzf tmp/archives/yfm-redecomp-*-linux.tar.gz -C tmp/clean
+          fi
+          mv tmp/clean/yfm-redecomp-* tmp/clean/game
+          cp -r tmp/clean/game/sdk/examples/mods/gameplay-rules tmp/clean/mod
+          ls tmp/clean/game/sdk
+      - name: Build the mod on a bare PATH (Windows)
+        if: steps.scope.outputs.touched == 'true' && runner.os == 'Windows'
+        shell: cmd
+        run: |
+          set "PATH=%SystemRoot%\System32;%SystemRoot%"
+          set "MEMORIES_SDK_NOPAUSE=1"
+          where python >nul 2>nul
+          if not errorlevel 1 (echo python is on the bare PATH & exit /b 1)
+          where clang >nul 2>nul
+          if not errorlevel 1 (echo clang is on the bare PATH & exit /b 1)
+          call tmp\clean\game\sdk\build-mod.bat tmp\clean\mod
+          if errorlevel 1 exit /b 1
+          call tmp\clean\game\sdk\build-mod.bat tmp\clean\mod > tmp\clean\second-run.txt 2>&1
+          if errorlevel 1 (type tmp\clean\second-run.txt & exit /b 1)
+          type tmp\clean\second-run.txt
+          findstr /c:"downloading" tmp\clean\second-run.txt
+          if not errorlevel 1 (echo the second run downloaded again & exit /b 1)
+          exit /b 0
+      - name: Build the mod on a bare PATH (Linux)
+        if: steps.scope.outputs.touched == 'true' && runner.os == 'Linux'
+        run: |
+          env -i HOME="$HOME" PATH=/usr/bin:/bin tmp/clean/game/sdk/build-mod.sh tmp/clean/mod
+          env -i HOME="$HOME" PATH=/usr/bin:/bin tmp/clean/game/sdk/build-mod.sh tmp/clean/mod > tmp/clean/second-run.txt 2>&1 || { cat tmp/clean/second-run.txt; exit 1; }
+          cat tmp/clean/second-run.txt
+          if grep -q downloading tmp/clean/second-run.txt; then echo "the second run downloaded again"; exit 1; fi
+      # The SDK of a pull request may lack the guest pass (sdk-guest-ir above): then
+      # the Android object is not proven, which is a warning there. Anywhere else a
+      # missing pass fails: a release SDK carries it.
+      - name: Check the objects
+        if: steps.scope.outputs.touched == 'true'
+        run: python tools/pc/check_one_click.py tmp/clean/mod --sdk tmp/clean/game/sdk $([ "$GITHUB_EVENT_NAME" = pull_request ] && echo --allow-no-guest-pass)
+      # The model-migration tool the SDK carries (tools/model_gate.py,
+      # tools/pc/model_sdk.py): run from the unpacked SDK, with the runner's own
+      # Python and nothing of the checkout (`cd` out of it: the script's own
+      # folder is all that is on the path), no disc. It lists the native rows,
+      # finds the C of each and every file the stamp names, and recomputes
+      # the span-word labels' digests from the SDK's own files (stale labels
+      # are a warning, not a failure).
+      - name: Check the model tool in the SDK
+        if: steps.scope.outputs.touched == 'true'
+        run: |
+          mkdir tmp/elsewhere && cd tmp/elsewhere
+          python ../clean/game/sdk/tools/model_gate.py mod-check | tee mod-check.txt
+          grep -Eq 'mod-check: [0-9]+ native rows, [0-9]+ C and header files, labels (current|STALE).* .the SDK.s.' mod-check.txt
+          test "$(python ../clean/game/sdk/tools/model_gate.py check >/dev/null 2>&1; echo $?)" = 2
+      - name: Upload the objects
+        if: always() && steps.scope.outputs.touched == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-one-click-${{ matrix.system }}
+          path: |
+            tmp/clean/mod/*.o
+            tmp/clean/second-run.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+  # The guest pass the SDKs ship, one per system (tools/pc/build_sdk_guest_ir.py;
+  # tools/pc/sdk_llvm.json pins the LLVM). The game itself is translated with
+  # LLVM 21 and stays so; a mod's clang writes the IR the pass reads and
+  # compiles what it writes, and the SDK's clang is llvm-mingw's (23), so the
+  # SDK's pass is built against LLVM 23. Linux: the official release archive's
+  # headers and static libraries (the pass links statically, to run on any
+  # distribution). Windows: the official Windows archive is built for the MSVC
+  # C++ ABI, which llvm-mingw cannot link, so the three libraries the pass
+  # needs are built from the official source release with llvm-mingw itself.
+  #
+  # The LLVM is the expensive part (a Windows build is up to an hour on a
+  # runner, the Linux archive 2 GB to fetch), so it is cached under a key of
+  # what it is made of (the pin, fetch_tools.py, the script), saved by its
+  # own step as soon as it is built: a failure in the link or the checks
+  # after it keeps the work (actions/cache saves only after a successful job).
+  # A pull request must not pay for it: caches saved by master are readable
+  # by pull requests (not those of another pull request's runs), so a run
+  # there takes the cache when it exists (linking the pass takes a minute: a
+  # cache HIT always builds the pass), and builds the LLVM itself on a MISS
+  # only when the pull request touches what the pass is made of or the
+  # one-click build that proves it (this job's paths below: a one-click pull
+  # request then proves the Android object, whatever the cache holds).
+  # Otherwise, on a miss with neither touched (master has not run since the
+  # pin changed), it builds nothing and the package job packs without the pass
+  # (--no-guest-ir, which test_package.py then expects, and sdk-one-click
+  # then warns that the Android object is not proven). Pushes, tags and
+  # manual runs always build.
+  # The job stops, saying what is missing, if the archive lacks the headers
+  # or libraries, or if sdk_llvm.json has no sha256 (`python
+  # tools/pc/build_sdk_guest_ir.py --pin`).
+  sdk-guest-ir:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'macos-arm64'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: linux
+            runner: ubuntu-24.04
+          - system: windows
+            runner: windows-2022
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    # One output a system (a matrix job's outputs would overwrite each other).
+    outputs:
+      built-linux: ${{ steps.done.outputs.built-linux }}
+      built-windows: ${{ steps.done.outputs.built-windows }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Two commits: a pull request's merge commit and the base it merges into.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # What the pass is made of, and what proves it in a mod build: the one-click
+      # launchers and the files that ship and check them (sdk-one-click below
+      # runs on a pull request for the same second list and would otherwise find
+      # an SDK without the pass, which cannot build the Android object).
+      - name: Does this run touch what the pass is made of, or the one-click build
+        id: scope
+        run: |
+          touched=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && ! git diff --name-only HEAD^1 HEAD | grep -Eq '^(tools/pc/llvm/|tools/pc/build_sdk_guest_ir\.py$|tools/pc/sdk_llvm\.json$|tools/pc/fetch_tools\.py$|src/pc/memory_map\.h$|tools/pc/sdk/|tools/pc/package\.py$|tools/pc/build_mod\.py$|tools/pc/check_one_click\.py$|tools/pc/model_[a-z_]+\.py$|tools/pc/yfm_control\.py$|src/(native_overlays|game|psyq)/|src/(types|port_ptr)\.h$|src/pc/(overlays/model_stale_locals|compat/pgxp_game)\.h$|config/pc/(model_|host_symbol_renames)|\.github/workflows/pc-release\.yml$)'; then
+            touched=false
+          fi
+          echo "touched=$touched" >> "$GITHUB_OUTPUT"
+      - name: Restore the LLVM the pass is built against
+        id: llvm
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            tmp/pc/sdk-llvm
+            tmp/pc/tools/llvm-mingw
+          key: sdk-llvm-${{ runner.os }}-${{ hashFiles('tools/pc/sdk_llvm.json', 'tools/pc/fetch_tools.py', 'tools/pc/build_sdk_guest_ir.py') }}
+      - name: Plan
+        id: plan
+        run: |
+          if [ "${{ steps.llvm.outputs.cache-hit }}" = true ] || [ "${{ steps.scope.outputs.touched }}" = true ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=SDK guest pass::not built: this pull request touches none of its inputs and master's LLVM cache is not there yet"
+          fi
+      # libz.a, libzstd.a and libtinfo.a: the pass links statically.
+      - name: Linux build tools
+        if: steps.plan.outputs.build == 'true' && runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends zlib1g-dev libzstd-dev libncurses-dev
+      - name: Archive version
+        if: steps.plan.outputs.build == 'true'
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then
+            echo "PACKAGE_VERSION=$REF_NAME" >> "$GITHUB_ENV"
+          else
+            echo "PACKAGE_VERSION=dev-${GITHUB_SHA:0:12}" >> "$GITHUB_ENV"
+          fi
+      - name: Get the LLVM libraries
+        if: steps.plan.outputs.build == 'true'
+        run: python tools/pc/build_sdk_guest_ir.py --llvm-only --jobs 4
+      - name: Save the LLVM libraries
+        if: steps.plan.outputs.build == 'true' && steps.llvm.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            tmp/pc/sdk-llvm
+            tmp/pc/tools/llvm-mingw
+          key: ${{ steps.llvm.outputs.cache-primary-key }}
+      - name: Build the guest pass
+        if: steps.plan.outputs.build == 'true'
+        run: MEMORIES_VERSION="$PACKAGE_VERSION" python tools/pc/build_sdk_guest_ir.py --out tmp/pc/sdk-guest-ir --jobs 4
+      - name: Upload the guest pass
+        if: steps.plan.outputs.build == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-guest-ir-${{ matrix.system }}
+          path: tmp/pc/sdk-guest-ir/memories-guest-ir*
+          if-no-files-found: error
+          retention-days: 14
+      - name: Built
+        id: done
+        if: steps.plan.outputs.build == 'true'
+        run: echo "built-${{ matrix.system }}=true" >> "$GITHUB_OUTPUT"
+
+  # The 64-bit Windows game's export list for the SDKs (not a package of its
+  # own): sdk/exports.x86_64-windows.txt and the tree it was built from.
+  sdk-exports-x64:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'macos-arm64'
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Cache Windows dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            tmp/pc/tools
+            tmp/pc/win64-deps
+          key: release-win64-${{ runner.os }}-${{ hashFiles('tools/pc/build_win32_deps.py', 'tools/pc/fetch_tools.py', 'tools/pc/dependency_archives.py') }}
+      - name: Archive version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then
+            echo "PACKAGE_VERSION=$REF_NAME" >> "$GITHUB_ENV"
+          else
+            echo "PACKAGE_VERSION=dev-${GITHUB_SHA:0:12}" >> "$GITHUB_ENV"
+          fi
+      # As package.py windows-x64 builds it, without the archive.
+      - name: Build the 64-bit Windows game
+        run: MEMORIES_VERSION="$PACKAGE_VERSION" python tools/pc/build_game32.py --target windows-x64 --backend sdl --release --build tmp/pc/win64
+      - name: Upload the x86_64-windows export list
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-exports-x86_64-windows
+          path: |
+            tmp/pc/win64/sdk/exports.x86_64-windows.txt
+            tmp/pc/win64/source
+          if-no-files-found: error
+          retention-days: 14
+
   # Native Apple Silicon application. The ad-hoc signature needs no secret;
   # this job is safe on pull requests and fork workflow_dispatch runs.
   package-macos:
@@ -243,6 +602,18 @@ jobs:
         run: |
           python3 tools/pc/package_macos.py --binary tmp/pc/macos/memories-arm64 --out tmp/pc-release/macos-arm64 --version "$PACKAGE_VERSION"
           python3 tools/pc/test_package_macos.py --archive "tmp/pc-release/macos-arm64/yfm-redecomp-$PACKAGE_VERSION-macos-arm64.zip"
+      - name: FM Editor (macOS)
+        run: |
+          python -c 'import tkinter; assert tkinter.TkVersion == 8.6'
+          python -m pip install pyinstaller==6.18.0
+          python tools/pc/fm_editor/build_exe.py --dist tmp/fm-editor --version "$PACKAGE_VERSION"
+          folder="tmp/fm-editor-release/yfm-redecomp-$PACKAGE_VERSION"
+          mkdir -p "$folder"
+          ditto tmp/fm-editor/fm-editor.app "$folder/fm-editor.app"
+          cp tools/pc/fm_editor/README.md "$folder/fm-editor-README.md"
+          ditto -c -k --norsrc --keepParent "$folder" "tmp/pc-release/macos-arm64/fm-editor-$PACKAGE_VERSION-macos-arm64.zip"
+      - name: Test shipped FM Editor (macOS)
+        run: python tools/pc/test_editor_package.py "tmp/pc-release/macos-arm64/fm-editor-$PACKAGE_VERSION-macos-arm64.zip" --version "$PACKAGE_VERSION"
       - name: Upload installable macOS application
         uses: actions/upload-artifact@v4
         with:
@@ -250,62 +621,7 @@ jobs:
           path: |
             tmp/pc-release/macos-arm64/yfm-redecomp-*.zip
             tmp/pc-release/macos-arm64/yfm-redecomp-*.zip.sha256
-          if-no-files-found: error
-          retention-days: 14
-
-  # The Nintendo Switch homebrew (tools/pc/package_switch.py): the .nro on
-  # its own, and a ZIP to unpack onto the SD card's root. Built on macOS,
-  # where the pinned LLVM and the guest IR pass come from (as the macOS
-  # job's), with devkitPro's devkitA64, libnx and portlibs for linking.
-  package-switch:
-    name: package (switch, macos-15)
-    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'switch'
-    runs-on: macos-15
-    timeout-minutes: 90
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/cache@v4
-        with:
-          path: |
-            tmp/pc/llvm-macos
-            tmp/pc/tools/macos
-            tmp/pc/macos-deps
-          key: macos-arm64-llvm21.1.8-${{ hashFiles('tools/pc/macos_toolchain.json', 'tools/pc/macos_deps.py', 'tools/pc/dependency_archives.py', 'tools/pc/fetch_tools.py') }}
-      - name: devkitPro (devkitA64, libnx, Switch portlibs)
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/devkitpro-pacman.pkg" https://github.com/devkitPro/pacman/releases/latest/download/devkitpro-pacman-installer.pkg
-          sudo installer -pkg "$RUNNER_TEMP/devkitpro-pacman.pkg" -target /
-          sudo /opt/devkitpro/pacman/bin/pacman -Sy --noconfirm --needed switch-dev switch-sdl2 switch-mesa switch-freetype switch-libpng switch-zlib switch-harfbuzz
-          command -v pkg-config || brew install pkgconf
-          echo "DEVKITPRO=/opt/devkitpro" >> "$GITHUB_ENV"
-      - name: Archive version
-        env:
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          if [ "$REF_TYPE" = tag ]; then
-            echo "PACKAGE_VERSION=$REF_NAME" >> "$GITHUB_ENV"
-          else
-            echo "PACKAGE_VERSION=dev-${GITHUB_SHA:0:12}" >> "$GITHUB_ENV"
-          fi
-      - name: Build the Switch homebrew without a disc
-        run: MEMORIES_VERSION="$PACKAGE_VERSION" python tools/pc/build.py --target switch
-      - name: Package the .nro and the SD card archive
-        run: python tools/pc/package_switch.py --version "$PACKAGE_VERSION"
-      - name: Upload the Switch homebrew
-        uses: actions/upload-artifact@v4
-        with:
-          name: yfm-redecomp-switch
-          path: |
-            dist/yfm-redecomp-*-switch.nro
-            dist/yfm-redecomp-*-switch.zip
-            dist/yfm-redecomp-*-switch.*.sha256
+            tmp/pc-release/macos-arm64/fm-editor-*-macos-arm64.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -316,9 +632,9 @@ jobs:
   # (signed with a debug key, not uploaded); a version tag without the
   # release key fails, so a release never carries a debug-signed APK.
   android:
-    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all'
+    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'macos-arm64'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       # Whether this run signs with the release key; the secrets themselves
       # are handed only to the step that uses them. The rule: a push to
@@ -352,7 +668,7 @@ jobs:
       # NDK added; ANDROID_NDK_ROOT is set to it, over the image's default.
       - name: Android SDK and NDK
         run: |
-          sudo apt-get update && sudo apt-get install --yes --no-install-recommends cmake ninja-build
+          sudo apt-get update && sudo apt-get install --yes --no-install-recommends cmake ninja-build zlib1g-dev libzstd-dev libxml2-dev
           sdkmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           # Its progress bars fill the log: kept aside, and shown when it fails.
           if ! "$sdkmanager" --install "ndk;$ANDROID_NDK_VERSION" "build-tools;$ANDROID_BUILD_TOOLS" "platforms;$ANDROID_PLATFORM" > "$RUNNER_TEMP/sdkmanager.log" 2>&1; then
@@ -372,6 +688,15 @@ jobs:
             tmp/pc/android-deps/arm64-v8a
             tmp/pc/android-deps/java
           key: release-android-${{ env.ANDROID_NDK_VERSION }}-${{ hashFiles('tools/pc/build_android_deps.py', 'tools/pc/build_linux_sysroot.py', 'tools/pc/build_win32_deps.py', 'tools/pc/fetch_tools.py') }}
+      # LLVM 21.1.8's libraries, llvm-config and lld, which the translated
+      # game's guest pass is built and linked with (tools/pc/llvm_guest.py,
+      # linux_llvm: the official archive's parts it needs, about 620 MB of its
+      # 2 GB; linux_toolchain.json names them, so the key changes with them).
+      - name: Cache LLVM for the guest pass
+        uses: actions/cache@v4
+        with:
+          path: tmp/pc/llvm-linux
+          key: release-llvm-linux-${{ hashFiles('tools/pc/linux_toolchain.json') }}
       - name: Archive version
         env:
           REF_TYPE: ${{ github.ref_type }}
@@ -394,11 +719,49 @@ jobs:
           else
             echo "::notice title=Android::no release key in this run (only pushes and manual runs on master or a v* tag are signed, with the ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD secrets): the APK is built as a check, signed with a debug key, and not uploaded"
           fi
+      # The APK's game is the translated one (build_game32.py runs
+      # build_arm64.py --target android-arm64-translated; notes/pc-build.md,
+      # "Android arm64"): no fixed host address on the phone.
       # The build (the NDK, cmake, the dependencies' downloaded sources) runs
       # with no secret in its environment. It signs with the debug key; the
       # next step signs again with the release key.
       - name: Build the APK
         run: MEMORIES_VERSION="$PACKAGE_VERSION" python tools/pc/build_game32.py --target android-arm64-v8a --backend sdl --release --build tmp/pc/android-arm64-v8a
+      # The arm64 game's export list and guest-pass tables, for the desktop
+      # archives' SDKs (the package job; build_mod.py --target
+      # aarch64-translated): every run, signed or not; they hold no secret.
+      - name: Upload the aarch64-translated export list
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-exports-aarch64-translated
+          path: |
+            tmp/pc/android-arm64-v8a/sdk/exports.aarch64-translated.txt
+            tmp/pc/android-arm64-v8a/sdk/mod_translation.json
+            tmp/pc/android-arm64-v8a/sdk/mod_signatures.json
+            tmp/pc/android-arm64-v8a/source
+          if-no-files-found: error
+          retention-days: 14
+      # A bundled code mod through the game's own guest pass (the NDK's clang
+      # 21, LLVM 21), for diffing against the same mod through the SDK's pass
+      # (sdk-mod-ir-*, the package job): *.raw.ll from clang, *.ll from the
+      # pass. A check only: it does not stop the release. The APK build just
+      # built this mod with the same inputs, so its object is in the cache and
+      # a build would write no IR: the cache goes first.
+      - name: Android code mod through the game's guest pass
+        continue-on-error: true
+        run: |
+          rm -rf tmp/pc/mod-build
+          MEMORIES_MOD_CC="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" \
+            python tools/pc/build_mod.py mods/hand-camera --target aarch64-translated \
+            --game tmp/pc/android-arm64-v8a --out tmp/mod-ir21/out --ir-out tmp/mod-ir21/ir
+      - name: Upload the game pass's IR
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-mod-ir-llvm21
+          path: tmp/mod-ir21/ir
+          if-no-files-found: warn
+          retention-days: 14
       # The secrets reach this step only. The keystore goes to the runner's
       # temporary folder, readable by this user only, its path stays in this
       # step, and it is deleted when the step ends. package_android.py signs
@@ -454,7 +817,7 @@ jobs:
 
   draft-release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [package, android, package-switch]
+    needs: [package, sdk-one-click, android, package-macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

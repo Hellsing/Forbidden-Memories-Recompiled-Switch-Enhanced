@@ -4,7 +4,7 @@
 entry, so the editor keeps it there (card_extra, or an added card's extra)."""
 from __future__ import annotations
 
-from .gamedata import ATTRIBUTE_NAMES, TYPE_NAMES, TYPE_MAGIC
+from .gamedata import ATTRIBUTE_NAMES, TYPE_NAMES, TYPE_MAGIC, is_monster_type
 
 # The game's names, in the order of its enums, and the editor's for them.
 WHEN = ("summon", "flip", "draw", "combat", "destroyed", "destroy_opponent", "face_up")
@@ -22,9 +22,9 @@ WHEN_HINTS = (
     "It won a battle that destroyed the other monster, and is still on the field: after the battle.",
     "All the while it is face up on the field: a boost that goes when it does.",
 )
-DO = ("magic", "boost", "heal", "damage", "destroy")
+DO = ("magic", "boost", "heal", "damage", "destroy", "change_field")
 DO_LABELS = ("Magic card effect", "Boost ATK/DEF", "Heal its owner's LP", "Damage the opponent's LP",
-             "Destroy monsters")
+             "Destroy monsters", "Change field")
 TARGET = ("self", "own", "others", "opponent", "all", "battle")
 TARGET_LABELS = ("This card", "Its owner's monsters", "Its owner's other monsters", "The opponent's monsters",
                  "Every monster", "The monster it battles")
@@ -48,6 +48,8 @@ MAX_EFFECTS = 8
 
 def allowed(when: str, do: str, target: str | None = None) -> bool:
     """What the game takes (monster_effects.c MonsterEffect_Allowed)."""
+    if do == "change_field":
+        return when not in ("face_up", "combat")
     if when == "face_up":
         return do == "boost" and target != "battle"
     if when == "combat":
@@ -91,9 +93,11 @@ def _name(names, value) -> str | None:
     return key if key in names else None
 
 
-def normalize(effect: dict, resolve=None) -> dict | None:
+def normalize(effect: dict, resolve=None, attribute_resolve=None, type_names=None) -> dict | None:
     """The entry with its names in the game's spelling, or None when the
-    game would leave it out. `resolve` turns a card reference into an id."""
+    game would leave it out. `resolve` turns a card reference into an id;
+    `type_names` is the mod's type bank (Project.type_names), for its own
+    monster types."""
     if not isinstance(effect, dict):
         return None
     when, do = _name(WHEN, effect.get("when")), _name(DO, effect.get("do"))
@@ -107,6 +111,11 @@ def normalize(effect: dict, resolve=None) -> dict | None:
         if card not in MAGIC:
             return None
         out["card"] = card
+    elif do == "change_field":
+        field = effect.get("field")
+        if not isinstance(field, (str, int)) or isinstance(field, bool):
+            return None
+        out["field"] = field
     elif do in FILTERED:
         out["target"] = target
         for key in ("attack", "defense") if do == "boost" else ():
@@ -117,7 +126,7 @@ def normalize(effect: dict, resolve=None) -> dict | None:
                 out[key] = value
         if do == "boost" and "attack" not in out and "defense" not in out:
             return None
-        if not _filter(effect, out):
+        if not _filter(effect, out, attribute_resolve, type_names):
             return None
     else:
         amount = effect.get("amount")
@@ -132,31 +141,39 @@ def normalize(effect: dict, resolve=None) -> dict | None:
         if whose is None:
             return None
         out["for_each"] = {"whose": whose}
-        if not _filter(each, out["for_each"]):
+        if not _filter(each, out["for_each"], attribute_resolve, type_names):
             return None
     return out
 
 
-def _filter(source: dict, out: dict) -> bool:
+def _filter(source: dict, out: dict, attribute_resolve=None, type_names=None) -> bool:
     """`source`'s "type" and "attribute" into `out` by name; False when the
     game would not take one (monster_effects.c filter())."""
-    # Names in any case and spacing, as cards.c same_letters() takes them.
+    names = type_names or TYPE_NAMES
+    # Names in any case and spacing, as cards.c same_letters() takes them;
+    # a renamed retail type keeps its disc spelling too.
     if "type" in source:
         t = source["type"]
-        t = _letters_index(t, TYPE_NAMES) if isinstance(t, str) else t
-        if not isinstance(t, int) or isinstance(t, bool) or not 0 <= t < TYPE_MAGIC:
+        if isinstance(t, str):
+            found = _letters_index(t, [name or "" for name in names])
+            t = found if found is not None else _letters_index(t, TYPE_NAMES)
+        # 255 is the game's "any" byte (MonsterEffect.type), so no filter.
+        if not isinstance(t, int) or isinstance(t, bool) or not is_monster_type(t) or t == 0xFF:
             return False
-        out["type"] = TYPE_NAMES[t]
+        if t >= TYPE_MAGIC and not (t < len(names) and names[t]):
+            return False
+        out["type"] = names[t] if t < len(names) and names[t] else TYPE_NAMES[t]
     if "attribute" in source:
         a = source["attribute"]
-        a = _letters_index(a, ATTRIBUTE_NAMES) if isinstance(a, str) else a
-        if not isinstance(a, int) or isinstance(a, bool) or not 0 <= a < 6:
+        a = attribute_resolve(a) if attribute_resolve else (_letters_index(a, ATTRIBUTE_NAMES) if isinstance(a, str) else a)
+        if type(a) is not int or not 0 <= a <= 255 or a in (6, 7) or \
+                (attribute_resolve is None and a >= len(ATTRIBUTE_NAMES)):
             return False
-        out["attribute"] = ATTRIBUTE_NAMES[a]
+        out["attribute"] = ATTRIBUTE_NAMES[a] if a < len(ATTRIBUTE_NAMES) else a
     return True
 
 
-def problems(effects, resolve=None) -> list:
+def problems(effects, resolve=None, attribute_resolve=None, type_names=None) -> list:
     """What the game would say of a card's "monster_effects"."""
     if effects is None:
         return []
@@ -170,7 +187,7 @@ def problems(effects, resolve=None) -> list:
         if taken == MAX_EFFECTS:
             out.append(f"at most {MAX_EFFECTS} monster effects; the rest (from effect {n + 1}) are left out")
             break
-        if normalize(effect, resolve) is None:
+        if normalize(effect, resolve, attribute_resolve, type_names) is None:
             out.append(f"monster effect {n + 1} is not one the game takes ({describe_raw(effect)})")
         else:
             taken += 1
@@ -197,6 +214,8 @@ def describe(effect: dict, card_name=lambda cid: f"#{cid}") -> str:
         return f"Its owner gains {effect.get('amount')} LP{each}"
     if do == "damage":
         return f"The opponent loses {effect.get('amount')} LP{each}"
+    if do == "change_field":
+        return f"Change the field to {effect.get('field')}"
     target = effect.get("target", default_target(effect.get("when"), do))
     who = TARGET_LABELS[TARGET.index(target)] if target in TARGET else str(target)
     which = " ".join(str(effect[k]) for k in ("attribute", "type") if k in effect)

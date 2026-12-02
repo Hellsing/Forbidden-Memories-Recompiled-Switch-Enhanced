@@ -5,8 +5,10 @@
 #include "pc/audio/spu.h"
 #include "pc/debug/cheats.h"
 #include "pc/cards/cards.h"
+#include "pc/tower/tower.h"
 #include "pc/free_duel/duelists.h"
 #include "pc/cards/fusion_helper.h"
+#include "pc/mods/mods.h"
 #include "update_check.h"
 #include "pc/debug/log.h"
 #include "pc/debug/monitor.h"
@@ -18,6 +20,7 @@
 #include "controls_window.h"
 #include "quit_prompt.h"
 #include "host_actions.h"
+#include "pc/render/soft_gpu.h"
 #include <X11/XKBlib.h>
 #include "settings.h"
 #include <X11/Xlib.h>
@@ -54,6 +57,17 @@ static Atom close_atom;
 static int scale = 4, pending_scale, image_w, image_h, quit;
 static MenuCanvas canvas;
 static struct { const uint16_t *vram; int stride, x, y, w, h, rgb24; } last;
+
+/* The words last presented, read again after that frame (a screenshot, a
+ * redraw of the window): VRAM, or a widened target rastered with it, so
+ * settled again (soft_gpu.h); libgpu.c's sides buffer (twice VRAM's
+ * stride) is the present's own copy. */
+static const uint16_t *last_words(void)
+{
+    if (last.vram && last.stride == SOFT_GPU_WIDTH)
+        SoftGpu_Settle(last.x, last.y, last.rgb24 ? (last.w * 3 + 1) / 2 : last.w, last.h);
+    return last.vram;
+}
 static struct { int x, y, w, h; } shown_menu; /* the menu's bounds as last painted */
 static volatile uint16_t scripted_bits2, scripted_bits;
 static int state_slot = 1;
@@ -142,6 +156,14 @@ static volatile uint16_t wheel_now;
 int Platform_Scale(void) { return scale; }
 void Platform_ApplyDisplaySettings(void) {}
 int Platform_HasWindowModes(void) { return 0; }
+/* No file dialog here: File > Play replay... has nothing to offer. */
+void Platform_ChooseReplay(void) {}
+int Platform_ChosenReplay(char *path, size_t size, char *why, size_t why_size)
+{
+    (void)path, (void)size, (void)why, (void)why_size;
+    return 0;
+}
+
 void Platform_AudioStats(int *queued_frames, unsigned *underruns)
 {
     if (queued_frames) *queued_frames = 0;
@@ -196,8 +218,9 @@ void Platform_Screenshot(int window_image)
         return;
     }
     fprintf(file, "P6\n%d %d\n255\n", last.w, last.h);
+    const uint16_t *words = last_words();
     for (j = 0; j < last.h; j++) {
-        const uint16_t *row = last.vram + ((last.y + j) & 511) * last.stride;
+        const uint16_t *row = words + ((last.y + j) & 511) * last.stride;
         for (i = 0; i < last.w; i++) {
             if (last.rgb24) {
                 fwrite((const uint8_t *)(row + last.x) + i * 3, 1, 3, file);
@@ -303,8 +326,9 @@ static void scale_game(int top, int bottom)
     if (bottom > menu + last.h * scale) {
         bottom = menu + last.h * scale;
     }
+    const uint16_t *words = last_words();
     for (j = (top - menu) / scale; j * scale + menu < bottom; j++) {
-        const uint16_t *row = last.vram + ((last.y + j) & 511) * last.stride;
+        const uint16_t *row = words + ((last.y + j) & 511) * last.stride;
         int first = menu + j * scale, k, i;
         uint32_t *line = canvas.pixels + (size_t)first * (size_t)canvas.stride, *at = line;
         for (i = 0; i < last.w; i++) {
@@ -351,7 +375,8 @@ static void present_frame(void)
     int hx, hy, hw, hh;
     scale_game(0, image_h);
     FusionHelper_Viewport(0, Menu_Height(), last.w * scale, last.h * scale);
-    if (Settings_Get(SET_SHOW_HUD) == 2 || Menu_IsOpen()) {
+    Mods_SetPicture(0, Menu_Height(), last.w * scale, last.h * scale, Platform_Widescreen() ? 426 : 320);
+    if (Settings_Get(SET_SHOW_HUD) == 2 || Menu_IsOpen() || Menu_NoticeShown()) { /* a question over all */
         Hud_Draw(&canvas);
         Menu_Draw(&canvas);
     } else {
@@ -382,7 +407,7 @@ static void repaint_menu(void)
     if (old_w && old_h) {
         scale_game(old_y, old_y + old_h);
     }
-    if (Settings_Get(SET_SHOW_HUD) == 2 || Menu_IsOpen()) {
+    if (Settings_Get(SET_SHOW_HUD) == 2 || Menu_IsOpen() || Menu_NoticeShown()) { /* a question over all */
         Hud_Draw(&canvas);
         Menu_Draw(&canvas);
     } else {
@@ -751,7 +776,7 @@ static void pump(void)
             /* The shortcuts are the Game list's bindings (host_actions.c,
              * after this loop), as in sdl.c. */
             if (key == XK_Escape && event.type == KeyPress && DeckMenu_Active()) {
-                DeckMenu_Close(); /* the deck slot screen, not the game */
+                DeckMenu_HostClose(); /* the deck slot screen, not the game */
                 continue;
             }
             ControlsRuntime_Key(physical_keys[event.xkey.keycode&255],event.type==KeyPress);
@@ -831,6 +856,15 @@ void Platform_Present(const uint16_t *vram, int stride, int x, int y, int w, int
     pump();
 }
 
+/* This backend has no loading screen (loading.h). */
+int Platform_ShowLoading(const char *line, unsigned done, unsigned total)
+{
+    (void)line, (void)done, (void)total;
+    return -1;
+}
+
+void Platform_EndLoading(void) {}
+
 int Platform_ShouldQuit(void)
 {
     return quit;
@@ -848,6 +882,13 @@ void Platform_SetStateSlot(int slot)
 }
 
 void Platform_PumpEvents(void) { if (display) pump(); }
+
+/* No mouse for the overlay menus on this backend (platform.h). */
+int Platform_WindowPointer(int *x, int *y, unsigned *buttons)
+{
+    (void)x; (void)y; (void)buttons;
+    return 0;
+}
 
 uint16_t Platform_Pad(int port)
 {
@@ -870,6 +911,7 @@ void Platform_Frame(unsigned frame)
     Cheats_Frame();
     Cards_Frame();
     Duelists_Frame();
+    Tower_Frame();
     Update_Frame(); /* a notice shows with the next frame's menu */
     Menu_TakeChanged();
     wheel_now = wheel_frames > 0 && wheel_frames-- ? wheel_bits : 0;

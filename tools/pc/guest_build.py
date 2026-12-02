@@ -27,9 +27,16 @@ HOST_LIBC = {
     "strstr",
     "memchr",
     "strtol",
+    "strtoul",
+    "strtod",
+    "atoi",
+    "strncat",
+    "bsearch",
     "fgets",
+    "fread",
     "fwrite",
     "fseek",
+    "ftell",
     "fclose",
     "isalnum",
     "isdigit",
@@ -65,7 +72,18 @@ def maps():
     return result
 
 
+ANDROID_API = 24
+
+
 def darwin_flags(sdk):
+    """Target flags: Darwin with an SDK path, Android arm64 when sdk is None
+    (build_arm64.py --target android-arm64-translated). -fsigned-char: MIPS and Darwin's char is
+    signed, Linux AArch64's is not."""
+    if sdk is None:
+        # Code mods are ELF objects the game's own loader reads (an app
+        # cannot load a library from its data folder, targetSdk 29+):
+        # build_mod.py --target aarch64-translated.
+        return [f"--target=aarch64-linux-android{ANDROID_API}", "-fPIC", "-fsigned-char"]
     return ["-isysroot", str(sdk), f"-mmacosx-version-min={MACOS_MINIMUM}"]
 
 
@@ -87,6 +105,14 @@ def guest_frontend_flags(sdk, host=None):
         "-DMEMORIES_TRANSLATED",
         "-D_LANGUAGE_C",
         "-DLANGUAGE_C",
-        "-D_DARWIN_C_SOURCE" if host is None else "-D_DEFAULT_SOURCE",
+        # Darwin wants _DARWIN_C_SOURCE. Android, built here, needs its
+        # stand-ins for the system headers. The Switch (host flags) is a
+        # standard ELF target and wants neither.
+        *(["-D_DARWIN_C_SOURCE"] if host is None and sdk is not None else
+          [] if host is not None else [
+              "-I" + str(ROOT / "src/pc/compat/android"),
+              "-include", str(ROOT / "src/pc/compat/android/android_compat.h"),
+          ]),
+        *(["-D_DEFAULT_SOURCE"] if host is not None else []),
         "-I" + str(ROOT / "src"),
     ]

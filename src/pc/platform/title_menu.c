@@ -20,7 +20,9 @@
  * title slides the entries out as the game's own do, with the game
  * returning its carrier and this the choice instead. Entries and buttons
  * drawn here are the entries' size and place and slide the game's way,
- * with afterimages of their own.
+ * with afterimages of their own; with the mods' "slide": "smooth" every
+ * entry (the game's too) takes a 24-tick eased slide instead, without
+ * afterimages, from and to beyond the active aspect's edges.
  *
  * An item's "scale" sizes it about its middle: a picture or a label is
  * drawn at that size (title_images.c), and an entry of the game's own is
@@ -29,10 +31,12 @@
 #include "title_menu.h"
 #include "title_config.h"
 #include "title_images.h"
+#include "menu_letters.h"
 #include "menu.h"
 #include "platform.h"
 #include "pc/guest/state.h"
 #include "pc/mods/mods.h"
+#include "pc/tower/tower.h"
 #include "types.h"
 #include "game/display_object.h"
 #include "game/display_object_helpers.h"
@@ -49,8 +53,8 @@
 #include <stdio.h>
 #include <string.h>
 
-enum { MIDDLE = 0xA0, LEFT_OFF = -0xA0, RIGHT_OFF = 0x1E0, TICKS = 0x10, GHOSTS = 8,
-       UNSELECTED_LEVEL = 0x60, FULL = 0x80 };
+enum { MIDDLE = 0xA0, LEFT_OFF = -0xA0, RIGHT_OFF = 0x1E0, GAME_TICKS = 0x10, GHOSTS = 8,
+       UNSELECTED_LEVEL = 0x60, FULL = 0x80, LOCKED_LEVEL = 0x38 };
 /* The game's sounds (frontend_update.c): the cursor, a choice, back, and
  * the buzz of a choice that is not there. */
 enum { SE_MOVE = 6, SE_CHOOSE = 7, SE_BACK = 8, SE_BUZZ = 9 };
@@ -74,6 +78,9 @@ static struct {
 } run = {0, {0, 0}, -1, -1, -1, 0, 1, {0}, {0}, {0}, {{{0, 0}}}};
 
 static const TitleConfig *config(void) { return TitleConfig_Get(); }
+int TitleMenu_Smooth(void) { return config()->smooth_slide; }
+/* A slide's ticks: the game's 16, or the smooth slide's. */
+static int ticks(void) { return TitleMenu_Smooth() ? TITLE_MENU_SLIDE_TICKS : GAME_TICKS; }
 /* An item's place, its widescreen one while View > Aspect is 16:9. */
 static int item_x(const TitleItem *it) { return TitleWide_X(&it->wide, it->x, Platform_Widescreen()); }
 static int item_y(const TitleItem *it)
@@ -166,22 +173,62 @@ static void cursor_to_entry(int id)
 static void begin_slide(int menu)
 {
     int row;
+    if (!TitleMenu_Smooth()) {
+        for (row = 0; row < config()->shown[menu]; row++) {
+            /* Alternate sides down the menu, as the game's own entries go
+             * by their number (the second menu's first from the right). */
+            int item = config()->order[menu][row], side = ((row + base_of(menu)) & 1) ? RIGHT_OFF : LEFT_OFF;
+            int place = MIDDLE + item_x(&config()->items[item]);
+            DisplayObject *object = item < TITLE_ENTRIES && !drawn_here(item) ? entry(item) : NULL;
+            run.from[item] = D_80184596 ? place : side;
+            run.to[item] = D_80184596 ? side : place;
+            if (!object) continue;
+            /* The game slides its entries to and from the middle: an entry
+             * a mod moves (its "x") to and from its own place instead. */
+            if (D_80184596) {
+                object->field_38.h.field_38 = (s16)side;
+                if ((s16)object->field_34.h.field_36 == MIDDLE) {
+                    object->field_34.h.field_36 = (s16)place;
+                    object->field_30.h.field_30 = (s16)place;
+                }
+            } else {
+                object->field_34.h.field_36 = (s16)side;
+                object->field_30.h.field_30 = (s16)side;
+                if ((s16)object->field_38.h.field_38 == MIDDLE) object->field_38.h.field_38 = (s16)place;
+            }
+        }
+        return;
+    }
     for (row = 0; row < config()->shown[menu]; row++) {
         /* Alternate sides down the menu, as the game's own entries go
          * by their number (the second menu's first from the right). */
-        int item = config()->order[menu][row], side = ((row + base_of(menu)) & 1) ? RIGHT_OFF : LEFT_OFF;
+        int item = config()->order[menu][row], width = 320 * config()->items[item].scale / 100, selected_width = 0;
+        int margin = Platform_Widescreen() ? TITLE_WIDE_MARGIN : 0;
+        int side;
+        TitleImages_Ready(TITLE_IMAGE_ITEM(item, 0), &width, NULL);
+        TitleImages_Ready(TITLE_IMAGE_ITEM(item, 1), &selected_width, NULL);
+        if (selected_width > width) width = selected_width;
+        side = ((row + base_of(menu)) & 1) ? 320 + margin + width / 2 + 16 : -margin - width / 2 - 16;
         int place = MIDDLE + item_x(&config()->items[item]);
         DisplayObject *object = item < TITLE_ENTRIES && !drawn_here(item) ? entry(item) : NULL;
         run.from[item] = D_80184596 ? place : side;
         run.to[item] = D_80184596 ? side : place;
+        run.x[item] = run.from[item];
         if (!object) continue;
-        if (D_80184596) {
-            object->field_38.h.field_38 = (s16)side;
-        } else {
-            object->field_34.h.field_36 = (s16)side;
-            object->field_30.h.field_30 = (s16)side;
-        }
+        object->field_34.h.field_36 = (s16)run.from[item];
+        object->field_38.h.field_38 = (s16)run.to[item];
+        object->field_30.h.field_30 = (s16)run.from[item];
     }
+}
+
+void TitleMenu_StartSlide(void)
+{
+    int i;
+    if (!TitleMenu_Smooth()) return; /* the game's slide, as the game began it */
+    for (i = 0; i < TITLE_ENTRIES; i++) {
+        if (entry(i)) entry(i)->field_60 = TITLE_MENU_SLIDE_TICKS;
+    }
+    if (run.open) begin_slide(menu_of(gMain_bMenuID));
 }
 
 void TitleMenu_Opened(void)
@@ -251,6 +298,11 @@ static int choose(int menu, int item)
         event.phase = MEMORIES_AFTER;
         Mods_Dispatch(&event);
         return 0;
+    } else if (action == TITLE_ACTION_TOWER) {
+        /* The tower (pc/tower/tower.h), while its "unlock" holds for the
+           save loaded; else a buzz, the item dimmed (TitleMenu_Draw). */
+        if (Tower_Config() && Tower_Unlocked()) leave(menu, TOWER_MENU_SELECTION);
+        else SD_SEPlay(SE_BUZZ, 0xFF, 0);
     } else if (action >= 0 && action < TITLE_ENTRIES) {
         leave(menu, action);
     } else if (action == TITLE_ACTION_BACK) {
@@ -313,15 +365,64 @@ unsigned TitleMenu_Before(void)
     return 0;
 }
 
-/* The slide's x for a port-drawn item, the game's way (frontend_update.c):
- * from + sin(90 degrees * t / 16) * (to - from), t the ticks gone. */
-static int slide_x(int i, int timer)
+/* The mouse over the menu. An item is where it is drawn: its middle at run.x and its y, as large as its picture (or
+ * the game's 96 x 24 entry, at the item's size in percent). Looked up by the item's place and size, not by the
+ * game's sprites, which stand off the screen for every entry a mod gave a picture. */
+int TitleMenu_PointerAt(int x, int y)
 {
-    int frame = TICKS - timer, product;
-    if (frame == TICKS) return run.to[i];
-    product = rsin(frame << 6) * (run.to[i] - run.from[i]);
-    if (product < 0) product += 0xFFF;
-    return run.from[i] + (product >> 12);
+    int menu = TitleMenu_Showing(), row;
+    if (menu < 0 || !waiting()) return -1;
+    for (row = 0; row < config()->shown[menu]; row++) {
+        int item = config()->order[menu][row], w = 96, h = 24, which;
+        const TitleItem *it = &config()->items[item];
+        if (it->hidden) continue;
+        which = TITLE_IMAGE_ITEM(item, 0);
+        if (!TitleImages_Ready(which, &w, &h)) {
+            const int scale = it->scale > 0 ? it->scale : 100;
+            w = 96 * scale / 100;
+            h = 24 * scale / 100;
+        }
+        if (x >= run.x[item] - w / 2 && x < run.x[item] - w / 2 + w && y >= item_y(it) - h / 2 &&
+            y < item_y(it) - h / 2 + h)
+            return item;
+    }
+    return -1;
+}
+
+/* The cursor onto `item`, as the pad's Up and Down would leave it. 1 when it moved. */
+int TitleMenu_PointerSelect(int item)
+{
+    int menu = TitleMenu_Showing(), row;
+    if (menu < 0 || !waiting()) return 0;
+    row = row_of(menu, item);
+    if (row < 0 || row == run.cursor[menu]) return 0;
+    run.cursor[menu] = row;
+    settle(menu);
+    SD_SEPlay(SE_MOVE, 0xFF, 0);
+    return 1;
+}
+
+/* The game's slide (frontend_update.c): from + sin(90 degrees * t / 16) *
+ * (to - from), t the ticks gone. The smooth one: smoothstep, at rest at
+ * both ends, the same rounded place for the game's sprites and the port's
+ * pictures. */
+int TitleMenu_SlidePosition(int from, int to, int timer)
+{
+    enum { TICKS = TITLE_MENU_SLIDE_TICKS };
+    int frame = TICKS - timer, weight, product;
+    if (!TitleMenu_Smooth()) {
+        frame = GAME_TICKS - timer;
+        if (frame == GAME_TICKS) return to;
+        product = rsin(frame << 6) * (to - from);
+        if (product < 0) product += 0xFFF;
+        return from + (product >> 12);
+    }
+    if (frame <= 0) return from;
+    if (frame >= TICKS) return to;
+    weight = frame * frame * (3 * TICKS - 2 * frame);
+    product = (to - from) * weight;
+    return from + (product >= 0 ? (product + TICKS * TICKS * TICKS / 2) / (TICKS * TICKS * TICKS)
+                               : -((-product + TICKS * TICKS * TICKS / 2) / (TICKS * TICKS * TICKS)));
 }
 
 int TitleMenu_After(int result)
@@ -350,7 +451,7 @@ int TitleMenu_After(int result)
     if (!reference) return result;
     timer = reference->field_60;
     /* A slide begun this update: where each item drawn here goes. */
-    if (timer == TICKS && D_80184599) begin_slide(menu);
+    if (timer == ticks() && D_80184599) begin_slide(menu);
     for (i = 0; i < TITLE_ITEMS; i++) {
         int g;
         for (g = 0; g < GHOSTS; g++) {
@@ -361,9 +462,9 @@ int TitleMenu_After(int result)
         int item = config()->order[menu][row];
         /* At rest after sliding in, its place now: widescreen may have
          * been turned on or off since. */
-        run.x[item] = D_80184599 ? slide_x(item, timer)
+        run.x[item] = D_80184599 ? TitleMenu_SlidePosition(run.from[item], run.to[item], timer)
                       : D_80184596 ? run.to[item] : MIDDLE + item_x(&config()->items[item]);
-        if (D_80184599 && ((TICKS - timer) & 1) && timer < TICKS) {
+        if (!TitleMenu_Smooth() && D_80184599 && ((GAME_TICKS - timer) & 1) && timer < GAME_TICKS) {
             int g, oldest = 0;
             for (g = 1; g < GHOSTS; g++) {
                 if (run.ghosts[item][g].level < run.ghosts[item][oldest].level) oldest = g;
@@ -458,6 +559,9 @@ void TitleMenu_Draw(void)
     if (menu < 0) return;
     reference = entry(base_of(menu));
     if (!(reference->flags & DISPLAY_OBJECT_FLAG_RENDERABLE)) return;
+    /* A label in the game's letters waits for the entries to have drawn
+     * once (menu_letters.h): the pictures made again, now with it. */
+    if (MenuLetters_Waiting() && reference->field_4C) TitleImages_Prepare(config());
     depth = D_8009AF74[1];
     for (row = 0; row < config()->shown[menu]; row++) {
         int item = config()->order[menu][row], selected = cursor_item(menu) == item, w, h, which, level, g;
@@ -476,6 +580,9 @@ void TitleMenu_Draw(void)
         /* Without a picture for the cursor, the one picture, darker off it. */
         if (!selected || !TitleImages_Ready(which, NULL, NULL)) which = TITLE_IMAGE_ITEM(item, 0);
         level = selected || TitleImages_Ready(TITLE_IMAGE_ITEM(item, 1), NULL, NULL) ? FULL : UNSELECTED_LEVEL;
+        /* A tower still locked for this save: dimmed, the cursor's look
+           kept (choose buzzes). */
+        if (it->action == TITLE_ACTION_TOWER && !(Tower_Config() && Tower_Unlocked())) level = LOCKED_LEVEL;
         TitleImages_Ready(which, &w, &h);
         TitleImages_Draw(which, D_800E9D90[1], depth, run.x[item] - w / 2, item_y(it) - h / 2,
                          level * (int)(it->tint >> 16 & 0xFF) / 0xFF, level * (int)(it->tint >> 8 & 0xFF) / 0xFF,

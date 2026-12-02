@@ -6,12 +6,18 @@
 #include "pc/platform/mods_window.h"
 #include "pc/mods/overlap.h"
 #include "pc/mods/hd_pack.h"
+#include "pc/mods/import_job.h"
 #include "zip_writer.h"
-#ifndef _WIN32
+#include <limits.h>
+#ifdef _WIN32
+#include <process.h>
+#else
 #include <dirent.h>
+#include <sys/wait.h>
 #endif
 static int restarts;
-int Menu_Scale(void) { return 1; }
+static int test_scale = 1; /* Menu_Scale: the phone's density */
+int Menu_Scale(void) { return test_scale; }
 static int test_touch; /* Menu_TouchTarget: 0 with a mouse */
 int Menu_TouchTarget(void) { return test_touch; }
 int Menu_TextWidthScaled(const char *s, int scale) { return (int)strlen(s) * 7 * scale; }
@@ -54,6 +60,7 @@ int Platform_OpenFolder(const char *path)
     snprintf(opened, sizeof(opened), "%s", path);
     return 0;
 }
+void Recorder_HostAction(const char *what) { (void)what; } /* recorder.h: no replay records here */
 int Platform_RestartGame(void)
 {
     restarts++;
@@ -76,6 +83,12 @@ static int click(int x, int y) { return input(MENU_EVENT_BUTTON_DOWN, x, y, MENU
  * the test wrote (ModsWindow_SetImport), and what the window then says. */
 static char import_source[1024];
 static int picks;
+/* A millisecond (POSIX's nanosleep: usleep is not in every libc's C11 mode). */
+static void nap(void)
+{
+    struct timespec t = {0, 1000000L};
+    nanosleep(&t, NULL);
+}
 static int fake_pick(char *why, size_t size)
 {
     (void)why;
@@ -89,11 +102,33 @@ static int fake_picked(char *why, size_t size)
     (void)size;
     return 1;
 }
-static int fake_fetch(char *path, size_t size, char *why, size_t why_size)
+/* The copy, on the import's thread: the test's .zip stays where it is and
+ * the progress is that of a 1000 MB file in ten pieces. Its sixth piece
+ * waits while copy_gate is 0 (or a Stop comes), the file's size is not
+ * given while copy_unknown is set, and copy_error is the reason it fails
+ * with. */
+static int copy_gate = 1, copy_unknown;
+static const char *copy_error;
+static int fake_fetch(char *path, size_t size, char *why, size_t why_size, unsigned *done, unsigned *total,
+                      const int *cancel)
 {
-    (void)why;
-    (void)why_size;
+    if (copy_error) {
+        snprintf(why, why_size, "%s", copy_error);
+        return 0;
+    }
     snprintf(path, size, "%s", import_source);
+    if (!copy_unknown)
+        __atomic_store_n(total, 1000000000u, __ATOMIC_RELEASE);
+    for (int piece = 1; piece <= 10; piece++) {
+        while (piece == 6 && !__atomic_load_n(&copy_gate, __ATOMIC_ACQUIRE) && !__atomic_load_n(cancel, __ATOMIC_ACQUIRE))
+            nap();
+        if (__atomic_load_n(cancel, __ATOMIC_ACQUIRE)) {
+            snprintf(why, why_size, "Cancelled.");
+            remove(path); /* as the platform's copy removes what it wrote */
+            return 0;
+        }
+        __atomic_add_fetch(done, 100000000u, __ATOMIC_RELEASE);
+    }
     return 1;
 }
 static void tap_widget(int id)
@@ -103,16 +138,11 @@ static void tap_widget(int id)
     click(x, y);
     input(MENU_EVENT_BUTTON_UP, x, y, MENU_KEY_OTHER, NULL);
 }
-/* Writes `items` as the picked .zip, taps Import mod... and runs the ticks
- * (the picker's answer, then the import); what the footer says. */
-static const char *import_zip(const ZipItem *items, int n)
+/* What the window says: every line it draws, text only. */
+static const char *said_now(void)
 {
     static char said[4096];
     const char *line;
-    write_zip(import_source, items, n);
-    tap_widget(MODS_UI_FOLDER);
-    while (ModsWindow_Tick()) {
-    }
     draw(1600, 900);
     said[0] = 0;
     for (line = drawn; *line; line = strchr(line, '\n') + 1) {
@@ -125,12 +155,131 @@ static const char *import_zip(const ZipItem *items, int n)
     }
     return said;
 }
+/* Ticks, and waits for the import's thread, until the import is over or at
+ * its question (Replace). */
+static void import_pump(void)
+{
+    for (int idle = 0; idle < 3;) {
+        if (ModsWindow_Tick() || ImportJob_State() != IMPORT_JOB_IDLE)
+            idle = 0;
+        else
+            idle++;
+        nap();
+    }
+}
+/* The ticks (the picker's answer, then the import); what the panel's texts
+ * say. */
+static const char *settle(void)
+{
+    import_pump();
+    return said_now();
+}
+/* Writes `items` as the picked .zip, taps Import mod... and runs the ticks
+ * (the picker's answer, the copy and the reading, the unpacking); what the
+ * footer says. */
+static const char *import_zip(const ZipItem *items, int n)
+{
+    write_zip(import_source, items, n);
+    tap_widget(MODS_UI_FOLDER);
+    import_pump();
+    return said_now();
+}
+/* The same for a .zip the player opened with the game (ModsWindow_ImportOpened):
+ * the platform's picker has the file already. */
+static const char *open_zip(const ZipItem *items, int n)
+{
+    write_zip(import_source, items, n);
+    assert(ModsWindow_ImportOpened(NULL));
+    return settle();
+}
 static int folder_has(const char *relative)
 {
     char path[2048];
     struct stat info;
     snprintf(path, sizeof(path), "%s/%s", root, relative);
     return !stat(path, &info);
+}
+/* Mods folder... with a folder picker that answers as the test says
+ * (ModsWindow_SetFolderPicker), and what the window then shows. */
+static char folder_answer[1024], folder_failure[200];
+static int folder_result, folder_opens, folder_waits;
+static int fake_folder_pick(char *why, size_t size)
+{
+    (void)why;
+    (void)size;
+    folder_opens++;
+    return 0;
+}
+static int fake_folder_picked(char *path, size_t size, char *why, size_t why_size)
+{
+    if (folder_waits-- > 0)
+        return 0;
+    snprintf(path, size, "%s", folder_answer);
+    snprintf(why, why_size, "%s", folder_failure);
+    return folder_result;
+}
+/* Everything the window drew, as one line of text. */
+static const char *on_screen(int w, int h)
+{
+    static char said[4096];
+    const char *line;
+    draw(w, h);
+    said[0] = 0;
+    for (line = drawn; *line; line = strchr(line, '\n') + 1) {
+        const char *text = strchr(strchr(line, ' ') + 1, ' ') + 1;
+        size_t length = (size_t)(strchr(line, '\n') - text);
+        if (strlen(said) + length + 2 < sizeof(said)) {
+            strncat(said, text, length);
+            strcat(said, " ");
+        }
+    }
+    if (getenv("MODS_TEST_SCREEN"))
+        fprintf(stderr, "screen: %s\n", said);
+    return said;
+}
+/* Mods folder... is pressed and answered: the folder picker is asked, and
+ * its answer (folder_result, folder_answer) is taken at the ticks. */
+static void choose_folder(int result, const char *path)
+{
+    folder_result = result;
+    snprintf(folder_answer, sizeof(folder_answer), "%s", path ? path : "");
+    folder_waits = 2;
+    tap_widget(MODS_UI_MODSDIR);
+    tap_widget(MODS_UI_APPLY); /* Choose folder... */
+    for (int i = 0; i < 5; i++)
+        ModsWindow_Tick();
+}
+/* MEMORIES_MODS_DIR set (as in this whole run): the choice is saved all the
+ * same, and the window says it is not read; no restart helps it. */
+static void test_folder_override(void)
+{
+    char other[1024];
+    int x, y, opens = folder_opens, before = restarts;
+    const char *said;
+    /* a folder outside the user directory, which is root here */
+    assert(scratch_dir(other, sizeof(other), "memories-mod-window-elsewhere"));
+    ModsWindow_SetFolderPicker(NULL, NULL);
+    ModsWindow_Init();
+    ModsWindow_Resize(920, 640);
+    assert(!ModsWindow_Locate(MODS_UI_MODSDIR, &x, &y)); /* no picker: no button */
+    ModsWindow_SetFolderPicker(fake_folder_pick, fake_folder_picked);
+    ModsWindow_Init();
+    assert(ModsWindow_Locate(MODS_UI_MODSDIR, &x, &y));
+    choose_folder(1, other);
+    said = on_screen(920, 640);
+    assert(folder_opens == opens + 1);
+    assert(strstr(said, "Mods folder: ") && strstr(said, "elsewhere") && strstr(said, "MEMORIES_MODS_DIR"));
+    assert(!strstr(said, "after a restart"));
+    /* ... so Apply has nothing to restart for. */
+    tap_widget(MODS_UI_APPLY);
+    assert(strstr(on_screen(920, 640), "No pending changes") && restarts == before);
+    /* Use no folder. */
+    tap_widget(MODS_UI_MODSDIR);
+    said = on_screen(920, 640);
+    assert(strstr(said, "Mods folder: ") && strstr(said, "elsewhere") && strstr(said, "use none?"));
+    tap_widget(MODS_UI_MODSDIR);
+    assert(strstr(on_screen(920, 640), "Mods folder: none."));
+    ModsWindow_SetFolderPicker(NULL, NULL);
 }
 /* The panel on a phone or tablet (touch), as an Android app has it. */
 static void test_import(void)
@@ -174,7 +323,8 @@ static void test_import(void)
     tap_widget(MODS_UI_CLOSE); /* Cancel */
     assert(Mods_Count() == count + 1 && folder_has("mods/newmod/name.txt") && !folder_has("picked.zip"));
     said = import_zip(good, 2);
-    tap_widget(MODS_UI_APPLY); /* Replace */
+    tap_widget(MODS_UI_APPLY); /* Replace: the unpacking, on its thread */
+    import_pump();
     draw(1600, 900);
     assert(strstr(drawn, "Replaced New mod.") && Mods_Count() == count + 1);
     /* Code: imported, off; where the game has no code mod loader
@@ -239,14 +389,406 @@ static void test_import(void)
     ModsWindow_SetImport(NULL, NULL, NULL);
     test_touch = 0;
 }
+/* What an import leaves in the mods folder besides the mods: the hidden
+ * ".import-*" folders and the ".incoming*.zip" copies. */
+static int import_leftovers(void)
+{
+    char path[2048];
+    DIR *directory;
+    struct dirent *entry;
+    int n = 0;
+    snprintf(path, sizeof(path), "%s/mods", root);
+    if (!(directory = opendir(path)))
+        return 0;
+    while ((entry = readdir(directory)))
+        n += !strncmp(entry->d_name, ".import-", 8) || !strncmp(entry->d_name, ".incoming", 9);
+    closedir(directory);
+    return n;
+}
+/* The unpacking's pause: after chunk step_pause (a chunk is 64 KB at most),
+ * on the job's thread, until step_gate is 1. */
+static int step_calls, step_pause, step_gate = 1;
+static void step_hook(void)
+{
+    int n = __atomic_add_fetch(&step_calls, 1, __ATOMIC_ACQ_REL);
+    while (n == step_pause && !__atomic_load_n(&step_gate, __ATOMIC_ACQUIRE))
+        nap();
+}
+/* Ticks (the window shows what the thread has done) until `done` bytes of
+ * the step are in, then once more to say them. */
+static void import_until(unsigned long done)
+{
+    while (ImportJob_Done() < done) {
+        ModsWindow_Tick();
+        nap();
+    }
+    for (int idle = 0; idle < 3;) {
+        idle = ModsWindow_Tick() ? 0 : idle + 1;
+        nap();
+    }
+}
+/* Import mod... on its thread: how far it is, Stop at every step, what a
+ * failure says, and nothing left behind. */
+static void test_import_job(void)
+{
+    static const ZipItem small[] = {{"jobmod/mod.json", "{\"id\": \"jobmod\", \"name\": \"Job mod\"}", 0, 0, 0, 0, 0, 0}};
+    static const ZipItem again[] = {{"jobagain/mod.json", "{\"id\": \"jobagain\", \"name\": \"Again job\"}", 0, 0, 0, 0, 0, 0}};
+    static char big[400001];
+    ZipItem large[3] = {{"jobbig/mod.json", "{\"id\": \"jobbig\", \"name\": \"Big job\"}", 0, 0, 0, 0, 0, 0},
+                        {"jobbig/one.bin", big, 0, 0, 0, 0, 0, 0},
+                        {"jobbig/two.bin", big, 0, 0, 0, 0, 0, 0}};
+    static const ZipItem damaged[] = {{"jobbad/mod.json", "{\"id\": \"jobbad\", \"name\": \"Bad job\"}", 0, 0, 0, 0, 0, 0},
+                                      {"jobbad/data.bin", "0123456789", 0, 0, 0, 0, 1, 0}};
+    int count, x, y;
+    const char *said;
+    memset(big, 'A', sizeof(big) - 1);
+    snprintf(import_source, sizeof(import_source), "%s/picked.zip", root);
+    test_touch = 48;
+    ModsWindow_SetImport(fake_pick, fake_picked, fake_fetch);
+    ModsWindow_Init();
+    ModsWindow_Resize(1600, 900);
+    count = Mods_Count();
+    /* The copy: the share is said as it grows, Import mod... is Stop, and
+     * Apply waits; the window is not blocked meanwhile. */
+    write_zip(import_source, small, 1);
+    copy_gate = 0;
+    tap_widget(MODS_UI_FOLDER);
+    import_until(500000000u);
+    said = said_now();
+    assert(strstr(said, "Copying the .zip: 50% of 1000 MB.") && strstr(said, "Stop") && !strstr(said, "Import mod..."));
+    assert(ImportJob_State() == IMPORT_JOB_READING);
+    tap_widget(MODS_UI_APPLY);
+    assert(strstr(said_now(), "Wait for the import to finish, or stop it, before applying changes."));
+    /* Stop in the copy: nothing is imported, the copy is gone. */
+    tap_widget(MODS_UI_FOLDER);
+    assert(strstr(said_now(), "Stopping..."));
+    __atomic_store_n(&copy_gate, 1, __ATOMIC_RELEASE);
+    import_pump();
+    said = said_now();
+    assert(strstr(said, "The import was stopped. Nothing was imported.") && strstr(said, "Import mod..."));
+    assert(Mods_Count() == count && !folder_has("picked.zip") && !folder_has("mods/jobmod") && !import_leftovers());
+    /* A size the provider does not give: the megabytes so far. */
+    write_zip(import_source, small, 1);
+    copy_gate = 0;
+    copy_unknown = 1;
+    tap_widget(MODS_UI_FOLDER);
+    import_until(500000000u);
+    assert(strstr(said_now(), "Copying the .zip: 500 MB."));
+    __atomic_store_n(&copy_gate, 1, __ATOMIC_RELEASE);
+    import_pump();
+    copy_unknown = 0;
+    assert(strstr(said_now(), "Imported Job mod.") && find("jobmod") == count);
+    /* The panel closed and opened again during the copy: the import goes on,
+     * and the panel shows it. */
+    write_zip(import_source, again, 1);
+    count = Mods_Count();
+    copy_gate = 0;
+    tap_widget(MODS_UI_FOLDER);
+    import_until(500000000u);
+    ModsWindow_Init();
+    ModsWindow_Resize(1600, 900);
+    assert(strstr(said_now(), "Stop") && ImportJob_State() == IMPORT_JOB_READING);
+    import_until(0); /* the message the opening cleared is said again */
+    assert(strstr(said_now(), "Copying the .zip: 50% of 1000 MB."));
+    __atomic_store_n(&copy_gate, 1, __ATOMIC_RELEASE);
+    import_pump();
+    assert(strstr(said_now(), "Imported Again job.") && find("jobagain") == count);
+    /* A failure of the copy says what it always said. */
+    copy_error = "Could not read that file: boom";
+    write_zip(import_source, small, 1);
+    tap_widget(MODS_UI_FOLDER);
+    import_pump();
+    assert(strstr(said_now(), "Could not read that file: boom") && !import_leftovers());
+    copy_error = NULL;
+    /* A failure of the unpacking: the same words, and nothing left. */
+    count = Mods_Count();
+    said = import_zip(damaged, 2);
+    assert(strstr(said, "Nothing was imported. The .zip is damaged: jobbad/data.bin does not match its checksum."));
+    assert(Mods_Count() == count && !folder_has("mods/jobbad") && !folder_has("picked.zip") && !import_leftovers());
+    /* A Stop that comes after the unpacking's last check is not why it
+     * failed: the checksum's reason stays, not "The import was stopped.". */
+    ImportJob_SetStepHook(step_hook);
+    step_calls = 0;
+    step_pause = 2; /* the manifest is chunk 1, data.bin chunk 2: written, not yet checked */
+    step_gate = 0;
+    write_zip(import_source, damaged, 2);
+    tap_widget(MODS_UI_FOLDER);
+    while (__atomic_load_n(&step_calls, __ATOMIC_ACQUIRE) < 2) {
+        ModsWindow_Tick();
+        nap();
+    }
+    tap_widget(MODS_UI_FOLDER);
+    assert(strstr(said_now(), "Stopping..."));
+    __atomic_store_n(&step_gate, 1, __ATOMIC_RELEASE);
+    import_pump();
+    ImportJob_SetStepHook(NULL);
+    said = said_now();
+    assert(strstr(said, "Nothing was imported. The .zip is damaged: jobbad/data.bin does not match its checksum."));
+    assert(!strstr(said, "stopped") && !ImportJob_Cancelled());
+    assert(Mods_Count() == count && !folder_has("mods/jobbad") && !folder_has("picked.zip") && !import_leftovers());
+    /* The unpacking: its share, and a Stop in the middle of a file leaves
+     * nothing in the mods folder (the hidden folder holds the half-written
+     * file meanwhile). */
+    write_zip(import_source, large, 3);
+    ImportJob_SetStepHook(step_hook);
+    step_calls = 0;
+    step_pause = 5; /* the manifest is chunk 1, one.bin the next seven */
+    step_gate = 0;
+    tap_widget(MODS_UI_FOLDER);
+    import_until(30 + 4 * 65536);
+    said = said_now();
+    assert(strstr(said, "Unpacking the mod: 32% of 1 MB.") && strstr(said, "Stop"));
+    assert(ImportJob_State() == IMPORT_JOB_UNPACKING && import_leftovers() == 1 && !folder_has("mods/jobbig"));
+    assert(ModsWindow_Locate(MODS_UI_REMOVE, &x, &y));
+    tap_widget(MODS_UI_REMOVE);
+    assert(strstr(said_now(), "Wait for the import or the HD pack to finish first."));
+    tap_widget(MODS_UI_FOLDER);
+    __atomic_store_n(&step_gate, 1, __ATOMIC_RELEASE);
+    import_pump();
+    said = said_now();
+    assert(strstr(said, "The import was stopped. Nothing was imported.") && strstr(said, "Import mod..."));
+    assert(Mods_Count() == count && find("jobbig") < 0 && !folder_has("mods/jobbig") && !folder_has("picked.zip"));
+    assert(!import_leftovers());
+    /* And the same import, not stopped, to the end: "Imported ...". */
+    step_gate = 1;
+    said = import_zip(large, 3);
+    ImportJob_SetStepHook(NULL);
+    assert(strstr(said, "Imported Big job.") && find("jobbig") == count && folder_has("mods/jobbig/two.bin"));
+    assert(!import_leftovers() && !folder_has("picked.zip"));
+    ModsWindow_SetImport(NULL, NULL, NULL);
+    test_touch = 0;
+}
+/* A .zip opened with the game: the same checks and messages as Import
+ * mod..., but the player is asked before anything is installed. */
+static void test_import_opened(void)
+{
+    static const ZipItem good[] = {{"opened/mod.json", "{\"id\": \"opened\", \"name\": \"Opened mod\"}", 1, 0, 0, 0, 0, 0},
+                                   {"opened/name.txt", "hello", 1, 0, 0, 0, 0, 0}};
+    static const ZipItem two[] = {{"o1/mod.json", "{\"name\": \"Open one\"}", 0, 0, 0, 0, 0, 0},
+                                  {"o2/mod.json", "{\"name\": \"Open two\"}", 0, 0, 0, 0, 0, 0}};
+    static const ZipItem none[] = {{"readme.txt", "no mod here", 0, 0, 0, 0, 0, 0}};
+    static const ZipItem fresh[] = {{"fresh/mod.json", "{\"id\": \"fresh\", \"name\": \"Fresh\"}", 0, 0, 0, 0, 0, 0}};
+    static const ZipItem later[] = {{"later/mod.json", "{\"id\": \"later\", \"name\": \"Later\"}", 0, 0, 0, 0, 0, 0}};
+    int count, x, y, before;
+    const char *said;
+    snprintf(import_source, sizeof(import_source), "%s/picked.zip", root);
+    test_touch = 48;
+    /* No picker, nothing to start. */
+    ModsWindow_SetImport(NULL, NULL, NULL);
+    ModsWindow_Init();
+    ModsWindow_Resize(1600, 900);
+    assert(!ModsWindow_ImportOpened(NULL));
+    ModsWindow_SetImport(fake_pick, fake_picked, fake_fetch);
+    ModsWindow_Init();
+    ModsWindow_Resize(1600, 900);
+    count = Mods_Count();
+    before = picks;
+    /* A new mod: asked first, and Cancel installs nothing. */
+    said = open_zip(good, 2);
+    assert(picks == before + 1);
+    assert(strstr(said, "Import Opened mod from the .zip you opened with the game?") && strstr(said, "Import"));
+    assert(Mods_Count() == count && find("opened") < 0 && !folder_has("mods/opened") && folder_has("picked.zip"));
+    tap_widget(MODS_UI_CLOSE); /* Cancel */
+    draw(1600, 900);
+    assert(Mods_Count() == count && !folder_has("mods/opened") && !folder_has("picked.zip"));
+    assert(!strstr(drawn, "Import Opened mod"));
+    /* Yes: as Import mod... says it, off. */
+    said = open_zip(good, 2);
+    assert(strstr(said, "Import Opened mod from"));
+    tap_widget(MODS_UI_APPLY); /* Import */
+    settle();
+    assert(strstr(drawn, "Imported Opened mod.") && Mods_Count() == count + 1);
+    assert(!Mods_Enabled(find("opened")) && folder_has("mods/opened/name.txt") && !folder_has("picked.zip"));
+    /* Already installed: the Replace question Import mod... asks, not another. */
+    said = open_zip(good, 2);
+    assert(strstr(said, "Opened mod is already installed. Replace it") && !strstr(said, "you opened with the game"));
+    tap_widget(MODS_UI_CLOSE); /* Cancel */
+    assert(Mods_Count() == count + 1 && !folder_has("picked.zip"));
+    said = open_zip(good, 2);
+    tap_widget(MODS_UI_APPLY); /* Replace */
+    settle();
+    assert(strstr(drawn, "Replaced Opened mod."));
+    /* Several mods in one .zip. */
+    said = open_zip(two, 2);
+    assert(strstr(said, "Import Open one and Open two from the .zip you opened with the game?"));
+    tap_widget(MODS_UI_APPLY);
+    settle();
+    assert(strstr(drawn, "Imported 2 mods: Open one and Open two."));
+    /* A file that is no mod gets the usual refusal, with no question. */
+    said = open_zip(none, 1);
+    assert(strstr(said, "This .zip has no mod in it.") && !strstr(said, "you opened with the game"));
+    assert(!folder_has("picked.zip"));
+    /* The question is gone with the panel's Escape too. */
+    said = open_zip(good, 2);
+    assert(strstr(said, "Replace it"));
+    input(MENU_EVENT_KEY_DOWN, 0, 0, MENU_KEY_ESCAPE, NULL);
+    draw(1600, 900);
+    assert(!strstr(drawn, "Replace it") && !folder_has("picked.zip"));
+    /* The platform could not take the file: its reason, and no import. */
+    before = picks;
+    assert(!ModsWindow_ImportOpened("That is not a file the game can read."));
+    draw(1600, 900);
+    assert(strstr(drawn, "That is not a file the game can read.") && picks == before);
+    /* A question waiting: the file is not started, and the question stays. */
+    write_zip(import_source, good, 2);
+    tap_widget(MODS_UI_FOLDER);
+    settle();
+    assert(ModsWindow_Locate(MODS_UI_APPLY, &x, &y));
+    assert(ModsWindow_ImportBusy(1) && !ModsWindow_ImportBusy(0)); /* a closed panel's question is no more */
+    assert(!ModsWindow_ImportOpened(NULL) && picks == before + 1);
+    draw(1600, 900);
+    assert(strstr(drawn, "Opened mod is already installed. Replace it with the one in this .zip?"));
+    tap_widget(MODS_UI_CLOSE); /* Cancel */
+    assert(!ModsWindow_ImportBusy(1) && !ModsWindow_ImportBusy(0));
+    /* An import under way (the picker open) holds it up, shown or not. */
+    tap_widget(MODS_UI_FOLDER);
+    assert(ModsWindow_ImportBusy(1) && ModsWindow_ImportBusy(0) && !ModsWindow_ImportOpened(NULL));
+    settle();
+    tap_widget(MODS_UI_CLOSE); /* Cancel the Replace question it ended in */
+    assert(!ModsWindow_ImportBusy(1) && !ModsWindow_ImportBusy(0));
+    /* Import mod... after an opened one is its own again: no question for a
+     * new mod, and the refusals as ever. */
+    said = open_zip(fresh, 1);
+    assert(strstr(said, "Import Fresh from the .zip you opened with the game?"));
+    tap_widget(MODS_UI_CLOSE); /* Cancel */
+    said = import_zip(fresh, 1);
+    assert(strstr(said, "Imported Fresh.") && !strstr(said, "you opened with the game") && find("fresh") >= 0);
+    said = open_zip(none, 1);
+    assert(strstr(said, "This .zip has no mod in it."));
+    said = import_zip(later, 1);
+    assert(strstr(said, "Imported Later.") && !strstr(said, "you opened with the game") && find("later") >= 0);
+    ModsWindow_SetImport(NULL, NULL, NULL);
+    test_touch = 0;
+}
+/* Remove, beside Import mod... on a touch panel: a question, then the
+ * mod's folder goes and the list drops it; a mod in use stays. */
+static int listed(const char *name)
+{
+    char line[256];
+    snprintf(line, sizeof(line), " e9edf3 %s\n", name);
+    return strstr(drawn, line) != NULL;
+}
+static int installed_count(void)
+{
+    const char *at = strstr(drawn, " installed  /  ");
+    if (!at)
+        return -1;
+    while (at > drawn && at[-1] != '\n' && at[-1] != ' ')
+        at--;
+    return atoi(at);
+}
+static void test_remove(void)
+{
+    static const ZipItem good[] = {{"rmnew/mod.json", "{\"id\": \"rmnew\", \"name\": \"Remove me\"}", 1, 0, 0, 0, 0, 0},
+                                   {"rmnew/deep/file.txt", "hello", 1, 0, 0, 0, 0, 0}};
+    static const ZipItem live[] = {{"rmlive/mod.json", "{\"id\": \"rmlive\", \"name\": \"Live one\"}", 1, 0, 0, 0, 0, 0}};
+    int x, y, mod, other;
+    const char *said;
+    snprintf(import_source, sizeof(import_source), "%s/picked.zip", root);
+    test_touch = 48;
+    /* No picker, no Remove: the desktop's panel. */
+    ModsWindow_SetImport(NULL, NULL, NULL);
+    ModsWindow_Init();
+    ModsWindow_Resize(1600, 900);
+    assert(!ModsWindow_Locate(MODS_UI_REMOVE, &x, &y));
+    draw(1600, 900);
+    assert(!strstr(drawn, "Remove"));
+    ModsWindow_SetImport(fake_pick, fake_picked, fake_fetch);
+    ModsWindow_Init();
+    ModsWindow_Resize(1600, 900);
+    assert(ModsWindow_Locate(MODS_UI_REMOVE, &x, &y));
+    /* An imported mod, off and never loaded: Remove asks, Cancel keeps it. */
+    said = import_zip(good, 2);
+    assert(strstr(said, "Imported Remove me."));
+    mod = find("rmnew");
+    assert(mod >= 0 && !Mods_InUse(mod) && folder_has("mods/rmnew/deep/file.txt"));
+    draw(1600, 900);
+    assert(listed("Remove me") && strstr(drawn, " Remove\n"));
+    tap_widget(MODS_UI_REMOVE);
+    draw(1600, 900);
+    assert(strstr(drawn, "Remove Remove me? Its folder is deleted from the mods folder, with everything in it."));
+    assert(strstr(drawn, "Cancel") && strstr(drawn, " Remove\n"));
+    /* The answer is the Apply button, which reads Remove: no second, dead one. */
+    assert(!ModsWindow_Locate(MODS_UI_REMOVE, &x, &y));
+    tap_widget(MODS_UI_CLOSE); /* Cancel */
+    assert(!Mods_Removed(mod) && folder_has("mods/rmnew/deep/file.txt"));
+    assert(ModsWindow_Locate(MODS_UI_REMOVE, &x, &y)); /* and it is back */
+    /* What is staged for the mod (its On, its load order) is unsaved changes... */
+    tap_widget(MODS_UI_ORDER + 1);
+    tap_widget(MODS_UI_TOGGLE);
+    assert(ModsWindow_Locate(MODS_UI_CLOSE, &x, &y) && click(x, y) == 0);
+    draw(1600, 900);
+    assert(strstr(drawn, "Discard your unsaved mod changes?"));
+    input(MENU_EVENT_KEY_DOWN, 0, 0, MENU_KEY_ESCAPE, NULL);
+    /* ... until the mod is removed: then they go with it. */
+    /* Yes: the folder is gone, the mod leaves the list, another is shown. */
+    tap_widget(MODS_UI_REMOVE);
+    tap_widget(MODS_UI_APPLY);
+    draw(1600, 900);
+    assert(strstr(drawn, "Removed Remove me.") && !listed("Remove me"));
+    assert(!folder_has("mods/rmnew") && folder_has("mods") && Mods_Removed(mod));
+    assert(!Mods_Enabled(mod) && Settings_GetNamed("mod.rmnew", 1) == 0);
+    assert(Mods_Failed(mod)); /* inert: nothing can apply it */
+    /* The count in the footer leaves it out. */
+    tap_widget(MODS_UI_REMOVE);
+    tap_widget(MODS_UI_CLOSE); /* Cancel clears the message */
+    draw(1600, 900);
+    assert(installed_count() == Mods_Count() - 1);
+    assert(!strstr(drawn, "Unsaved"));
+    /* Nothing staged is left behind: Close does not ask to discard. */
+    assert(ModsWindow_Locate(MODS_UI_CLOSE, &x, &y) && click(x, y) == 1);
+    /* A profile that names it (on, with a load order) leaves it alone. */
+    {
+        char path[1024];
+        FILE *f;
+        assert(Mods_ProfileSave("Default"));
+        assert(!Paths_User(path, sizeof(path), "mod-profiles/Default.txt"));
+        f = fopen(path, "a");
+        assert(f);
+        fputs("mod.rmnew=1\nmod.rmnew.order=7\n", f);
+        fclose(f);
+        tap_widget(MODS_UI_LOAD);
+        draw(1600, 900);
+        assert(strstr(drawn, "Profile loaded for review."));
+        assert(ModsWindow_Locate(MODS_UI_CLOSE, &x, &y) && click(x, y) == 1);
+        assert(!Mods_Enabled(mod) && Mods_Removed(mod));
+    }
+    /* Back again, as a new import of the same id (an updated version). */
+    said = import_zip(good, 2);
+    assert(strstr(said, "Imported Remove me.") && find("rmnew") == mod && !Mods_Removed(mod));
+    draw(1600, 900);
+    assert(listed("Remove me") && !Mods_Enabled(mod));
+    /* A mod that is on: its files are in use, so it stays, and says why. */
+    said = import_zip(live, 1);
+    other = find("rmlive");
+    assert(strstr(said, "Imported Live one.") && other >= 0);
+    Mods_SetEnabled(other, 1);
+    assert(Mods_Active(other) && Mods_InUse(other));
+    tap_widget(MODS_UI_REMOVE);
+    draw(1600, 900);
+    assert(strstr(drawn, "Live one is on, so the game is using its files."));
+    assert(!strstr(drawn, "Cancel") && !Mods_Removed(other) && folder_has("mods/rmlive/mod.json"));
+    /* Turned off, it was still used since the game started. */
+    Mods_SetEnabled(other, 0);
+    assert(Mods_InUse(other));
+    tap_widget(MODS_UI_REMOVE);
+    draw(1600, 900);
+    assert(strstr(drawn, "Live one was tried since the game started") && folder_has("mods/rmlive/mod.json"));
+    /* On a phone's two pages: Remove is on the details page, and ends on the list. */
+    ModsWindow_Resize(700, 500);
+    ModsWindow_Init();
+    ModsWindow_Resize(700, 500);
+    assert(!ModsWindow_Locate(MODS_UI_REMOVE, &x, &y)); /* the list's page: Import */
+    assert(ModsWindow_Locate(MODS_UI_FOLDER, &x, &y));
+    assert(ModsWindow_Locate(MODS_UI_ROW_FIRST, &x, &y));
+    click(x, y); /* the first row opens its page */
+    input(MENU_EVENT_BUTTON_UP, x, y, MENU_KEY_OTHER, NULL);
+    assert(ModsWindow_Locate(MODS_UI_REMOVE, &x, &y) && !ModsWindow_Locate(MODS_UI_FOLDER, &x, &y));
+    ModsWindow_SetImport(NULL, NULL, NULL);
+    test_touch = 0;
+}
 /* HD pack... with a fake network (HdNet): GitHub's answer and the .zip
  * are the test's, served in small pieces on the job's thread. */
-/* A millisecond (POSIX's nanosleep: usleep is not in every libc's C11 mode). */
-static void nap(void)
-{
-    struct timespec t = {0, 1000000L};
-    nanosleep(&t, NULL);
-}
 #define FAKE_SHA "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 static char fake_api[4096], fake_zip[1024];
 static int fake_status = 200, fake_error, fake_opens, fake_files, fake_forgets;
@@ -421,16 +963,18 @@ static void test_hd_pack_asset(void)
                             "\"size\": 10, \"browser_download_url\": \"https://x/y.zip\"}]}",
                             &r, why, sizeof(why)) == 0);
     assert(strstr(why, "no checksum")); /* no "digest": never downloaded unchecked */
+#if LONG_MAX > 0xFFFFFFFFL /* a long holds the size (a 32-bit one refuses the whole answer) */
+    assert(HdPack_PickAsset("{\"tag_name\": \"v1.0.0\", \"assets\": [{\"name\": \"" HD_PACK_PREFIX "v1.0.0.zip\", "
+                            "\"size\": 4294967296, \"digest\": \"sha256:" FAKE_SHA "\", "
+                            "\"browser_download_url\": \"https://x/y.zip\"}]}",
+                            &r, why, sizeof(why)) == 0); /* more than the importer unpacks */
+    assert(strstr(why, "too large: more than 4096 MB once unpacked"));
+#endif
     assert(HdPack_PickAsset("{\"tag_name\": \"v1.0.0\", \"assets\": [{\"name\": \"" HD_PACK_PREFIX "v1.0.0.zip\", "
                             "\"size\": 2000000000, \"digest\": \"sha256:" FAKE_SHA "\", "
                             "\"browser_download_url\": \"https://x/y.zip\"}]}",
-                            &r, why, sizeof(why)) == 0);
-    assert(strstr(why, "too large: more than 512 MB once unpacked"));
-    assert(HdPack_PickAsset("{\"tag_name\": \"v1.0.0\", \"assets\": [{\"name\": \"" HD_PACK_PREFIX "v1.0.0.zip\", "
-                            "\"size\": 600000000, \"digest\": \"sha256:" FAKE_SHA "\", "
-                            "\"browser_download_url\": \"https://x/y.zip\"}]}",
-                            &r, why, sizeof(why)) == 0); /* under 1 GB, but more than the importer unpacks */
-    assert(strstr(why, "too large"));
+                            &r, why, sizeof(why)) == 1); /* 2 GB: the importer takes it */
+    assert(r.size == 2000000000ul);
     assert(HdPack_PickAsset("{\"message\": \"Not Found\"}", &r, why, sizeof(why)) == -1);
     assert(HdPack_PickAsset("<html>", &r, why, sizeof(why)) == -1);
 }
@@ -493,6 +1037,9 @@ static void test_hd_pack(void)
     said = hd_said();
     assert(strstr(said, "Download the HD pack (v9.0.0)? 0 MB; Wi-Fi recommended. Needs ~34 MB free."));
     assert(strstr(said, "Download") && fake_files == 0);
+    /* A file opened with the game waits for it while the panel shows; closed,
+     * the question goes with the panel (Init), so nothing waits. */
+    assert(ModsWindow_ImportBusy(1) && !ModsWindow_ImportBusy(0));
     tap_widget(MODS_UI_CLOSE); /* Cancel */
     assert(HdPack_State() == HD_IDLE && fake_files == 0);
     /* A damaged download: nothing installed, nothing left. */
@@ -546,6 +1093,9 @@ static void test_hd_pack(void)
     while (HdPack_Done() == 0)
         nap();
     assert(HdPack_Busy());
+    /* A job running holds a file opened with the game up, the panel shown or
+     * not: sdl.c then neither opens the panel nor takes the record. */
+    assert(ModsWindow_ImportBusy(1) && ModsWindow_ImportBusy(0));
     tap_widget(MODS_UI_APPLY); /* Apply waits for it */
     draw(1600, 900);
     assert(strstr(drawn, "Wait for the HD pack to finish") && strstr(drawn, "Stop"));
@@ -683,10 +1233,799 @@ static void test_text_cuts(void)
     Menu_TextTrim(cut);
     assert(strcmp(cut, "a") == 0);
 }
-int main(void)
+/* The mods folder as the game starts with one (the run named "folder": the
+ * only run where MEMORIES_MODS_DIR is not set, since the mods are scanned
+ * once a process): a folder chosen before the start, mods of it marked as
+ * its own, Remove leaving them be, and the choices a window makes. */
+static void folder_mod(const char *place, const char *id)
+{
+    char file[1024];
+    make_dir(place);
+    snprintf(file, sizeof(file), "%s/mod.json", place);
+    write_text(file, id);
+}
+static void folder_choices(int touch)
+{
+    char path[1024], chosen[1024], second[1024];
+    int x, y, mine = find("mine"), before = restarts;
+    const char *said;
+    snprintf(chosen, sizeof(chosen), "%s/chosen", root);
+    snprintf(second, sizeof(second), "%s/second", root);
+    test_touch = touch;
+    ModsWindow_SetImport(touch ? fake_pick : NULL, touch ? fake_picked : NULL, touch ? fake_fetch : NULL);
+    ModsWindow_SetFolderPicker(fake_folder_pick, fake_folder_picked);
+    ModsWindow_Init();
+    ModsWindow_Resize(1600, 900);
+    assert(mine >= 0 && !strcmp(Mods_Origin(mine), "folder") && !strcmp(Mods_Origin(find("shipped")), "shipped"));
+    assert(Mods_Folder(path, sizeof(path)) == 0 && !strcmp(path, chosen));
+    /* Where the mod comes from, in its details: the first row is selected,
+     * and the next if that is the shipped one. */
+    said = on_screen(1600, 900);
+    if (!strstr(said, "from your mods folder")) {
+        input(MENU_EVENT_KEY_DOWN, 0, 0, MENU_KEY_DOWN, NULL);
+        said = on_screen(1600, 900);
+    }
+    assert(strstr(said, "from your mods folder") && strstr(said, "Mine") && !strstr(said, "/  shipped"));
+    /* Remove does not delete from it: it says so and touches nothing. */
+    if (touch) {
+        tap_widget(MODS_UI_REMOVE);
+        said = on_screen(1600, 900);
+        assert(strstr(said, "is in your own mods folder, which the game does not delete from. Delete it there."));
+        snprintf(path, sizeof(path), "chosen/mine/mod.json");
+        assert(folder_has(path) && !Mods_Removed(mine));
+    }
+    if (!touch) { /* the key hint is whole beside the buttons, at the window's own size */
+        char hint[256];
+        const char *at, *end;
+        ModsWindow_Resize(920, 640);
+        assert(ModsWindow_Locate(MODS_UI_MODSDIR, &x, &y));
+        draw(920, 640);
+        at = strstr(drawn, "scroll");
+        assert(at && (end = strchr(at, '\n')));
+        while (at > drawn && at[-1] != '\n')
+            at--;
+        at = strchr(strchr(at, ' ') + 1, ' ') + 1; /* past the line's y and color */
+        snprintf(hint, sizeof(hint), "%.*s", (int)(end - at), at);
+        assert(Menu_TextWidthScaled(hint, 1) <= x - 28 && strstr(hint, "Wheel: scroll"));
+        ModsWindow_Resize(1600, 900);
+    }
+    /* The question: the folder now, and the choices. */
+    tap_widget(MODS_UI_MODSDIR);
+    said = on_screen(1600, 900);
+    assert(strstr(said, "Mods folder: ") && strstr(said, chosen) && strstr(said, "Choose another folder, or use none?"));
+    assert(strstr(said, "Use no folder") && strstr(said, "Choose folder...") && strstr(said, "Cancel"));
+    tap_widget(MODS_UI_CLOSE); /* Cancel */
+    assert(!strstr(on_screen(1600, 900), "Choose another folder"));
+    /* Another folder: saved at once, read after a restart, which Apply asks for. */
+    folder_opens = 0;
+    choose_folder(1, second);
+    said = on_screen(1600, 900);
+    assert(folder_opens == 1 && strstr(said, "Mods folder: ") && strstr(said, second));
+    assert(strstr(said, "The game reads it after a restart: Apply changes."));
+    assert(Mods_Folder(path, sizeof(path)) == 0 && !strcmp(path, second));
+    tap_widget(MODS_UI_APPLY);
+    said = on_screen(1600, 900);
+    assert(strstr(said, "Applying these changes restarts the game.") && strstr(said, "Apply & restart") && restarts == before);
+    tap_widget(MODS_UI_APPLY);
+    assert(restarts == before + 1); /* Platform_RestartGame, which fails here */
+    /* Back to the one the game started with: nothing to restart for. */
+    choose_folder(1, chosen);
+    said = on_screen(1600, 900);
+    assert(!strstr(said, "after a restart"));
+    tap_widget(MODS_UI_APPLY);
+    assert(strstr(on_screen(1600, 900), "No pending changes") && restarts == before + 1);
+    /* The window is asked for again (Platform_OpenMods sets the picker each time) while the
+     * dialog is open: the answer is still taken, and is the one that was given. */
+    folder_opens = 0;
+    folder_result = 1;
+    snprintf(folder_answer, sizeof(folder_answer), "%s", second);
+    folder_waits = 2;
+    tap_widget(MODS_UI_MODSDIR);
+    tap_widget(MODS_UI_APPLY); /* Choose folder... */
+    ModsWindow_Tick();
+    ModsWindow_SetFolderPicker(fake_folder_pick, fake_folder_picked);
+    tap_widget(MODS_UI_MODSDIR); /* asked again while it is open: no second dialog, no old answer */
+    for (int i = 0; i < 5; i++)
+        ModsWindow_Tick();
+    assert(folder_opens == 1 && Mods_Folder(path, sizeof(path)) == 0 && !strcmp(path, second));
+    choose_folder(1, chosen);
+    assert(Mods_Folder(path, sizeof(path)) == 0 && !strcmp(path, chosen));
+    /* Use no folder: a restart is due. */
+    tap_widget(MODS_UI_MODSDIR);
+    tap_widget(MODS_UI_MODSDIR);
+    said = on_screen(1600, 900);
+    assert(strstr(said, "Mods folder: none.") && strstr(said, "after a restart"));
+    assert(Mods_Folder(path, sizeof(path)) != 0);
+    assert(!folder_has("user/mods-folder.txt")); /* the file goes with the choice */
+    /* The question with none chosen has one choice. */
+    tap_widget(MODS_UI_MODSDIR);
+    said = on_screen(1600, 900);
+    assert(strstr(said, "Mods folder: none. Choose a folder to read its mods") &&
+           !strstr(said, "Use no folder"));
+    assert(!ModsWindow_Locate(MODS_UI_MODSDIR, &x, &y));
+    tap_widget(MODS_UI_CLOSE);
+    /* A folder the game keeps its own things in is refused, with the reason. */
+    snprintf(path, sizeof(path), "%s/user/mods/inside", root);
+    choose_folder(1, path);
+    said = on_screen(1600, 900);
+    assert(strstr(said, "game") && Mods_Folder(path, sizeof(path)) != 0);
+    /* No choice made, or the picker failing. */
+    choose_folder(-1, NULL);
+    assert(!strstr(on_screen(1600, 900), "Choose the folder"));
+    snprintf(folder_failure, sizeof(folder_failure), "Could not open the folder picker: no portal");
+    choose_folder(-2, NULL);
+    assert(strstr(on_screen(1600, 900), "Could not open the folder picker: no portal"));
+    folder_failure[0] = 0;
+    /* The choice is back to the start's: the window may close without asking. */
+    choose_folder(1, chosen);
+    assert(ModsWindow_RequestClose());
+    ModsWindow_SetImport(NULL, NULL, NULL);
+    ModsWindow_SetFolderPicker(NULL, NULL);
+    test_touch = 0;
+}
+/* A phone: a folder chosen without the right to read it asks for the right,
+ * in a sentence first; refused, it stays chosen and the window says how to
+ * give the right; given, a restart is due even if the folder is the one the
+ * game started with (which it could not read). */
+static int access_held, access_asks, access_answer, access_possible = 1;
+static const char *access_name = "All files access";
+static char access_failure[200];
+static int fake_have(void) { return access_held; }
+static int fake_can_ask(void) { return access_possible; }
+static const char *fake_right(void) { return access_name; }
+/* In how many lines `whole`, the footer's message, was drawn (it is cut after
+ * four): the lines from the one it starts in, until they hold all of it. -1 when
+ * it is not on the screen, -2 when what follows is not it. */
+static int message_lines(const char *whole)
+{
+    char head[16];
+    const char *line;
+    size_t at = 0;
+    int lines = 0;
+    snprintf(head, sizeof(head), "%.12s", whole);
+    if (!(line = strstr(drawn, head)))
+        return -1;
+    while (line > drawn && line[-1] != '\n')
+        line--;
+    while (*line && whole[at]) {
+        const char *text = strchr(strchr(line, ' ') + 1, ' ') + 1, *end = strchr(line, '\n');
+        size_t length = (size_t)(end - text);
+        if (strncmp(text, whole + at, length))
+            return -2;
+        lines++;
+        at += length;
+        if (whole[at] == ' ') /* a line ends where a space was, which the text lost */
+            at++;
+        line = end + 1;
+    }
+    return whole[at] ? -2 : lines;
+}
+static int fake_ask(char *why, size_t size)
+{
+    (void)why;
+    (void)size;
+    access_asks++;
+    return 0;
+}
+static int fake_asked(char *why, size_t size)
+{
+    snprintf(why, size, "%s", access_failure);
+    return access_answer;
+}
+/* The window as it opens, at a size where a scratch folder's path fits a line. */
+static void reopen(void)
+{
+    ModsWindow_Init();
+    ModsWindow_Resize(1600, 900);
+}
+static void folder_access_case(void)
+{
+    char path[1024], second[1024];
+    const char *said;
+    int x, y, before = restarts;
+    snprintf(second, sizeof(second), "%s/second", root);
+    test_touch = 48;
+    ModsWindow_SetFolderPicker(fake_folder_pick, fake_folder_picked);
+    ModsWindow_SetFolderAccess(fake_have, fake_ask, fake_asked, fake_can_ask, fake_right);
+    access_held = 0;
+    reopen();
+    /* Refused: the folder stays chosen, and the way to give the right is said. */
+    choose_folder(1, second);
+    said = on_screen(1600, 900);
+    assert(strstr(said, "needs All files access") && strstr(said, "Allow it?") && !access_asks);
+    assert(strstr(said, "Allow") && strstr(said, "Cancel"));
+    assert(!ModsWindow_Locate(MODS_UI_MODSDIR, &x, &y)); /* steps aside for the question */
+    assert(Mods_Folder(path, sizeof(path)) == 0 && !strcmp(path, second)); /* saved before it was asked */
+    tap_widget(MODS_UI_CLOSE); /* Cancel */
+    said = on_screen(1600, 900);
+    assert(strstr(said, "Without All files access the game cannot read it.") && !access_asks);
+    reopen(); /* shown again whenever the folder is */
+    assert(strstr(on_screen(1600, 900), "Without All files access the game cannot read it."));
+    /* Allowed on Android's page. */
+    choose_folder(1, second);
+    tap_widget(MODS_UI_APPLY); /* Allow */
+    assert(access_asks == 1);
+    access_answer = 0;
+    ModsWindow_Tick();
+    assert(strstr(on_screen(1600, 900), "Allow All files access for the game"));
+    access_answer = 1;
+    access_held = 1;
+    assert(ModsWindow_Tick());
+    said = on_screen(1600, 900);
+    assert(strstr(said, "All files access is on.") && strstr(said, "after a restart: Apply changes."));
+    tap_widget(MODS_UI_APPLY);
+    assert(strstr(on_screen(1600, 900), "restarts the game"));
+    tap_widget(MODS_UI_CLOSE);
+    /* Not on Android's page: the page's own refusal, or none to show. */
+    access_held = 0;
+    access_answer = -1;
+    choose_folder(1, second);
+    tap_widget(MODS_UI_APPLY);
+    ModsWindow_Tick();
+    assert(strstr(on_screen(1600, 900), "Without All files access the game cannot read it."));
+    access_answer = -2;
+    snprintf(access_failure, sizeof(access_failure), "This phone has no settings page for All files access.");
+    choose_folder(1, second);
+    tap_widget(MODS_UI_APPLY);
+    ModsWindow_Tick();
+    said = on_screen(1600, 900);
+    assert(strstr(said, "This phone has no settings page") && !strstr(said, "Without All files access"));
+    /* A device with no page for the right: no question, and the way out. */
+    access_possible = 0;
+    access_asks = 0;
+    choose_folder(1, second);
+    said = on_screen(1600, 900);
+    assert(!strstr(said, "Allow it?") && !access_asks && strstr(said, "This device cannot give the game All files access.") &&
+           strstr(said, "Use Import mod... instead."));
+    reopen();
+    assert(strstr(on_screen(1600, 900), "This device cannot give the game All files access."));
+    access_possible = 1;
+    /* Before Android 11 the right is Storage. */
+    access_name = "Storage";
+    reopen();
+    said = on_screen(1600, 900);
+    assert(strstr(said, "Without Storage the game cannot read it.") && !strstr(said, "All files access"));
+    choose_folder(1, second);
+    assert(strstr(on_screen(1600, 900), "the game needs Storage, which Android asks for"));
+    tap_widget(MODS_UI_CLOSE);
+    access_name = "All files access";
+    /* Given in Settings with the game behind it, and noticed when it is back in front... */
+    reopen();
+    assert(strstr(on_screen(1600, 900), "Without All files access"));
+    access_held = 1;
+    ModsWindow_RefreshAccess();
+    assert(ModsWindow_Tick());
+    said = on_screen(1600, 900);
+    assert(strstr(said, "All files access is on.") && !strstr(said, "Without"));
+    assert(!ModsWindow_Tick()); /* once */
+    /* ...but not over a question: a Remove keeps its text and its target, and the right counts once it is answered. */
+    {
+        static const ZipItem rm[] = {{"rmacc/mod.json", "{\"id\": \"rmacc\", \"name\": \"Access me\"}", 1, 0, 0, 0, 0, 0}};
+        char question[4096];
+        access_held = 0;
+        ModsWindow_SetImport(fake_pick, fake_picked, fake_fetch);
+        reopen();
+        snprintf(import_source, sizeof(import_source), "%s/picked.zip", root);
+        assert(strstr(import_zip(rm, 1), "Imported Access me."));
+        tap_widget(MODS_UI_REMOVE);
+        said = on_screen(1600, 900);
+        assert(strstr(said, "Remove Access me? Its folder is deleted"));
+        snprintf(question, sizeof(question), "%s", said);
+        access_held = 1;
+        ModsWindow_RefreshAccess();
+        assert(ModsWindow_Tick());
+        said = on_screen(1600, 900);
+        assert(!strcmp(said, question) && !strstr(said, "is on."));
+        assert(!ModsWindow_Tick());
+        tap_widget(MODS_UI_CLOSE); /* Cancel */
+        said = on_screen(1600, 900);
+        assert(!strstr(said, "Remove Access me?") && !strstr(said, "Without All files access"));
+        tap_widget(MODS_UI_APPLY); /* lit: the folder is read after a restart */
+        assert(strstr(on_screen(1600, 900), "restarts the game"));
+        tap_widget(MODS_UI_CLOSE);
+        ModsWindow_SetImport(NULL, NULL, NULL);
+    }
+    /* ...or noticed while the panel shows it, within a second. */
+    access_held = 0;
+    reopen();
+    access_held = 1;
+    {
+        int ticks = 0;
+        while (!ModsWindow_Tick() && ticks < 40)
+            ticks++;
+        assert(ticks > 0 && ticks < 40 && strstr(on_screen(1600, 900), "All files access is on."));
+    }
+    /* The start's own folder, unread then and readable now: a restart reads it. */
+    {
+        char chosen[1024];
+        snprintf(chosen, sizeof(chosen), "%s/chosen", root);
+        access_held = 1;
+        choose_folder(1, chosen);
+        said = on_screen(1600, 900);
+        assert(strstr(said, "The game reads it after a restart: Apply changes."));
+        tap_widget(MODS_UI_APPLY);
+        said = on_screen(1600, 900);
+        assert(strstr(said, "Applying these changes restarts the game.") && strstr(said, "Apply & restart"));
+        assert(restarts == before);
+        tap_widget(MODS_UI_APPLY);
+        assert(restarts == before + 1);
+    }
+    /* The folder question on a phone (pending 6) shows whole beside its buttons:
+     * the A22's 1600 x 720 at twice the unit, and a small screen, with the folder
+     * unreadable (the longest message), and Use no folder in reach. */
+    {
+        static const int sizes[][3] = {{1600, 720, 2}, {853, 400, 2}, {1280, 600, 1}};
+        static const char hint[] = "Without All files access the game cannot read it. Allow it in this app's settings.",
+                          cannot[] = "This device cannot give the game All files access. Use Import mod... instead.";
+        char deep[1024], question[1400];
+        snprintf(deep, sizeof(deep), "/storage/emulated/0/Download/Second"); /* a phone's, not the test's long scratch path */
+        access_held = 0;
+        for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+            test_scale = sizes[i][2];
+            ModsWindow_Init();
+            ModsWindow_Resize(sizes[i][0], sizes[i][1]);
+            choose_folder(1, deep);
+            tap_widget(MODS_UI_CLOSE); /* Cancel the question for the right */
+            on_screen(sizes[i][0], sizes[i][1]);
+            assert(message_lines(hint) >= 1 && message_lines(hint) <= 4); /* the hint is whole too */
+            access_possible = 0;
+            ModsWindow_Init();
+            ModsWindow_Resize(sizes[i][0], sizes[i][1]);
+            on_screen(sizes[i][0], sizes[i][1]);
+            assert(message_lines(cannot) >= 1 && message_lines(cannot) <= 4);
+            access_possible = 1;
+            ModsWindow_Init();
+            ModsWindow_Resize(sizes[i][0], sizes[i][1]);
+            tap_widget(MODS_UI_MODSDIR);
+            said = on_screen(sizes[i][0], sizes[i][1]);
+            assert(strstr(said, "Choose another folder, or use none?") && strstr(said, "Use no folder"));
+            snprintf(question, sizeof(question), "Mods folder: %s The game cannot read it yet. Choose another folder, "
+                     "or use none?", deep);
+            assert(message_lines(question) >= 1 && message_lines(question) <= 4);
+            assert(ModsWindow_Locate(MODS_UI_MODSDIR, &x, &y) && !ModsWindow_Locate(MODS_UI_FOLDER, &x, &y));
+            tap_widget(MODS_UI_CLOSE);
+        }
+        test_scale = 1;
+        ModsWindow_Resize(1600, 900);
+    }
+    assert(restarts == before + 1);
+    ModsWindow_SetFolderAccess(NULL, NULL, NULL, NULL, NULL);
+    ModsWindow_SetFolderPicker(NULL, NULL);
+    test_touch = 0;
+}
+static int folder_main(void)
+{
+    char path[1024];
+    assert(scratch_dir(root, sizeof(root), "memories-mod-window-folder"));
+#ifdef _WIN32
+    for (char *c = root; *c; c++) /* Mods_Folder gives a path with slashes; so must the paths compared to it */
+        if (*c == '\\') *c = '/';
+#endif
+    make_dir("prog");
+    make_dir("prog/mods");
+    make_dir("user");
+    make_dir("user/mods");
+    make_dir("chosen");
+    make_dir("second");
+    folder_mod("prog/mods/shipped", "{\"id\": \"shipped\", \"name\": \"Shipped\"}");
+    folder_mod("chosen/mine", "{\"id\": \"mine\", \"name\": \"Mine\"}");
+    snprintf(path, sizeof(path), "%s/prog", root);
+    assert(!setenv("MEMORIES_PROGRAM_DIR", path, 1));
+    snprintf(path, sizeof(path), "%s/user", root);
+    assert(!setenv("MEMORIES_USER_DIR", path, 1));
+    snprintf(path, sizeof(path), "%s/user/settings.txt", root);
+    assert(!setenv("MEMORIES_SETTINGS", path, 1));
+    unsetenv("MEMORIES_MODS_DIR");
+    unsetenv("MEMORIES_MODS_FOLDER");
+    unsetenv("MEMORIES_MODS");
+    snprintf(path, sizeof(path), "%s/chosen", root);
+    {
+        char why[400];
+        assert(!Mods_SetFolder(path, why, sizeof(why)));
+    }
+    Settings_Load();
+    Mods_Load();
+    assert(Mods_Count() == 2);
+    folder_choices(0);
+    folder_choices(48);
+    folder_access_case();
+    return 0;
+}
+/* The Modpack tab: a pack's detail marks its code mods, read from its
+ * folders, before Activate (information only: no question is asked). */
+static void test_modpack_code(void)
+{
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/modpacks", root);
+    mkdir(path, 0777); /* there already, or not */
+    make_dir("modpacks/Set");
+    make_dir("modpacks/Set/mod-001");
+    write_text("modpacks/Set/mod-001/mod.json", "{\"id\":\"coded\",\"name\":\"Coded\",\"library\":\"coded\"}");
+    make_dir("modpacks/Set/mod-002");
+    write_text("modpacks/Set/mod-002/mod.json", "{\"id\":\"plain\",\"name\":\"Plain\"}");
+    write_text("modpacks/Set/modpack.json",
+               "{\"name\":\"Set\",\"mods\":[{\"id\":\"coded\",\"name\":\"Coded\",\"folder\":\"mod-001\"},"
+               "{\"id\":\"plain\",\"name\":\"Plain\",\"folder\":\"mod-002\"}],\"files\":{}}");
+    ModsWindow_Init();
+    click(50, 118);            /* the Modpack tab */
+    click(100, 178 + 44 + 14); /* its first pack (the row above is No modpack) */
+    draw(920, 640);
+    assert(strstr(drawn, "1 code mod(s), which run native code in the game: Coded."));
+    assert(drawn_y("Code mod\n") >= 0 && drawn_y("Code mod\n") == drawn_y(" Coded\n"));
+    assert(drawn_y(" Plain\n") >= 0 && drawn_y(" Plain\n") != drawn_y("Code mod\n"));
+    ModsWindow_Init();
+}
+/* Enter on a pack's row does what a click on its ( ) does: it asks first,
+ * then reads the pack (Activate's check) before choosing it. "Set" has files
+ * its list does not name, so the check refuses it and it is not chosen. */
+static void test_modpack_enter(void)
+{
+    char path[1024];
+    struct stat info;
+    snprintf(path, sizeof(path), "%s/modpacks/selected.txt", root);
+    ModsWindow_Init();
+    click(50, 118);            /* the Modpack tab */
+    click(100, 178 + 44 + 14); /* Set's name: selected, not chosen */
+    input(MENU_EVENT_KEY_DOWN, 0, 0, MENU_KEY_ENTER, NULL);
+    draw(920, 640);
+    assert(strstr(drawn, "Activate the modpack \"Set\"?") && stat(path, &info));
+    input(MENU_EVENT_KEY_DOWN, 0, 0, MENU_KEY_ENTER, NULL);
+    for (int i = 0; i < 5000; i++) {
+        ModsWindow_Tick();
+        draw(920, 640);
+        if (strstr(drawn, "was not activated")) break;
+        nap();
+    }
+    assert(strstr(drawn, "Set was not activated: ") && strstr(drawn, "not in its list") && stat(path, &info));
+    ModsWindow_Init();
+}
+/* A modpack import cut off by closing the window: its thread is stopped and
+ * joined before the close returns, and nothing it made is left (no pack, no
+ * hidden folder). The unpacking naps after each chunk, so the close lands
+ * in the middle of the big file. */
+static int pack_pick_called, pack_chunks;
+static char pack_zip[1024];
+static int pack_pick(int kind, char *why, size_t size)
+{
+    (void)why;
+    (void)size;
+    assert(kind == 0);
+    pack_pick_called = 1;
+    return 0;
+}
+static int pack_picked(char *path, size_t size, char *why, size_t why_size)
+{
+    (void)why;
+    (void)why_size;
+    snprintf(path, size, "%s", pack_zip);
+    return 1;
+}
+static void pack_nap(void)
+{
+    __atomic_add_fetch(&pack_chunks, 1, __ATOMIC_ACQ_REL);
+    nap();
+    nap();
+}
+static int modpacks_left(void)
+{
+    char path[1024];
+    DIR *directory;
+    struct dirent *entry;
+    int n = 0;
+    snprintf(path, sizeof(path), "%s/modpacks", root);
+    if (!(directory = opendir(path))) return 0;
+    while ((entry = readdir(directory)))
+        n += !strncmp(entry->d_name, ".importing-", 11) || !strcmp(entry->d_name, "Cut");
+    closedir(directory);
+    return n;
+}
+/* Import... on the Modpack tab, waited for until it has unpacked a chunk. */
+static void pack_import_start(void)
+{
+    int x, y;
+    pack_pick_called = 0;
+    __atomic_store_n(&pack_chunks, 0, __ATOMIC_RELEASE);
+    ModsWindow_Init();
+    click(50, 118); /* the Modpack tab */
+    assert(ModsWindow_Locate(MODS_UI_CLOSE, &x, &y));
+    /* Import... is the first of the three buttons left of Close (130 wide, 8 apart). */
+    click(x - 3 * (130 + 8), y);
+    assert(pack_pick_called);
+    while (!__atomic_load_n(&pack_chunks, __ATOMIC_ACQUIRE)) {
+        ModsWindow_Tick();
+        nap();
+    }
+}
+static void test_modpack_close(void)
+{
+    static char big[4u << 20];
+    ZipItem items[3] = {{"cut/mod.json", "{\"id\":\"cut\",\"name\":\"Cut\"}", 0, 0, 0, 0, 0, 0},
+                        {"cut/big.bin", big, 0, 0, 0, 0, 0, 0},
+                        {"modpack.json", "{\"name\":\"Cut\",\"mods\":[],\"files\":{}}", 0, 0, 0, 0, 0, 0}};
+    int before = restarts, row = find("mod00");
+    memset(big, 'B', sizeof(big) - 1);
+    snprintf(pack_zip, sizeof(pack_zip), "%s/cut.zip", root);
+    write_zip(pack_zip, items, 3);
+    ModsWindow_SetModpackPicker(pack_pick, pack_picked);
+    ModsWindow_SetModpackStepped(pack_nap);
+    pack_import_start();
+    /* Back on the Mods tab, an Apply that restarts (mod00 says "restart")
+     * waits for the import: a restart would cut it off. */
+    assert(row >= 0 && row < 5);
+    click(50, 118); /* the Mods tab again */
+    click(32, 178 + row * 58 + 18); /* mod00's [x]: staged */
+    tap_widget(MODS_UI_APPLY);
+    tap_widget(MODS_UI_APPLY);
+    assert(strstr(on_screen(920, 640), "Wait for the modpack import to finish") && restarts == before);
+    click(32, 178 + row * 58 + 18); /* unstaged again */
+    assert(ModsWindow_RequestClose());
+    assert(modpacks_left() == 0 && pack_chunks < (int)(sizeof(big) >> 16));
+    /* A restart stops it too (Platform_RestartGame calls ModsWindow_StopJobs). */
+    pack_import_start();
+    ModsWindow_StopJobs();
+    assert(modpacks_left() == 0 && pack_chunks < (int)(sizeof(big) >> 16));
+    ModsWindow_SetModpackStepped(NULL);
+    ModsWindow_SetModpackPicker(NULL, NULL);
+    remove(pack_zip);
+    ModsWindow_Init();
+}
+/* A pack the Export job really wrote, then the Import job really unpacked,
+ * passes Activate's check and the start-up check: the export's list and the
+ * import's files are the same names. Two mods in a mods folder of their own
+ * (MEMORIES_MODS_DIR, which Export lists): a data mod with files in
+ * subfolders, and a code mod whose object is binary and larger than an
+ * unpacking chunk. The start-up check runs once a process (Mods_Load), so
+ * each launch is this program again ("roundtrip-launch <root> <pack>"). */
+#define ROUND_PACK "Round trip"
+static int round_kind = -1;
+static int round_pick(int kind, char *why, size_t size)
+{
+    (void)why;
+    (void)size;
+    round_kind = kind;
+    return 0;
+}
+static int round_picked(char *path, size_t size, char *why, size_t why_size)
+{
+    (void)why;
+    (void)why_size;
+    assert(round_kind == 0 || round_kind == 2);
+    snprintf(path, size, "%s/roundtrip.zip", root);
+    return 1;
+}
+static void round_binary(const char *relative, size_t size)
+{
+    char path[1300];
+    FILE *file;
+    snprintf(path, sizeof(path), "%s/%s", root, relative);
+    assert((file = fopen(path, "wb")));
+    for (size_t i = 0; i < size; i++)
+        fputc(i % 7 == 0 ? 0 : i % 11 == 0 ? '\r' : i % 13 == 0 ? '\n' : (int)(i * 31 % 251), file);
+    assert(!fclose(file));
+}
+/* Ticks until the footer says `want` (cut to its room: a prefix of it). */
+static const char *round_wait(const char *want)
+{
+    const char *said = "";
+    for (int i = 0; i < 20000; i++) {
+        ModsWindow_Tick();
+        said = said_now();
+        if (strstr(said, want)) return said;
+        nap();
+    }
+    fprintf(stderr, "round trip: waited for \"%s\", the window says: %s\n", want, said);
+    assert(!"round trip: the job did not end as expected");
+    return said;
+}
+static int round_launch(const char *self)
+{
+    char quoted_self[1100], quoted_root[SCRATCH_MAX + 4], quoted_pack[64];
+    fflush(NULL);
+#ifdef _WIN32
+    {
+        const char *args[5];
+        snprintf(quoted_self, sizeof(quoted_self), "\"%s\"", self);
+        snprintf(quoted_root, sizeof(quoted_root), "\"%s\"", root);
+        snprintf(quoted_pack, sizeof(quoted_pack), "\"%s\"", ROUND_PACK);
+        args[0] = quoted_self;
+        args[1] = "roundtrip-launch";
+        args[2] = quoted_root;
+        args[3] = quoted_pack;
+        args[4] = NULL;
+        return (int)_spawnv(_P_WAIT, self, args);
+    }
+#else
+    {
+        int status;
+        pid_t child;
+        (void)quoted_self;
+        (void)quoted_root;
+        (void)quoted_pack;
+        child = fork();
+        assert(child >= 0);
+        if (!child) {
+            execl(self, self, "roundtrip-launch", root, ROUND_PACK, (char *)NULL);
+            _exit(127);
+        }
+        assert(waitpid(child, &status, 0) == child);
+        return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    }
+#endif
+}
+/* One start of the game on the pack: read, whole, both its mods. */
+static int round_launch_main(const char *where, const char *pack)
+{
+    char path[SCRATCH_MAX + 64];
+    snprintf(root, sizeof(root), "%s", where);
+    assert(!setenv("MEMORIES_USER_DIR", root, 1));
+    snprintf(path, sizeof(path), "%s/roundtrip-settings.txt", root);
+    assert(!setenv("MEMORIES_SETTINGS", path, 1));
+    unsetenv("MEMORIES_MODS_DIR"); /* set, it is read instead of any pack */
+    unsetenv("MEMORIES_MODS_FOLDER");
+    unsetenv("MEMORIES_MODS");
+    Settings_Load();
+    Mods_Load();
+    if (strcmp(Mods_ModpackLaunched(), pack) || *Mods_ModpackProblem())
+        fprintf(stderr, "round trip: launched \"%s\", problem \"%s\"\n", Mods_ModpackLaunched(), Mods_ModpackProblem());
+    assert(!strcmp(Mods_ModpackLaunched(), pack) && !*Mods_ModpackProblem());
+    assert(Mods_Count() == 2 && find("rt-data") >= 0 && find("rt-code") >= 0);
+    assert(Mods_Enabled(find("rt-data")) && Mods_Enabled(find("rt-code")));
+    return 0;
+}
+static void test_modpack_round_trip(const char *self)
+{
+    char path[1300], pack[1200], why[400] = "", saved[1024] = "", error[160];
+    const char *said, *old = getenv("MEMORIES_MODS_DIR");
+    JsonDocument *info;
+    const JsonValue *mods, *files;
+    int x, cx, cy, listed = 0;
+    if (old) snprintf(saved, sizeof(saved), "%s", old);
+    make_dir("rt-mods");
+    make_dir("rt-mods/data");
+    write_text("rt-mods/data/mod.json", "{\"id\":\"rt-data\",\"name\":\"Round data\",\"author\":\"Tester\","
+                                        "\"settings\":[{\"key\":\"level\",\"type\":\"int\",\"default\":3,\"min\":0,\"max\":9}]}");
+    make_dir("rt-mods/data/art");
+    make_dir("rt-mods/data/art/portraits");
+    round_binary("rt-mods/data/art/portraits/one.png", 3000);
+    write_text("rt-mods/data/art/readme.txt", "art\r\nfor the round trip\n");
+    make_dir("rt-mods/data/text");
+    write_text("rt-mods/data/text/Names with spaces.txt", "names");
+    write_text("rt-mods/data/text/.keep", "");
+    make_dir("rt-mods/code");
+    write_text("rt-mods/code/mod.json", "{\"id\":\"rt-code\",\"name\":\"Round code\",\"library\":\"rt-code\"}");
+    round_binary("rt-mods/code/rt-code.o", 300000); /* not an object: its loading fails, the check does not care */
+    make_dir("rt-mods/code/src");
+    make_dir("rt-mods/code/src/inner");
+    write_text("rt-mods/code/src/rt_code.c", "int x;\n");
+    write_text("rt-mods/code/src/inner/rt_code.h", "extern int x;\n");
+    snprintf(path, sizeof(path), "%s/rt-mods", root);
+    assert(!setenv("MEMORIES_MODS_DIR", path, 1)); /* Export lists this folder alone */
+    ModsWindow_SetModpackPicker(round_pick, round_picked);
+    /* Export...: both mods ticked, Name, Version and Author typed. */
+    ModsWindow_Init();
+    click(50, 118); /* the Modpack tab */
+    assert(ModsWindow_Locate(MODS_UI_CLOSE, &cx, &cy));
+    click(cx - 2 * (130 + 8), cy); /* Export..., the second of the three buttons left of Close */
+    said = said_now();
+    assert(strstr(said, "Round code") && strstr(said, "Round data"));
+    click(100, 178 + 14);      /* Round code */
+    click(100, 178 + 44 + 14); /* Round data */
+    /* The form's Export... (left of its Cancel, which is left of Close):
+     * with no name yet, it puts the typing in Name. */
+    x = cx - 47 - 8 - 94 - 8 - 60;
+    click(x, cy);
+    assert(strstr(said_now(), "Name, Version and Author are required."));
+    input(MENU_EVENT_TEXT, 0, 0, MENU_KEY_OTHER, ROUND_PACK);
+    input(MENU_EVENT_KEY_DOWN, 0, 0, MENU_KEY_ENTER, NULL);
+    input(MENU_EVENT_TEXT, 0, 0, MENU_KEY_OTHER, "1.0");
+    input(MENU_EVENT_KEY_DOWN, 0, 0, MENU_KEY_ENTER, NULL);
+    input(MENU_EVENT_TEXT, 0, 0, MENU_KEY_OTHER, "Tester");
+    round_kind = -1;
+    click(x, cy);
+    assert(round_kind == 2);
+    round_wait("Exported 2 mod(s)");
+    snprintf(path, sizeof(path), "%s/roundtrip.zip", root);
+    assert(!access(path, 0));
+    /* Import... with that .zip: the pack takes modpack.json's name. */
+    round_kind = -1;
+    click(cx - 3 * (130 + 8), cy);
+    assert(round_kind == 0);
+    round_wait("imported: 2 mod(s)");
+    /* Not a folder made by hand, which Prepare passes unread: the list is
+     * there, as long as the files written. */
+    assert(Mods_ModpackDirectory(pack, sizeof(pack)) == 0);
+    snprintf(path, sizeof(path), "%s/" ROUND_PACK "/modpack.json", pack);
+    assert((info = Json_ParseFile(path, error, sizeof(error))));
+    mods = Json_Member(Json_Root(info), "mods");
+    files = Json_Member(Json_Root(info), "files");
+    assert(Json_Count(mods) == 2 && Json_TypeOf(files) == JSON_OBJECT);
+    for (const JsonValue *f = Json_At(files, 0); f; f = Json_Next(f)) listed++;
+    assert(listed == 9); /* 5 of data's, 4 of code's */
+    for (int i = 0; i < 2; i++) {
+        const char *folder = Json_String(Json_Member(Json_At(mods, i), "folder"), "");
+        const char *id = Json_String(Json_Member(Json_At(mods, i), "id"), "");
+        snprintf(path, sizeof(path), "%s/" ROUND_PACK "/%s/%s", pack, folder,
+                 !strcmp(id, "rt-code") ? "src/inner/rt_code.h" : "text/.keep");
+        assert(*folder && !access(path, 0));
+    }
+    assert(Json_String(Json_Member(Json_Root(info), "version"), NULL) &&
+           !strcmp(Json_String(Json_Member(Json_Root(info), "version"), ""), "1.0") &&
+           !strcmp(Json_String(Json_Member(Json_Root(info), "author"), ""), "Tester"));
+    Json_Free(info);
+    /* Activate's check: every file read, none changed or missing, none unlisted. */
+    if (!Mods_ModpackPrepare(ROUND_PACK, NULL, NULL, NULL, why, sizeof(why)))
+        fprintf(stderr, "round trip: Activate's check refused the pack: %s\n", why);
+    assert(Mods_ModpackPrepare(ROUND_PACK, NULL, NULL, NULL, why, sizeof(why)));
+    assert(!strstr(why, "not in its list") && !strstr(why, "changed or missing"));
+    snprintf(path, sizeof(path), "%s/" ROUND_PACK "/.verified", pack);
+    assert(!access(path, 0));
+    /* Chosen, and started twice: the first launch leaves .settings-applied,
+     * which the second's check must let be. */
+    assert(!Mods_ModpackSelect(ROUND_PACK));
+    assert(round_launch(self) == 0);
+    snprintf(path, sizeof(path), "%s/" ROUND_PACK "/.settings-applied", pack);
+    assert(!access(path, 0));
+    assert(round_launch(self) == 0);
+    why[0] = 0;
+    assert(Mods_ModpackPrepare(ROUND_PACK, NULL, NULL, NULL, why, sizeof(why)));
+    /* Put back as it was: no pack chosen, the normal settings' copy gone. */
+    assert(!Mods_ModpackSelect(NULL));
+    snprintf(path, sizeof(path), "%s/.normal-settings", pack);
+    remove(path);
+    snprintf(path, sizeof(path), "%s/roundtrip-settings.txt", root);
+    remove(path);
+    snprintf(path, sizeof(path), "%s/roundtrip.zip", root);
+    remove(path);
+    ModsWindow_SetModpackPicker(NULL, NULL);
+    if (saved[0]) assert(!setenv("MEMORIES_MODS_DIR", saved, 1));
+    else unsetenv("MEMORIES_MODS_DIR");
+    ModsWindow_Init();
+}
+/* While a replay's mods are held, the window changes none of them (notes/mods-window.md): Import mod..., Remove and
+ * the HD pack's Download say why and do nothing, and what they say is true after the play stops too. */
+static void test_replay_lock(void)
+{
+    static const ZipItem lock[] = {{"rmlock/mod.json", "{\"id\": \"rmlock\", \"name\": \"Lock me\"}", 1, 0, 0, 0, 0, 0}};
+    int x, y, mod, picked = picks, count;
+    const char *said;
+    snprintf(import_source, sizeof(import_source), "%s/picked.zip", root);
+    test_touch = 48;
+    HdPack_SetNet(&fake_net);
+    ModsWindow_SetImport(fake_pick, fake_picked, fake_fetch);
+    ModsWindow_Init();
+    ModsWindow_Resize(1600, 900);
+    said = import_zip(lock, 1);
+    assert(strstr(said, "Imported Lock me."));
+    mod = find("rmlock");
+    count = Mods_Count();
+    assert(mod >= 0 && folder_has("mods/rmlock/mod.json") && ModsWindow_Locate(MODS_UI_HD, &x, &y));
+    picked = picks;
+    Mods_ReplayBegin(0);
+    tap_widget(MODS_UI_FOLDER); /* Import mod...: not started */
+    assert(picks == picked && strstr(said_now(), "Mods cannot change while a replay plays: File > Stop replay first"));
+    tap_widget(MODS_UI_REMOVE);
+    assert(strstr(said_now(), "Mods cannot change while a replay plays") && folder_has("mods/rmlock/mod.json") &&
+           !Mods_Removed(mod));
+    tap_widget(MODS_UI_HD); /* the download: not even asked about */
+    assert(strstr(said_now(), "Mods cannot change while a replay plays") && !ModsWindow_ImportBusy(1) &&
+           Mods_Count() == count);
+    Mods_ReplayOver(); /* the play stopped, the game goes on: the refusal says to restart */
+    tap_widget(MODS_UI_REMOVE);
+    assert(strstr(said_now(), "restart the game first") && !strstr(said_now(), "while a replay plays") &&
+           folder_has("mods/rmlock/mod.json"));
+    assert(picks == picked && Mods_Count() == count);
+    HdPack_SetNet(NULL);
+    ModsWindow_SetImport(NULL, NULL, NULL);
+    test_touch = 0;
+}
+int main(int argc, char **argv)
 {
     char path[1024];
     int w, h;
+    if (argc > 1 && !strcmp(argv[1], "folder"))
+        return folder_main();
+    if (argc > 3 && !strcmp(argv[1], "roundtrip-launch"))
+        return round_launch_main(argv[2], argv[3]);
     test_text_cuts();
     assert(scratch_dir(root, sizeof(root), "memories-mod-window"));
     make_dir("mods");
@@ -727,7 +2066,7 @@ int main(void)
     ModsWindow_Init();
     ModsWindow_Size(&w, &h);
     assert(w == 920 && h == 640);
-    click(32, 160);
+    click(32, 196);
     assert(!Mods_Enabled(0)); /* staged */
     click(800, 610);
     assert(!restarts && !Mods_Enabled(0)); /* restart warning */
@@ -763,7 +2102,7 @@ int main(void)
         wheel.type = MENU_EVENT_WHEEL;
         wheel.x = 600;
         wheel.y = 450;
-        click(100, 142 + many * 58 + 20);
+        click(100, 178 + many * 58 + 20);
         click(620, 238);
         wheel.wheel = -1;
         for (int i = 0; i < 20; i++)
@@ -784,11 +2123,11 @@ int main(void)
     ModsWindow_Init();
     click(50, 80);
     input(MENU_EVENT_TEXT, 0, 0, MENU_KEY_OTHER, "mod79");
-    click(32, 160);
+    click(32, 196);
     click(800, 610);
     assert(Mods_Enabled(find("mod79"))); /* search actually filters */
     ModsWindow_Init();
-    click(32, 160);
+    click(32, 196);
     assert(!input(MENU_EVENT_KEY_DOWN, 0, 0, MENU_KEY_ESCAPE, NULL));
     assert(input(MENU_EVENT_KEY_DOWN, 0, 0, MENU_KEY_ENTER, NULL)); /* explicit discard */
     assert(Mods_Enabled(0));
@@ -796,7 +2135,7 @@ int main(void)
     click(50, 80); /* a focused search field does not hold the window open */
     assert(ModsWindow_RequestClose());
     ModsWindow_Init();
-    click(32, 160);
+    click(32, 196);
     assert(!ModsWindow_RequestClose()); /* unsaved changes: asks first */
     assert(ModsWindow_RequestClose());  /* the second close discards */
     {
@@ -813,8 +2152,8 @@ int main(void)
          * press. The load order staged in the window decides who wins. */
         int more;
         ModsWindow_Init();
-        click(32, 142 + 2 * 58 + 20); /* mod02 and mod03, staged */
-        click(32, 142 + 3 * 58 + 20);
+        click(32, 178 + 2 * 58 + 20); /* mod02 and mod03, staged */
+        click(32, 178 + 3 * 58 + 20);
         click(800, 238); /* Compatibility */
         draw(920, 640);
         assert(strstr(drawn, "/  6 overlaps")); /* with the warnings when the line has room */
@@ -826,11 +2165,11 @@ int main(void)
         click(600, 142 + 124 + more);
         draw(920, 640);
         assert(strstr(drawn, "#105 + #205") && strstr(drawn, "Show fewer"));
-        click(100, 142 + 2 * 58 + 20); /* mod02 selected, and loaded after mod03 */
+        click(100, 178 + 2 * 58 + 20); /* mod02 selected, and loaded after mod03 */
         click(856 + 14, 186 + 13);
         draw(920, 640);
         assert(strstr(drawn, "(mod03, mod02): mod02 wins (later in load order)"));
-        click(32, 142 + 3 * 58 + 20); /* one of them off: nothing in common */
+        click(32, 178 + 3 * 58 + 20); /* one of them off: nothing in common */
         draw(920, 640);
         assert(!strstr(drawn, "overlap") && strstr(drawn, "Enable this mod"));
         {
@@ -866,19 +2205,28 @@ int main(void)
         assert(grabbed > 10);
         test_touch = 0;
     }
+    test_folder_override();
     test_import();
+    test_import_job();
+    test_import_opened();
+    test_remove();
     test_hd_pack();
     ModsWindow_Init();
     {
         /* The Details tab calls a mod with only "libraries" a code mod, as
          * the loader does; one with neither key a content mod. */
-        click(100, 142 + find("mod05") * 58 + 20);
+        click(100, 178 + find("mod05") * 58 + 20);
         draw(920, 640);
         assert(strstr(drawn, "Native code mod") && !strstr(drawn, "Content mod"));
-        click(100, 142 + find("mod04") * 58 + 20);
+        click(100, 178 + find("mod04") * 58 + 20);
         draw(920, 640);
         assert(strstr(drawn, "Content mod") && !strstr(drawn, "Native code mod"));
     }
+    test_modpack_code();
+    test_modpack_enter();
+    test_modpack_close();
+    test_modpack_round_trip(argv[0]);
+    test_replay_lock(); /* last: the replay's mods are held from here on */
     ModsWindow_Init();
     ModsWindow_Resize(720, 480);
     ModsWindow_Size(&w, &h);

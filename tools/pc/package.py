@@ -6,7 +6,9 @@
 
 Packing all three where the 64-bit Windows game cannot be built (no
 x86_64-w64-mingw32-clang 21 or later) skips that one with a message and
-packs the other two; asking for windows-x64 by name stops there instead.
+packs the other two, whose SDKs then need its export list from a build of
+the same tree made elsewhere (below); asking for windows-x64 by name stops
+there instead.
 
 Each archive is a folder a player unpacks and runs: the executable, the mods
 the release ships (the same object files for both systems), the mod SDK,
@@ -26,6 +28,46 @@ the 32-bit one, its SDK the same (build_mod.py builds every target), and
 its README's Mods section says that a code mod needs a 64-bit build
 there.
 
+Every archive's SDK carries the export list of each target build_mod.py
+builds for (sdk/exports.<target>.txt: i386, x86_64-windows,
+aarch64-translated, with the Android game's guest-pass tables beside its
+list: TRANSLATION_TABLES), so it checks every object it makes, not only the
+one for the game beside it.
+A game build writes only its own target's list; the others come from those
+targets' game builds of the same tree (their <build>/source, which
+build_game32.py writes, must be this build's): tmp/pc/win32 (or game32),
+tmp/pc/win64 and tmp/pc/android-arm64-v8a, or the build folders
+--exports-from names (CI, where each is built in its own job and only its
+sdk/exports.<target>.txt and source are handed on). Packing stops when one
+is missing (before anything is built) or from another tree (after the
+builds). So packing the default three needs the Android build of the same
+tree first (build_game32.py --target android-arm64-v8a --release; notes/
+pc-release.md, "Local commands").
+
+Every SDK also carries the one-click build (tools/pc/sdk): sdk/build-mod.bat
+and sdk/build-mod.sh, which fetch their compiler (and, on Windows, a Python)
+once and build a code mod with nothing installed, and sdk/toolchain-pins.json,
+what they download.
+
+Every SDK also carries the model tool, `python sdk/tools/model_gate.py
+mod-migrate` (tools/pc/model_migrate.py; notes/modding.md, "Moving a mod's
+attacks from MIPS to C"): its Python, its tables, and the C of every native
+model module (the decomp's own source: no disc data), which
+build_game32.write_sdk copies as tools/pc/model_sdk.py computes them, and
+sdk/config/model_sdk.json, with each file's SHA-256 and what was found when
+the span-word labels were checked against the tree. Labels that are not the
+tree's are warned about, loudly, at the start of packing and when each SDK is
+staged, and the stamp says so (the SDK's reports then call the labels stale);
+they never stop a release: labels gate nothing and only Windows with clang can
+regenerate them.
+
+Every SDK also carries the guest pass (sdk/tools/memories-guest-ir[.exe]),
+which build_mod.py runs an Android (aarch64-translated) object through: a
+program of the archive's system, built against the LLVM of the SDK's own
+clang (tools/pc/build_sdk_guest_ir.py; the release workflow's sdk-guest-ir
+job), named with --guest-ir (default: tmp/pc/sdk-guest-ir). Packing stops,
+before anything is built, without one.
+
     python3 tools/pc/package.py android-arm64  # the Android app, signed
 
 android-arm64 is not among the default ones (it needs the Android SDK, the
@@ -36,7 +78,7 @@ release key: MEMORIES_ANDROID_KEYSTORE and its password must be set
 APK signed with the debug key is never put in dist/. A build_game32.py
 --target android-arm64-v8a build without them is the debug-signed APK for
 testing, in its build folder."""
-import argparse, datetime, os, re, shutil, struct, subprocess, sys, tarfile, zipfile
+import argparse, datetime, json, os, re, shutil, struct, subprocess, sys, tarfile, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DIST = os.path.join(ROOT, "dist")
@@ -53,6 +95,21 @@ TARGETS = {"android-arm64": "android-arm64-v8a"}
 # The archive's top folder: the two Windows archives unpacked side by side
 # must not mix (one game's mod objects beside the other executable).
 FOLDER = {"windows-x64": "-x64"}
+# The mod target each system's game loads (build_mod.py's TARGETS), and the
+# builds another system's archive takes that target's export list from, in
+# the order they are looked in (the 32-bit Windows game's for i386 first).
+MOD_TARGET = {"windows": "i386", "linux": "i386", "windows-x64": "x86_64-windows",
+              "android-arm64": "aarch64-translated"}
+SDK_TARGETS = ("i386", "x86_64-windows", "aarch64-translated")
+EXPORT_BUILDS = {"i386": ["windows", "linux"], "x86_64-windows": ["windows-x64"],
+                 "aarch64-translated": ["android-arm64"]}
+# What build_mod.py also needs of the Android game to build its object (the
+# guest pass's tables, build_game32.write_sdk), beside its export list.
+TRANSLATION_TABLES = ("mod_translation.json", "mod_signatures.json")
+# The one-click build, from tools/pc/sdk into every SDK: the launchers and the
+# pins they download (the launchers carry the same values; test_sdk_launchers.py).
+SDK_LAUNCHERS = ("build-mod.bat", "build-mod.sh", "toolchain-pins.json")
+LAUNCHER_SH = "build-mod.sh"
 # What the README's Mods section adds for the 64-bit Windows game, before
 # its paragraph on installing mods (tools/pc/release/README.txt).
 X64_MODS = """This is the 64-bit Windows game. A mod that contains code needs a 64-bit
@@ -118,6 +175,12 @@ def strip(executable):
         import build_win32_deps
         build_win32_deps.use_toolchain()
     subprocess.run(["llvm-strip", "--strip-all", executable], check=True)
+    from pe_layout import pe_layout_gaps      # beside this file (sys.path above)
+    with open(executable, "rb") as handle:
+        gaps = pe_layout_gaps(handle.read())
+    if gaps:
+        sys.exit(f"package: {executable} has a hole in its image after the strip, which Windows will not load "
+                 f"(not a valid Win32 application): {'; '.join(gaps)}")
     set_pe_checksum(executable)
 
 
@@ -141,7 +204,182 @@ def set_pe_checksum(executable):
         handle.write(data)
 
 
-def stage(system, label):
+def read_source(build_dir):
+    """The tree a game build was made from (build_game32.py's source_stamp),
+    or None."""
+    try:
+        with open(os.path.join(build_dir, "source")) as handle:
+            return handle.read().strip() or None
+    except OSError:
+        return None
+
+
+def shown(path):
+    """`path` as messages name it: from the checkout's root when it is on
+    the same drive."""
+    try:
+        return os.path.relpath(path, ROOT)
+    except ValueError:
+        return path
+
+
+def export_folders(target, exports_from=()):
+    """Where `target`'s export list is looked for, in order: the folders
+    --exports-from names, then the target's game builds in tmp/pc."""
+    return ([os.path.abspath(path) for path in exports_from] +
+            [os.path.join(ROOT, BUILDS[other][0]) for other in EXPORT_BUILDS[target]])
+
+
+def build_command(target):
+    system = EXPORT_BUILDS[target][0]
+    return (f"python tools/pc/build_game32.py --target {TARGETS.get(system, system)} --backend sdl --release "
+            f"--build {BUILDS[system][0]}")
+
+
+def exports_unavailable(systems, exports_from=(), skipped=None):
+    """Before anything is built: why an SDK of `systems` could not get
+    another target's export list (none of `systems` builds that target, and
+    no folder has a list of it), or None. Whether a list is of this tree is
+    checked after the builds (sdk_exports)."""
+    for folder in exports_from:
+        if not os.path.isdir(folder):
+            return f"--exports-from {folder}: no such folder"
+    built = {MOD_TARGET[system] for system in systems}
+    for system in systems:
+        if system == "android-arm64":
+            continue
+        for target in SDK_TARGETS:
+            if target in built or any(os.path.isfile(os.path.join(folder, "sdk", f"exports.{target}.txt"))
+                                      for folder in export_folders(target, exports_from)):
+                continue
+            why = (f"{EXPORT_BUILDS[target][0]} is skipped ({skipped})" if skipped and target == "x86_64-windows"
+                   else f"{EXPORT_BUILDS[target][0]} is not packed here")
+            return (f"the {system} SDK needs the {target} game's export list: {why}, and no build has one "
+                    f"({', '.join(shown(folder) for folder in export_folders(target, exports_from))}). "
+                    f"Build it ({build_command(target)}) or name a build of this tree with --exports-from")
+    return None
+
+
+# What starts a program of each system (the guest pass in an SDK).
+PROGRAM_MAGIC = {"windows": b"MZ", "windows-x64": b"MZ", "linux": b"\x7fELF"}
+GUEST_IR = "memories-guest-ir"
+
+
+def guest_ir_for(system, paths=()):
+    """The guest pass (tools/pc/build_sdk_guest_ir.py) for `system`'s SDK
+    among `paths` (default: the one built for this host), or None: a program
+    of that system's kind, by its first bytes."""
+    paths = list(paths) or [os.path.join(ROOT, "tmp", "pc", "sdk-guest-ir", GUEST_IR + (".exe" if sys.platform == "win32" else ""))]
+    for path in paths:
+        try:
+            with open(path, "rb") as handle:
+                if handle.read(len(PROGRAM_MAGIC[system])) == PROGRAM_MAGIC[system]:
+                    return os.path.abspath(path)
+        except OSError:
+            continue
+    return None
+
+
+def guest_ir_unavailable(systems, paths=()):
+    """Before anything is built: why an SDK of `systems` could not get its
+    guest pass, or None."""
+    for system in systems:
+        if system != "android-arm64" and not guest_ir_for(system, paths):
+            return (f"the {system} SDK needs the guest pass (a {system} program memories-guest-ir"
+                    f"{'.exe' if system.startswith('windows') else ''}): none of "
+                    f"{', '.join(shown(path) for path in paths) or 'tmp/pc/sdk-guest-ir'} is one. Build it on "
+                    "that system with `python tools/pc/build_sdk_guest_ir.py` (the release workflow's sdk-guest-ir "
+                    "job) or name it with --guest-ir (--no-guest-ir packs the SDK without it)")
+    return None
+
+
+def sdk_exports(system, exports_from=()):
+    """{target: its export list} for the other targets than `system`'s own,
+    each from a game build of the same tree as `system`'s (export_folders).
+    Stops, with what to build, when one is missing or was built from
+    another tree."""
+    build_dir = os.path.join(ROOT, BUILDS[system][0])
+    own = read_source(build_dir)
+    if own in (None, "unknown"):
+        sys.exit(f"package: {shown(build_dir)} has no source stamp: build it again with "
+                 "tools/pc/build_game32.py, in a git checkout; nothing was packed")
+    lists = {}
+    for target in SDK_TARGETS:
+        if target == MOD_TARGET[system]:
+            continue
+        others = []
+        for folder in export_folders(target, exports_from):
+            path = os.path.join(folder, "sdk", f"exports.{target}.txt")
+            if not os.path.isfile(path) or (target == "aarch64-translated" and not all(
+                    os.path.isfile(os.path.join(folder, "sdk", name)) for name in TRANSLATION_TABLES)):
+                continue
+            source = read_source(folder)
+            if source == own:
+                lists[target] = path
+                break
+            others.append(f"{shown(folder)} is from {source or 'an unknown tree'}")
+        if target not in lists:
+            found = "; ".join(others) if others else f"no build has its exports.{target}.txt"
+            sys.exit(f"package: the {system} SDK needs the {target} game's export list from a build of this tree "
+                     f"({own}): {found}. Build it ({build_command(target)}) or name one with --exports-from; "
+                     "nothing was packed")
+    return lists
+
+
+def model_labels_stale():
+    """Why the SDKs' model tool (tools/model_gate.py mod-migrate,
+    tools/pc/model_sdk.py) would report the span-word labels as stale, or None.
+    The labels (config/pc/model_span_words.csv) carry the digest of the C and
+    of the tool they were made from, which only a checkout can check against
+    the tree being packed. A warning, never a reason not to pack."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import model_sdk
+    problems = model_sdk.labels_problems()
+    return problems[0] if problems else None
+
+
+def warn_labels_stale(why):
+    print(f"package: WARNING: the span-word labels are not this tree's, so the SDKs' mod-migrate will call them "
+          f"stale: {why}\npackage: WARNING: packing goes on (labels describe and gate nothing); regenerate them on "
+          "Windows with clang: python tools/pc/model_span_words.py", file=sys.stderr)
+
+
+def sdk_model_stamp(sdk):
+    """The model tool's stamp of a staged SDK (model_sdk.install wrote it): why
+    the SDK may not be packed (no stamp: it has no model tool), or None. The
+    labels the stamp calls stale are the caller's warning (model_stale_labels)."""
+    path = os.path.join(sdk, "config", "model_sdk.json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            json.load(handle)
+    except (OSError, ValueError):
+        return f"{os.path.relpath(path, ROOT)} is missing: the SDK has no model tool (build_game32.py writes it)"
+    return None
+
+
+def model_stale_labels(sdk):
+    """What the staged SDK's stamp says is stale about the labels, or None."""
+    path = os.path.join(sdk, "config", "model_sdk.json")
+    with open(path, encoding="utf-8") as handle:
+        problems = json.load(handle).get("labels", {}).get("problems")
+    return problems[0] if problems else None
+
+
+def add_launchers(sdk):
+    """The one-click build into `sdk` (the folder's sdk/): build-mod.bat with
+    Windows' line ends (a batch file with bare LF mis-reads its labels),
+    build-mod.sh and the JSON with LF, and build-mod.sh executable."""
+    for name in SDK_LAUNCHERS:
+        with open(os.path.join(ROOT, "tools", "pc", "sdk", name), "rb") as handle:
+            data = handle.read().replace(b"\r\n", b"\n")
+        if name.endswith(".bat"):
+            data = data.replace(b"\n", b"\r\n")
+        with open(os.path.join(sdk, name), "wb") as handle:
+            handle.write(data)
+    os.chmod(os.path.join(sdk, LAUNCHER_SH), 0o755)
+
+
+def stage(system, label, exports=None, guest_ir=None):
     build_dir, executable, extras = BUILDS[system]
     build_dir = os.path.join(ROOT, build_dir)
     folder = os.path.join(DIST, "stage", system, f"{NAME}-{label}{FOLDER.get(system, '')}")
@@ -153,6 +391,27 @@ def stage(system, label):
         strip(os.path.join(folder, executable))
     for name in ("mods", "sdk", "languages"):
         shutil.copytree(os.path.join(build_dir, name), os.path.join(folder, name))
+    problem = sdk_model_stamp(os.path.join(folder, "sdk"))
+    if problem:
+        sys.exit(f"package: the {system} SDK: {problem}; nothing was packed")
+    if stale := model_stale_labels(os.path.join(folder, "sdk")):
+        warn_labels_stale(f"the {system} SDK's stamp says: {stale}")
+    # The guest pass build_mod.py runs the Android object through, where it
+    # looks for it (beside build_mod.py).
+    if guest_ir:
+        target = os.path.join(folder, "sdk", "tools", GUEST_IR + (".exe" if system.startswith("windows") else ""))
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copyfile(guest_ir, target)
+        os.chmod(target, 0o755)
+        if system.startswith("windows"):   # as the game's: stripped, with the PE checksum
+            strip(target)
+    add_launchers(os.path.join(folder, "sdk"))
+    # The other targets' export lists, beside this game's own (sdk_exports).
+    for target, path in (exports or {}).items():
+        shutil.copyfile(path, os.path.join(folder, "sdk", f"exports.{target}.txt"))
+        if target == "aarch64-translated":
+            for name in TRANSLATION_TABLES:
+                shutil.copyfile(os.path.join(os.path.dirname(path), name), os.path.join(folder, "sdk", name))
     # This build's symbol table, under its build id and under the game
     # fingerprint (the same table): not the ones earlier builds left there.
     with open(os.path.join(build_dir, "buildid")) as handle:
@@ -160,9 +419,19 @@ def stage(system, label):
     os.makedirs(os.path.join(folder, "symbols"))
     for name in os.listdir(os.path.join(build_dir, "symbols")):
         path = os.path.join(build_dir, "symbols", name)
+        if name.endswith(".vars.txt"):
+            continue   # below: only this build's
         with open(path, "rb") as a, open(current, "rb") as b:
             if a.read() == b.read():
                 shutil.copy2(path, os.path.join(folder, "symbols", name))
+    # Its variable table too (<id>.vars.txt): the control channel names the
+    # game's variables from it (notes/agent-control.md), and without it
+    # Game.peek by name fails.
+    variables = current[:-len(".txt")] + ".vars.txt"
+    if not os.path.isfile(variables):
+        sys.exit(f"{variables}: the build has no variable table (build_game32.py writes it beside the symbol "
+                 "table; this build directory is from before): build again")
+    shutil.copy2(variables, os.path.join(folder, "symbols"))
     shutil.copy2(os.path.join(ROOT, "tools/pc/release/README.txt"), folder)
     if system == "windows-x64":
         with open(os.path.join(folder, "README.txt"), encoding="utf-8") as handle:
@@ -238,7 +507,7 @@ def pack(system, folder):
             info.uid = info.gid = 0
             info.uname = info.gname = ""
             if info.isfile():
-                info.mode = 0o755 if info.name.endswith("/memories-pc") else 0o644
+                info.mode = 0o755 if info.name.endswith(("/memories-pc", "/sdk/tools/" + GUEST_IR, "/sdk/" + LAUNCHER_SH)) else 0o644
             return info
         with tarfile.open(base, "w:gz") as archive:
             archive.add(folder, os.path.basename(folder), filter=executable)
@@ -252,6 +521,16 @@ def main():
     parser.add_argument("--no-build", action="store_true", help="pack what is already built")
     parser.add_argument("--skip-smoke", action="store_true", help="build without ROM-dependent gameplay tests (CI)")
     parser.add_argument("--version", help="archive version, e.g. v0.1.0 or dev-abcdef0")
+    parser.add_argument("--exports-from", action="append", default=[], metavar="BUILD",
+                        help="another target's game build folder (its sdk/exports.<target>.txt and source) to take "
+                             "that target's export list from for the SDK (repeatable; default: tmp/pc's builds)")
+    parser.add_argument("--no-guest-ir", action="store_true",
+                        help="pack the SDKs without the guest pass (the release workflow, on a pull request that "
+                             "does not touch it and has no cached LLVM to build it from; never for a release)")
+    parser.add_argument("--guest-ir", action="append", default=[], metavar="FILE",
+                        help="a memories-guest-ir for the SDKs (tools/pc/build_sdk_guest_ir.py makes it, for the "
+                             "system it runs on; repeatable, each SDK takes the one of its system; default: the "
+                             "one in tmp/pc/sdk-guest-ir)")
     options = parser.parse_args()
     systems = options.systems or ["windows", "windows-x64", "linux"]
     if set(systems) - set(BUILDS):
@@ -271,14 +550,26 @@ def main():
     if missing and options.systems:
         sys.exit(f"package: cannot pack windows-x64: {missing}")
     if missing:
-        # Packing everything: the other archives do not wait on it.
+        # Packing everything: the other archives do not wait on it, when
+        # their SDKs can have its export list from elsewhere (a build of the
+        # same tree in tmp/pc/win64, or --exports-from).
         print(f"package: windows-x64 skipped: {missing}; the other archives are packed", file=sys.stderr)
         systems = [system for system in systems if system != "windows-x64"]
+    unavailable = (exports_unavailable(systems, options.exports_from, missing) or
+                   (None if options.no_guest_ir else guest_ir_unavailable(systems, options.guest_ir)))
+    if not unavailable and (stale := model_labels_stale()):
+        warn_labels_stale(stale)
+    if unavailable:
+        sys.exit(f"package: {unavailable}; nothing was packed")
+    if not options.no_build:
+        for system in systems:
+            build(system, label, options.skip_smoke)
+    # Every build first: each SDK takes the other targets' export lists from
+    # theirs, and nothing is packed while one is missing.
+    exports = {system: sdk_exports(system, options.exports_from) for system in systems if system != "android-arm64"}
     made = []
     for system in systems:
-        if not options.no_build:
-            build(system, label, options.skip_smoke)
-        made.append(pack_apk(label) if system == "android-arm64" else pack(system, stage(system, label)))
+        made.append(pack_apk(label) if system == "android-arm64" else pack(system, stage(system, label, exports[system], None if options.no_guest_ir else guest_ir_for(system, options.guest_ir))))
     shutil.rmtree(os.path.join(DIST, "stage"), ignore_errors=True)
     for path in made:
         print(f"{os.path.relpath(path, ROOT)}: {os.path.getsize(path) / 1e6:.1f} MB")

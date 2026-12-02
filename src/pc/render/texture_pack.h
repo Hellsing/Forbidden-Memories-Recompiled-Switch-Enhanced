@@ -35,10 +35,53 @@ int TexturePack_LoadAssets(const char *directory, const struct JsonValue *assets
  * that image, so assets/monster_type/dragon.png is monster_type/dragon. */
 int TexturePack_LoadAssetFolder(const char *directory, unsigned rank, int (*part)(const char *, void *),
                                 void *context, char *problems, size_t size);
+/* A PNG directly associated with a data-defined game image. `archive` and
+ * offsets are relative to the disc archive; source is the rectangle to cut
+ * from the PNG before it is resampled to the addressed texels. */
+int TexturePack_AddDiscImage(const char *file, const char *archive, unsigned offset, int words, int rows, int bpp,
+                             unsigned clut_offset, int clut_entries, int stride, int crop_left, int crop_width,
+                             int source_x, int source_y, int source_w, int source_h, unsigned rank);
+/* As TexturePack_AddDiscImage, but the image belongs to a logical field-bank
+ * entry.  Group zero is always visible; one non-zero group may be selected
+ * in addition.  This lets several custom fields share a retail board upload
+ * without their images overwriting each other. */
+int TexturePack_AddDiscImageGroup(unsigned group, const char *file, const char *archive, unsigned offset, int words,
+                                  int rows, int bpp, unsigned clut_offset, int clut_entries, int stride,
+                                  int crop_left, int crop_width, int source_x, int source_y, int source_w,
+                                  int source_h, unsigned rank);
+/* A PNG's own pixel width and height, without decoding it. 0 when the file
+ * cannot be read as a PNG. For validating every crop several
+ * TexturePack_AddDiscImageGroup calls on one file will need before making
+ * any of them, catching the likeliest failure (a malformed or wrongly
+ * proportioned image) before any entry installs. */
+int TexturePack_ImageSize(const char *path, int *width, int *height);
+/* How many entries are registered right now, to remember
+ * (TexturePack_RemoveEntriesFrom) before adding several that must all
+ * succeed or leave none of them installed -- TexturePack_ImageSize does
+ * not rule out a later one failing for its own reason (out of memory). */
+unsigned TexturePack_EntryCount(void);
+/* Un-registers every entry added since `mark` (a prior TexturePack_EntryCount).
+ * Safe only while entries stay in the order they were added in, true until
+ * the pack first resolves its disc offsets (TexturePack_Service, "between
+ * frames, on the main thread") -- always after every mod's own loading. */
+void TexturePack_RemoveEntriesFrom(unsigned mark);
+void TexturePack_SelectGroup(unsigned group);
 void TexturePack_Unload(void);
 /* Once a frame, on the main thread: reads what uploads asked for (an
  * upload can come from the interrupt tick, where reading is not safe). */
 void TexturePack_Service(void);
+/* The images it gave since the last call (PNGs the frame they are given in
+ * waits for), the microseconds that took in all, and the longest one
+ * service took; then counts again from 0. For MEMORIES_TRACE=frames (sdl.c). */
+void TexturePack_ReadStats(unsigned *images, unsigned *us, unsigned *max_us);
+/* The pack's images are read on other threads (texture_pack.c, Decode),
+ * and still given before the next frame to what asked for them. How many
+ * Services gave an image read for them then, read ahead, or already read
+ * for another entry of the same PNG; and the threads started (0 until a
+ * pack's image is first wanted). */
+void TexturePack_DecodeStats(unsigned *now, unsigned *ahead, unsigned *shared, int *threads);
+/* Until no read is waiting or under way (tests). */
+void TexturePack_DecodeSettle(void);
 
 /* An image the port makes instead of reading it from the disc: a mod
  * card's art (cards.c), whose bytes art.c makes from the mod's PNG at the
@@ -72,6 +115,21 @@ int TexturePack_AddBankSprite(int bank, int page_x, int page_y, int depth, int c
 int TexturePack_AddBankSpriteCrop(int bank, int page_x, int page_y, int depth, int clut_x, int clut_y, int u, int v,
                                   int w, int h, const char *file, int source_x, int source_y, int source_w,
                                   int source_h);
+/* A picture made in memory for bank sprites, in place of a PNG file: `id` is
+ * what the sprites then name as their `file` (a name no file need have, and
+ * the same id is the same picture: it is made once and kept while a sprite
+ * shows it, so an id has to change with its pixels), `rgba` width x height
+ * straight-alpha texels (copied). An id already kept with pixels keeps them and
+ * returns 1, so new pixels need a new id (an old picture can stay kept as a
+ * spare for a while after its last sprite is gone). An id kept without pixels
+ * (a failed file of that name, or a copy that ran out of memory) takes these.
+ * A picture no sprite shows yet is a spare, and adding or clearing sprites or
+ * preloading pictures lets the oldest spares go (TexturePack_BankImagesForgetSpare
+ * lets them all go), so call it immediately before the
+ * TexturePack_AddBankSprite that names `id`, not for several ids first: an id
+ * let go is looked up as a file, which fails. Returns 1 when the picture has
+ * pixels, 0 when it cannot be made (bad arguments, out of memory). */
+int TexturePack_BankImageFromRgba(const char *id, const unsigned char *rgba, int width, int height);
 /* Read `file` ahead of its sprites, where a hitch is expected anyway. */
 void TexturePack_BankImagePreload(const char *file);
 /* The sprite (a negative entry) a draw starts in, or overlaps, 0 none. */
@@ -92,9 +150,16 @@ int TexturePack_BankEntryLevelFor(int entry, int scale);
 int TexturePack_BankKeyLive(unsigned key);
 unsigned TexturePack_BankGeneration(void);
 enum { TEXTURE_BANK_OWNER_STARS = 1, TEXTURE_BANK_OWNER_LAYOUT_FRAME, TEXTURE_BANK_OWNER_LAYOUT_DIGITS,
-       TEXTURE_BANK_OWNER_DUEL_UI };
+       TEXTURE_BANK_OWNER_DUEL_UI, TEXTURE_BANK_OWNER_TYPE_ICONS, TEXTURE_BANK_OWNER_ATTRIBUTE_ICONS,
+       TEXTURE_BANK_OWNER_LAYOUT_BACK };
 void TexturePack_BankSpritesUseOwner(unsigned owner);
 void TexturePack_BankSpritesClear(unsigned owner);
+/* Drops every decoded PNG (and cached failure) the bank sprites kept that no
+ * sprite shows any more -- the spares BANK_SPARE keeps for a picture soon
+ * wanted again, however they came to be unused -- so a PNG changed on disk is
+ * read again when next placed.  Images a sprite still shows are left alone,
+ * so clear the owners' sprites first. */
+void TexturePack_BankImagesForgetSpare(void);
 
 /* For a renderer that samples the pack's images itself, at their own
  * resolution (gl_picture.c). The entry (its index + 1) whose image replaces

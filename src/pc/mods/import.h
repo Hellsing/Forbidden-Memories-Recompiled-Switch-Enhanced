@@ -18,17 +18,24 @@
  * Mods_ImportInstall unpacks them into a new hidden folder of the mods
  * folder (".import-XXXXXX", which the mod scan skips), checking each
  * entry's size and CRC, and then renames each mod into place, after moving
- * the folder it replaces (ModsImportMod.replace) aside. Any failure puts
- * back what it moved and removes the hidden folder: nothing is written
- * outside the mods folder, and nothing half unpacked is left in it. An old
- * folder that cannot be put back is kept in ".recovered-XXXXXX" (named in
- * the reason), never removed. Names are at most 32 folders deep; two mods
- * with one folder or one id are refused. */
+ * the folder it replaces (ModsImportMod.replace) aside, into the hidden
+ * folder's "old/<new folder>/<old folder>". Any failure puts back what it
+ * moved and removes the hidden folder: nothing is written outside the mods
+ * folder, and nothing half unpacked is left in it. An old folder that cannot
+ * be put back is kept in ".recovered-XXXXXX" (named in the reason), never
+ * removed. Names are at most 32 folders deep; two mods with one folder or one
+ * id are refused. */
+#include <limits.h>
 #include <stddef.h>
 
-#define MODS_IMPORT_MAX 32                    /* mods in one .zip */
-#define MODS_IMPORT_ENTRIES 20000             /* files and folders in one .zip */
-#define MODS_IMPORT_BYTES (512u * 1024 * 1024) /* unpacked */
+#define MODS_IMPORT_MAX 256                   /* mods in one .zip: as many as the game takes (MODS_MAX) */
+#define MODS_IMPORT_ENTRIES 65534             /* files and folders in one .zip: the plain form's */
+/* Unpacked, which the free space must hold too: 4 GB, less the byte that
+ * keeps the count of bytes unpacked so far (Mods_ImportWatch) in 32 bits. */
+#define MODS_IMPORT_BYTES 0xFFFFFFFFu
+/* The .zip itself: the plain form's 4 GB where a long holds its offsets
+ * (fseek, ftell), else 2 GB (a 32-bit long: Windows, and 32-bit builds). */
+#define MODS_IMPORT_ZIP_BYTES ((unsigned long)(LONG_MAX < 0xFFFFFFFFL ? LONG_MAX : 0xFFFFFFFFL))
 
 typedef struct ModsImport ModsImport;
 typedef struct {
@@ -51,12 +58,17 @@ ModsImportMod *Mods_ImportMod(ModsImport *import, int index);
 int Mods_ImportInstall(ModsImport *import, const char *mods, char *why, size_t why_size);
 /* The bytes its mods take unpacked (what Mods_ImportInstall writes). */
 unsigned long long Mods_ImportBytes(const ModsImport *import);
-/* For Mods_ImportInstall on a thread of its own (the HD pack's download,
- * hd_pack.h): it adds each file's size to *done as it is written, and a
- * nonzero *cancel stops it before the next file (0, "Cancelled.", the mods
- * folder as it was). Both are read and written with atomic operations;
+/* For Mods_ImportInstall on a thread of its own (the HD pack's unpacking,
+ * hd_pack.h; Import mod...'s, import_job.h): it adds the bytes it writes to
+ * *done as it writes them, and a nonzero *cancel stops it at the next chunk
+ * of a file (64 KB of what it unpacks), even in the middle of a big one (0,
+ * "Cancelled.", the mods folder as it was). Both are read and written with atomic operations;
  * NULL for neither. */
 void Mods_ImportWatch(ModsImport *import, unsigned *done, const int *cancel);
+/* `stepped` is called by Mods_ImportInstall after each chunk of a file it
+ * wrote (64 KB at most), on its thread: the tests pause or stop an
+ * unpacking in the middle of a file, at a chunk they know. */
+void Mods_ImportStepped(ModsImport *import, void (*stepped)(void));
 void Mods_ImportClose(ModsImport *import);
 /* Whether `mods`/`folder` is taken (a folder or a file is there); its
  * path in `path` either way. */
@@ -64,11 +76,57 @@ int Mods_ImportTaken(const char *mods, const char *folder, char *path, size_t si
 /* Whether `directory` holds a mod (a mod.json), with its id in `id`: the
  * manifest's, else the folder's name, as the loader takes it. */
 int Mods_ImportFolderId(const char *directory, char *id, size_t size);
+/* Whether `directory`'s mod.json makes a code mod (as ModsImportMod.code and
+ * the loader tell it), read as cheaply: 1, else 0 (not, or no mod.json).
+ * The manifest's name, else its id, else the folder's name, in `name`. */
+int Mods_ImportFolderCode(const char *directory, char *name, size_t size);
+/* Whether `path` is a link that stat would follow: a symbolic link (lstat),
+ * or on Windows any reparse point, a junction too (Memories_IsLink). */
+int Mods_ImportIsLink(const char *path);
 /* Removes what an import cut short left in the mods folder (".import-*"
- * folders and ".incoming*.zip" files). */
+ * folders and ".incoming*.zip" files). An old mod it had moved aside for a
+ * new one that never got in (the process ended between the two renames) goes
+ * back to its place first, when neither its place nor the new mod's is taken. */
 void Mods_ImportCleanup(const char *mods);
 /* Removes a folder and everything in it, never following a link (on
  * Windows, where only the tests run it, a junction is followed). 0 when it
  * is gone. */
 int Mods_ImportRemoveTree(const char *path);
+/* Removes the mod folder `directory` (a mod's Mods_Directory) of `mods`,
+ * the Android Mods panel's Remove. It must be a folder of its own right in
+ * `mods`: <mods>/<name> with one plain name (no separator, no ":", no
+ * leading "."), a real folder and not a link; anything else is refused and
+ * nothing is touched. The folder is renamed to ".import-removing-<name>"
+ * (hidden, which the mod scan skips) and then deleted; what that leaves
+ * after a failure or an interruption is swept by Mods_ImportCleanup, as the
+ * panel's opening does. 0 when it is gone (it was already), else -1 with the
+ * reason in `why`. Links are told by lstat where there is one; on Windows
+ * (which has none here, and where nothing but the tests runs this: the
+ * button exists only on Android) stat follows a junction. */
+int Mods_ImportRemoveInstalled(const char *mods, const char *directory, char *why, size_t why_size);
+/* --- Modpacks (the Mods window's Modpack tab) --- */
+/* Unpacks the entry `name` of the .zip to the file `path`: 1, 0 when the
+ * .zip has no such file, -1 with why (larger than `max` bytes when `max` is
+ * not 0; "Cancelled." when Mods_ImportWatch's *cancel is set, checked before
+ * and in every chunk). Progress goes to Mods_ImportWatch's *done. */
+#define MODS_MODPACK_JSON_MAX (64ul << 20) /* modpack.json: a list of every file and its SHA-256 */
+/* The name of the .zip's `index`th file (folders left out, in the order the
+ * reader keeps them, every name checked as above), or NULL past
+ * the last: what a replay's .yfmreplay holds (src/pc/debug/replay_file.c). */
+const char *Mods_ImportFile(const ModsImport *import, int index);
+int Mods_ImportExtract(ModsImport *import, const char *name, const char *path, unsigned long max, char *why,
+                       size_t why_size);
+/* A .zip written entry by entry (deflated, UTF-8 names): Create, Add..., then
+ * Finish (1; 0 with why, and the file removed), which frees it either way.
+ * Abandon makes the Finish to come remove it. Progress: *done grows by the
+ * bytes each Add reads (atomically, for another thread's bar), and a nonzero
+ * *cancel stops the Add under way ("Export stopped.", the .zip abandoned);
+ * either may be NULL. */
+typedef struct ModsZipOut ModsZipOut;
+ModsZipOut *Mods_ZipCreate(const char *path, char *why, size_t why_size);
+void Mods_ZipAbandon(ModsZipOut *zip);
+void Mods_ZipProgress(ModsZipOut *zip, long long *done, const int *cancel);
+int Mods_ZipAddFile(ModsZipOut *zip, const char *name, const char *source, char *why, size_t why_size);
+int Mods_ZipAddData(ModsZipOut *zip, const char *name, const void *data, size_t size, char *why, size_t why_size);
+int Mods_ZipFinish(ModsZipOut *zip, char *why, size_t why_size);
 #endif
