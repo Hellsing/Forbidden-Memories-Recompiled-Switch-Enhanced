@@ -7,14 +7,18 @@
     "bin/llvm-config",
     "bin/lld",
     "bin/ld.lld",
+    "bin/clang*",
     "include/llvm/*",
     "include/llvm-c/*",
-    "lib/libLLVM*"
+    "lib/libLLVM*",
+    "lib/clang/*"
   ],
   "unpacked": [
     "bin/llvm-config",
     "bin/ld.lld",
+    "bin/clang",
     "include/llvm/Config/llvm-config.h",
-    "lib/libLLVMCore.a"
+    "lib/libLLVMCore.a",
+    "lib/clang/21/include/stddef.h"
   ]
 }
