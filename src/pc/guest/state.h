@@ -159,6 +159,8 @@ int Memories_LastStateSlot(void);
 void Spu_State(MemoriesState *state);
 void LibSpu_State(MemoriesState *state);
 void LibDs_State(MemoriesState *state);
+/* 1 while a movie's stream runs (the opening's MOVIE.STR, the only one): a replay's checkpoints are not taken then. */
+int LibDs_MovieStreaming(void);
 void LibEtc_State(MemoriesState *state);
 /* The rest of the VSync(0) a loaded state resumes in; its return value. */
 int LibEtc_StateResumed(void);

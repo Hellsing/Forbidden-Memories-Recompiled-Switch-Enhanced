@@ -693,6 +693,100 @@ mod's `replay_data: false`, `changed`), which the play says and the notice gives
 Not on Android yet: there are no menu items, and the phone's mixer stays
 on its own thread.
 
+## Jumping in a replay
+
+Part 3 of #523 lets a player jump to another moment of a replay they are playing. The way is **checkpoints**: while a player's
+replay plays, the game keeps its own whole state in memory every few seconds of game time, and a jump loads the nearest one
+before the target and runs on to it. This section is the checkpoint part, which has landed with no jump yet (the knob is off by
+default, so a player sees no change). The jump itself, the files a jump must put back and its verification are added to this
+section as they come.
+
+**What is taken, and when** (`src/pc/debug/replay_seek.c`, called from `Recorder_Point`):
+
+- A checkpoint is `Memories_StateSaveToMemory` (state.h): the state a save would write, into memory, with no file, no "state saved"
+  line and no ask of a tower mod, since nothing the viewer does can reach it (no hotkey loads one). It is cut into 4 KiB pages per
+  chunk and a page equal to the one of the checkpoint before is kept once (state_pages.h): after ten seconds 97 to 99 % of the pages
+  of a map or a duel are unchanged.
+- Only while a **player's** replay plays (`player_play && playing`): not while recording, not in a plain `recording.txt` play (agents'
+  `MEMORIES_PLAY` of a recording.txt), not after the play ended or was stopped by a host action. It is the last thing a point does,
+  after the hash check, the `A` and `P` lines and the end test, so a state that resumes in its VSync's caller never runs a
+  point's lines twice.
+- Every `MEMORIES_REPLAY_CHECKPOINT_EVERY` VBlanks (default **0, off**; the seek's change turns it on). The first is taken at the
+  first point that can take one. A point that cannot (below) does not count: the next one is due again.
+- **Not** taken:
+  - while the STR movie streams (`LibDs_MovieStreaming`, libds's `st_active`): a state saved during the opening movie did not resume
+    pixel for pixel (agent-control.md);
+  - while the deck slot list is up (`DeckMenu_HoldsPads`): a host screen whose state is only partly in a state; nor while an `A`
+    line has asked for it and it has not opened yet (`DeckMenu_Pending`): a state does not keep the request, so the list of a
+    play put back there would never open;
+  - after the save has failed three times in a row (a build with no state, such as macOS arm64 without the translated
+    backend, or memory that does not come back): each one is left out with a line, then one more line, and no more are
+    tried that play;
+  - when this VSync was called from native code (`Memories_StateSaveToMemory` is -2);
+  - in a play from boot, until the game's mode byte (`D_8009B26C`) is not 0, which it is not until the logos and the movie are over
+    (about frame 600). A play from a start state has no logos to wait out.
+- A play that has **parted** from its recording keeps taking them: a checkpoint is this play's state, matching the file or not.
+
+**What a checkpoint holds** besides the pages of the state. What a seek will put back, captured then, so that nothing is read from
+a later moment:
+
+- the point: its VBlank (counted from the play's start), its frame (the recording's own numbering) and the presented-frame count of
+  the process (a state does not carry it), and the mode byte;
+- the I lines' cursor (`script_at`) and the bits the last VBlank was given (`played`, `played_fixed`);
+- the A and P lines' cursor (`action_at`) and the settings the replay lays over the viewer's (`Settings_Overridden` ones, with their
+  value: about fifteen);
+- the out-of-step check: the second read cursor on recording.txt (its `ftell`, the lines read), the next `H` line it expects, the last
+  line it passed and whether they were in order, the lines it told about, the count of frames checked and skipped, and whether it was
+  on and whether the play had parted, and where;
+- the tests' knobs: which `MEMORIES_REPLAY_SET_AT`, `HOLD_AT` and `SAVE_AT` entries had fired;
+- the safe point the recorder last passed.
+
+Not held yet: the progress and mod-data files a play writes (a seek before a save must put them back: the jump's change).
+
+**The budget.** `MEMORIES_REPLAY_CHECKPOINT_MB` counts the unique bytes of the pages (`StatePages_UniqueBytes`), not the images: 128 MiB
+where a pointer is 32 bits (the same address space holds the picture's buffers), 256 MiB on a 64-bit desktop, 64 MiB on Android.
+When a checkpoint goes over it, the older half is thinned, every second checkpoint of it, oldest first, until it holds, as one pass
+at a time (each pass is the older half of what is left). The first checkpoint is never dropped, nor the newest: a budget under one
+state leaves those two and a line in the log. A checkpoint the store cannot take for want of memory thins the same way, to half
+what it holds, and is tried once more; then it is left out, with a line in the log, and the next one is due `every` VBlanks on. It
+never crashes. The rule is a pure function (`ReplaySeek_Thin`), driven with made-up sizes by `pc_replay_seek_unit`.
+
+Everything the store allocates is allocated in `replay_seek.c`, which is a **host-heap unit** on arm64 (`HOST_HEAP_UNITS`,
+`tools/pc/build_arm64.py`): there every block a `src/pc` unit mallocs is in every save state, and a load that went back to a
+checkpoint would have rolled the list of checkpoints back with it. The recorder keeps pointers to its blocks in statics only. None of
+this is lent to a mod (`NOT_LENT_TO_MODS`).
+
+**Seeing it.** One line when the play stops, only when the checkpoints are on: `replay: checkpoints: N kept of T taken (K thinned, L left
+out), the first at VBlank A and the newest at VBlank B, U MiB unique of M MiB, every E VBlanks; on the game's thread X ms median, Y ms
+longest`. `MEMORIES_TRACE=state` adds one line for each (`replay checkpoint N: VBlank I frame F mode M, ...`). The control channel's
+`checkpoints` says how many are kept, their bytes and the newest one's frame (agent-control.md). When the play stops (its end, a
+host action that ended it, a restart of the game, its exit) they are freed, with the buffer they were serialized in. A play that starts again starts a new
+store. (The jump will keep them at a windowed end, where the replay is over and the game waits, so that a jump back finds them.)
+
+**Why a play with checkpoints and no seek must not change.** The serializer holds the SPU and tells every mod its `SAVE/BEFORE` event: a mod
+whose handler changes its own state would change the play. The control is `MEMORIES_REPLAY_CHECKPOINT_EVERY=60` and no seek:
+`all as recorded`, on a replay from boot to a duel, one from here with a save at the shop, and one recorded from boot with each code
+mod of `tests/pc/replays/mod-*` on. (Those fixtures are not played themselves: they were recorded from a script, and hold a
+`C 1 1 jump duel ...` line, which a player's replay never has and is refused for.) `tests/pc/replay_seek_test.py`
+(CTest `pc_replay_seek`) is that gate and the budget's; `pc_replay_seek_unit` is the thinning's and the failure path's.
+
+**Measured** (2026-12-02, i7-8700K, the i686 Windows game, headless, below-normal priority; a player's replay from boot of 19,499
+frames, which is 5.4 minutes of game time, the campaign's opening and its first duel played on the ritual pads):
+
+| | |
+|---|---|
+| a checkpoint on the game's thread, in a duel (214 taken) | median 3.28 ms, longest 9.98 ms |
+| ...on the map (29 taken, a play from here) | median 3.30 ms, longest 4.05 ms |
+| ...in the campaign's scenes (79 and 88 taken, two plays) | median 3.31 and 3.36 ms, longest 10.36 and 7.01 ms |
+| ...of which the serializer | about 1.3 ms; the rest is cutting the image into pages |
+| every 600 VBlanks (10 s): 30 kept | 24.9 MiB unique after the five minutes |
+| every 60 VBlanks (1 s): 294 kept | 74.6 MiB unique, about 0.23 MiB a checkpoint after the first, 8 MiB |
+| the game's private bytes at the end of that play (frame 19,200), every 60 | 148 MiB (its peak is the same) |
+| a play from here of 8,410 frames, every 60: 140 kept | 42.2 MiB unique; at 16 MiB the older half is thinned, 88 dropped, 52 kept |
+
+The first checkpoint of a play from boot is at frame 823 (the mode byte is 0 until then), and never in the movie. Checkpoints cost
+about 0.3 % of the game's time at one a second, and 0.03 % at one every ten.
+
 ## Which kind to share
 
 A start state holds the game's 2 MiB of RAM, which is the disc's code and

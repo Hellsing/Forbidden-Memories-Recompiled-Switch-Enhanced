@@ -64,6 +64,8 @@ static void commands(void)
     CHECK(parse("loadmem x", &c) == -1 && parse("loadmem -1", &c) == -1 && parse("savemem 1 2", &c) == -1);
     CHECK(parse("savemem 4294967297", &c) == -1 && parse("savemem 1.5", &c) == -1);
     CHECK(parse("savemem 0x2", &c) == 0 && c.count == 2); /* decimal numbers may be given as 0x too */
+    CHECK(parse("checkpoints", &c) == 0 && c.kind == CONTROL_CHECKPOINTS && parse("checkpoints\r", &c) == 0);
+    CHECK(parse("checkpoints 1", &c) == -1 && strstr(error, "usage: checkpoints"));
     CHECK(parse("record D:/a b/r.yfmreplay", &c) == 0 && c.kind == CONTROL_RECORD && !strcmp(c.path, "D:/a b/r.yfmreplay"));
     CHECK(parse("record stop", &c) == 0 && c.kind == CONTROL_RECORD && !c.path);
     CHECK(parse("record", &c) == -1 && strstr(error, "usage: record"));

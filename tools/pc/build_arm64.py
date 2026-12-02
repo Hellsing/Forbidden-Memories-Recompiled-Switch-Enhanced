@@ -65,6 +65,11 @@ HOST_HEAP_UNITS = {
     # state itself.
     "src/pc/guest/state_io.c",
     "src/pc/guest/state_pages.c",
+    # The checkpoints of a replay in play: their store, their records and the
+    # lists of them. A load that goes back to one must not roll the list of
+    # checkpoints back with it, which a block of the guest heap would be.
+    # The recorder keeps pointers to these blocks in statics only.
+    "src/pc/debug/replay_seek.c",
 }
 
 

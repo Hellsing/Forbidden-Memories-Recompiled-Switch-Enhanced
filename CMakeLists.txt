@@ -216,6 +216,11 @@ if(BUILD_TESTING)
     add_executable(memories_state_remap_test tests/pc/state_remap_test.c src/pc/guest/state_remap.c)
     add_executable(memories_state_io_test tests/pc/state_io_test.c src/pc/guest/state_io.c)
     add_executable(memories_state_pages_test tests/pc/state_pages_test.c src/pc/guest/state_pages.c)
+    # A replay's checkpoints in play: the budget, the thinning and the way out of a store that runs out of memory.
+    # (clock_gettime is in winpthreads under MinGW.)
+    find_package(Threads REQUIRED)
+    add_executable(memories_replay_seek_test tests/pc/replay_seek_test.c src/pc/debug/replay_seek.c src/pc/guest/state_pages.c)
+    target_link_libraries(memories_replay_seek_test PRIVATE Threads::Threads)
     add_executable(memories_translated_state_symbols_test tests/pc/translated_state_symbols_test.c
                    src/pc/guest/translated_state_symbols.c)
     add_executable(memories_control_protocol_test tests/pc/control_protocol_test.c src/pc/debug/control_protocol.c)
@@ -229,7 +234,7 @@ if(BUILD_TESTING)
         target_link_libraries(memories_symbols_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
     foreach(target memories_deck_shop_test memories_entry_layout_test memories_state_remap_test
-            memories_state_io_test memories_state_pages_test memories_control_protocol_test memories_control_net_test memories_symbols_test
+            memories_state_io_test memories_state_pages_test memories_replay_seek_test memories_control_protocol_test memories_control_net_test memories_symbols_test
             memories_translated_state_symbols_test memories_dead_stack_test)
         target_include_directories(${target} PRIVATE src)
         if(NOT MSVC)
@@ -245,6 +250,7 @@ if(BUILD_TESTING)
     add_test(NAME pc_state_remap COMMAND memories_state_remap_test)
     add_test(NAME pc_state_io COMMAND memories_state_io_test)
     add_test(NAME pc_state_pages COMMAND memories_state_pages_test)
+    add_test(NAME pc_replay_seek_unit COMMAND memories_replay_seek_test)
     # Save states across translated builds: carried right or refused.
     add_test(NAME pc_translated_state_symbols COMMAND memories_translated_state_symbols_test)
     add_test(NAME pc_control_protocol COMMAND memories_control_protocol_test)
@@ -1477,6 +1483,12 @@ if(Python3_Interpreter_FOUND)
             COMMAND "${Python3_EXECUTABLE}" tests/pc/player_replay_test.py
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
         set_tests_properties(pc_player_replay PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800)
+        # The checkpoints a player's replay takes in play (notes/replays.md, "Jumping in a replay"), with no seek:
+        # the control, the budget and the control channel's `checkpoints`. Needs the game and MEMORIES_DISC.
+        add_test(NAME pc_replay_seek
+            COMMAND "${Python3_EXECUTABLE}" tests/pc/replay_seek_test.py
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        set_tests_properties(pc_replay_seek PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 3600)
         # A control client is answered while the game is paused: info, step 0, peek
         # and quit; the rest waits (notes/agent-control.md). Needs the game and
         # MEMORIES_DISC; skipped without them, as on CI.
