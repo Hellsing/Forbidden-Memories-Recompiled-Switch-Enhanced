@@ -106,9 +106,9 @@ jobs:
             # The package's post-install sync has answered 403 from
             # pkg.devkitpro.org on a runner; keep the unpacked pacman and retry.
             sudo "$RUNNER_TEMP/install-devkitpro-pacman" || sudo dpkg --configure -a || true
-            # Cloudflare on that host rejects a generic User-Agent, so fetch
-            # the databases with the one the apt repository accepts.
-            sudo sed -i 's|^\[options\]|[options]\nXferCommand = /usr/bin/curl -L -f -A dkp-apt -o %o %u|' \
+            # Cloudflare on that host rejects a generic User-Agent; devkitPro
+            # recommends wget with dkp-pacman (curl is patchy there).
+            sudo sed -i 's|^\[options\]|[options]\nXferCommand = /usr/bin/wget -U "dkp-pacman" --passive-ftp -c -O %o %u|' \
               /opt/devkitpro/pacman/etc/pacman.conf
             for attempt in 1 2 3 4 5 6 7 8; do
               if sudo /opt/devkitpro/pacman/bin/pacman -Sy --noconfirm; then break; fi
