@@ -1595,7 +1595,7 @@ static void folder_access_case(void)
 }
 /* The pad drives the panel (panel.h, ModsWindow_Pad) at the size and unit a
  * Switch's handheld screen gives it (compact: two pages). It starts on the
- * mod list; Cross opens the mod's page, R1 steps its sections, Right changes
+ * mod list; Cross opens the mod's page, R1 steps its sections, Left changes
  * the setting, the footer's Apply stages and then applies it, and Circle
  * backs out to the list and then closes. R3 (the bar) is not the panel's, and
  * the footer says what the pad's buttons do until a pointer drives it again.

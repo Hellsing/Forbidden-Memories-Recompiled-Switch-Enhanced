@@ -123,8 +123,14 @@ jobs:
         run: |
           # The native port's own tests, which no workflow else runs on this
           # fork (upstream's are disabled). Before the Switch build, so a
-          # failure names the tests rather than the cross build.
-          sudo apt-get install -y --no-install-recommends cmake libpng-dev
+          # failure names the tests rather than the cross build. The game's own
+          # units and the mod loader build 32-bit (gcc -m32) and the mod
+          # lifecycle test links a 32-bit -lpng for the pictures a mod reads;
+          # the disabled pc-build.yml installed the same for them.
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake libpng-dev libpng-dev:i386 \
+            zlib1g-dev:i386 gcc-multilib lld
           cmake -S . -B tmp/pc/cmake-test -DBUILD_TESTING=ON
           cmake --build tmp/pc/cmake-test -j 4
           ctest --test-dir tmp/pc/cmake-test --output-on-failure
