@@ -194,8 +194,8 @@ static int add(unsigned index, uint8_t seed, size_t size)
     return result;
 }
 
-/* Every kept checkpoint under VBlank `below` comes back whole: added as add(60 * i, i + 1, size). The refcounts of
- * the pages they share survived what was dropped. */
+/* Every kept checkpoint under VBlank `below` comes back whole: added as add(60 * i, i + 1, size). What was dropped
+ * and the failed add released only their own pages. */
 static void kept_whole(unsigned below, size_t size)
 {
     size_t i;
@@ -303,6 +303,15 @@ static void the_store(void)
     assert(taken == 7 && skipped == 0 && thinned > 0 && ReplaySeek_Count() == taken - thinned);
     assert(ReplaySeek_At(0)->info.index == 0 && ReplaySeek_At(ReplaySeek_Count() - 1)->info.index == 360);
     kept_whole(360, 100000);
+    {
+        /* And the one the retry kept. */
+        Builder expected = make(100000, 70);
+        uint8_t *out = malloc(expected.used + 8);
+        assert(out && StatePages_Assemble(ReplaySeek_At(ReplaySeek_Count() - 1)->image, out, expected.used) == expected.used);
+        assert(!memcmp(out, expected.data, expected.used));
+        free(out);
+        free(expected.data);
+    }
     ReplaySeek_Free();
     assert(live == 0);   /* the allocator saw every block go */
     StatePages_SetAllocator(NULL, NULL);

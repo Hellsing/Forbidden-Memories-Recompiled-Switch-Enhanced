@@ -136,8 +136,8 @@ static void store_drop(void *context, size_t slot)
     list[slot].image = NULL;
 }
 
-/* Thin the kept checkpoints to `limit` unique bytes, and close the gaps in the list. 0 when it could not even make
- * the flags. */
+/* Thin the kept checkpoints to `limit` unique bytes, and close the gaps in the list. How many were dropped: 0 when
+ * fewer than three are kept (the first and the newest stay) or the list was never grown. */
 static size_t thin_store(size_t limit)
 {
     static const ReplaySeekThinOps ops = {store_unique, store_drop};

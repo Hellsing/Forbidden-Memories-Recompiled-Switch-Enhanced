@@ -233,8 +233,10 @@ def the_deck_slot_list(work: Path) -> None:
     after = [frame for frame in frames if frame > asked]
     assert before and after, f"no checkpoint around frame {asked}: {frames[:4]} ... {frames[-4:]}"
     # Every point but the list's takes one: the gap is the request and the list (answered with five presses, 30 frames apart).
-    assert after[0] - before[-1] > 60, f"checkpoints were taken while the list was up: {before[-3:]} {after[:3]}"
-    assert all(b - a <= 10 for a, b in zip(before, before[1:])), f"points before the list were skipped: {before[-8:]}"
+    assert after[0] - asked > 60, f"checkpoints were taken while the list was up: {before[-3:]} {after[:3]}"
+    assert asked - before[-1] <= 10 and all(b - a <= 10 for a, b in zip(before, before[1:])), \
+        f"points before the list were skipped: {before[-8:]}, the request at {asked}"
+    assert result.left_out == 0, result.summary
     print(f"replay_seek_test: at every point, none from the deck slot list's request (frame {asked}) to frame {after[0]}, "
           f"{result.taken} taken, as recorded")
 
@@ -300,7 +302,7 @@ def main() -> int:
             assert sorted(played["mods"].split()) == wanted, f"{fixture.name}: the play ran with {played['mods']}, not {wanted}"
             options = {key: value for key, value in mod_settings(fixture).items() if key.count(".") > 1}
             for key, value in options.items():
-                assert f"{key}={value}" in played["mod-settings"].split(), f"{fixture.name}: {key} did not reach the play: {played}"
+                assert f"{key}={value}" in played.get("mod-settings", "").split(), f"{fixture.name}: {key} did not reach the play: {played}"
     except BaseException:
         print(f"replay_seek_test: kept {work}")
         raise
