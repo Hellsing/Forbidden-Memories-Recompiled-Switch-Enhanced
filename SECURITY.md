@@ -1,0 +1,51 @@
+# Security Policy
+
+## Supported versions
+
+Only the latest published `vX.Y.Z-switch.N` release is supported. Fixes go into
+the next `N`; published releases and tags are never rewritten.
+
+## Reporting a vulnerability
+
+Use this repository's **private security advisory** form
+(`Security` → `Advisories` → `Report a vulnerability`). Do not open a public
+issue for a vulnerability.
+
+Please include:
+
+- affected release or commit;
+- console firmware, Atmosphère version and install method;
+- a minimal reproduction;
+- impact: crash, memory corruption, save loss, code execution, or data exposure;
+- any suggested fix.
+
+Do not attach retail disc data, BIOS files, encryption keys, personal saves, or
+secrets. Redact tokens and paths before sharing logs.
+
+## Scope
+
+In scope:
+
+- the `.nro`, its Switch platform layer, memory layout, save/save-state handling;
+- build and release workflows in this repository;
+- the bundled mods and their manifest handling;
+- anything that could execute untrusted code or expose user data.
+
+Out of scope:
+
+- the upstream PC/macOS/Android ports (report upstream);
+- Konami's game, assets, or emulator behavior;
+- piracy, ROM distribution, or modified-console setup guides;
+- physical console compromise unrelated to this homebrew.
+
+## Handling secrets
+
+`SYNC_TOKEN` is a fine-grained GitHub token stored only as a repository secret.
+If it is exposed: revoke it, rotate it, audit recent workflow runs, and open a
+private advisory. Never paste a token into an issue, log, commit, or chat.
+
+## Response
+
+This is a volunteer project. Reports are acknowledged as soon as practical, and
+a fix is released as the next `-switch.N` patch when confirmed. There is no bug
+bounty.

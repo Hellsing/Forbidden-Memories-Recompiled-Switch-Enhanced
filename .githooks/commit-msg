@@ -1,0 +1,31 @@
+#!/bin/sh
+# Conventional Commits for human commits. Merge/revert/fixup/squash are exempt.
+set -u
+
+message_file="${1:-}"
+[ -n "$message_file" ] || exit 0
+[ -f "$message_file" ] || exit 0
+
+subject=$(sed -n '1p' "$message_file" | tr -d '\r')
+[ -n "$subject" ] || exit 0
+
+case "$subject" in
+    "Merge "*|"Revert "*|"fixup! "*|"squash! "*|"amend! "*)
+        exit 0
+        ;;
+esac
+
+if printf '%s\n' "$subject" | grep -Eq '^(feat|fix|refactor|docs|test|chore|perf|ci|build|revert)(\([a-z0-9._/-]+\))?!?: .+'; then
+    exit 0
+fi
+
+echo "" >&2
+echo "Commit message does not follow Conventional Commits:" >&2
+echo "  $subject" >&2
+echo "" >&2
+echo "Use: <type>(<scope>): <imperative summary>" >&2
+echo "Types: feat fix refactor docs test chore perf ci build revert" >&2
+echo "Example: fix(switch): keep the menu bar out of the guest button mask" >&2
+echo "" >&2
+echo "Merge commits and upstream-generated messages are exempt." >&2
+exit 1

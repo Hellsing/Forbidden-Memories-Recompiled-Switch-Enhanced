@@ -1,0 +1,27 @@
+#!/bin/sh
+# Fast staged-file guard. Full checks run in CI and via tools/agent/verify.py.
+set -u
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+cd "$root" || exit 0
+
+PY=""
+if command -v python3 >/dev/null 2>&1; then
+    PY=python3
+elif command -v python >/dev/null 2>&1; then
+    PY=python
+fi
+
+if [ -z "$PY" ]; then
+    echo "pre-commit: python not found; skipping repository rule check." >&2
+    exit 0
+fi
+
+if ! "$PY" tools/agent/rules_check.py --staged --quiet; then
+    echo "" >&2
+    echo "Commit blocked by the repository rules." >&2
+    echo "Fix the staged files, or run: $PY tools/agent/rules_check.py --staged" >&2
+    exit 1
+fi
+
+exit 0
