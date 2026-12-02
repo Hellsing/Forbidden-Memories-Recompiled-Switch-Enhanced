@@ -289,8 +289,8 @@ def stale_markers(work: Path) -> None:
     user = work / "stale-user"
     (user / "replays").mkdir(parents=True)
     wanted = work / "stale.yfmreplay"
-    (user / "replays/next-record.txt").write_text(f"{wanted}\n")
-    (user / "replays/next.txt").write_text(f"1\n{work / 'not-played.yfmreplay'}\n")
+    (user / "replays/next-record.txt").write_text(f"{wanted}\n", encoding="utf-8")
+    (user / "replays/next.txt").write_text(f"1\n{work / 'not-played.yfmreplay'}\n", encoding="utf-8")
     log = work / "stale.log"
     text = run_game(environment(user, MEMORIES_DUMP_FRAME="120", MEMORIES_DUMP_PATH=str(work / "stale.ppm")), log)
     assert text.count("is a leftover") == 2, f"the leftovers were not dropped and said so; see {log}"
@@ -714,7 +714,7 @@ def refuse_damaged_state(work: Path, file: Path) -> None:
     assert "start state could not be loaded" in text, f"not refused; see {work / 'damaged.log'}"
     # The play that did not start gives the settings it had laid over the viewer's back.
     assert "the replay is over: the player's own game settings are back (16)" in text, "a refused start kept them"
-    assert not any(line.startswith("H ") for line in played.read_text().splitlines()), "it played anyway"
+    assert not any(line.startswith("H ") for line in played.read_text(encoding="utf-8").splitlines()), "it played anyway"
     # A check that never ran says so, and does not claim "0 frames checked: all as recorded".
     assert "all as recorded" not in text and "the frame hashes were not compared: no frame of the replay was played" in text, \
         "a play that never began reported on its check"
@@ -1112,7 +1112,7 @@ def mods_follow_the_replay(work: Path, fixtures: Path) -> Path:
     # What hashing the mods cost is said on the line that begins the recording (about 0.2 ms here; no limit is tested:
     # a loaded machine would make it flaky, and notes/replays.md has the measure).
     log = (work / "mods-boot" / "game.log").read_text(encoding="utf-8", errors="replace")
-    began = re.search(r"record: recording to \S+ from boot \(the mods hashed in ([0-9.]+) ms(?:, their data copied in [0-9.]+ ms)?\)", log)
+    began = re.search(r"record: recording to .+? from boot \(the mods hashed in ([0-9.]+) ms(?:, their data copied in [0-9.]+ ms)?\)", log)
     assert began and float(began.group(1)) >= 0.0, "the line that begins the recording does not say how long the mods took"
     print(f"player_replay_test: the recording began with its mods hashed in {began.group(1)} ms")
 
@@ -1299,7 +1299,7 @@ def mods_from_a_state(work: Path, fixtures: Path) -> None:
     assert re.search(r"audio-replace=[0-9a-f]{8}/look/1\.0", recorded["mod-set"]), recorded
     assert "mod.yamyi-mods.drop_rows=7" in recorded["mod-settings"].split(), recorded
     log = (work / "mods-state" / "game.log").read_text(encoding="utf-8", errors="replace")
-    began = re.search(r"record: recording to \S+ from a state taken at VBlank \d+ \(the mods hashed in ([0-9.]+) ms(?:, their data copied in [0-9.]+ ms)?\)", log)
+    began = re.search(r"record: recording to .+? from a state taken at VBlank \d+ \(the mods hashed in ([0-9.]+) ms(?:, their data copied in [0-9.]+ ms)?\)", log)
     assert began and float(began.group(1)) >= 0.0, "the line that begins the recording does not say how long the mods took"
     viewer = work / "mods-state-viewer"
     install(viewer, fixtures, "example-cards", "audio-replace")
@@ -1366,7 +1366,7 @@ def a_play_that_stops_keeps_the_replays_mods(work: Path, file: Path) -> None:
         stopped = log_path.read_text(encoding="utf-8", errors="replace")
         assert "the player's own game settings are back" in stopped, stopped[-600:]
         assert "the replay's mods stay on until the game restarts" in stopped, "the stop does not say the mods stay"
-        assert re.search(r"saves go to \S*\.playing\S*progress and mod data to \S*\.playing", stopped), \
+        assert re.search(r"saves go to .*?\.playing.*?progress and mod data to .*?\.playing[^,]*, never the player's own", stopped), \
             "after the stop the saves and the mod data are not the replay's own copy"
         assert "Anything saved now goes to the replay's own copy and is lost" in stopped, "the notice does not say saves are not kept"
         assert "stay that way until then" in stopped, "the notice does not say the mods stay"
@@ -1481,7 +1481,7 @@ def mod_data_is_in_the_replay(work: Path) -> Path:
     assert {n for n in names if n.startswith("mod-data/")} == {"mod-data/yamyi-mods/card_name_color.ini"}, sorted(names)
     assert header["mod_data"] == {"yamyi-mods": data.split("=", 1)[1]}, header
     log = (work / "data-boot" / "game.log").read_text(encoding="utf-8", errors="replace")
-    began = re.search(r"record: recording to \S+ from boot \(the mods hashed in [0-9.]+ ms, their data copied in ([0-9.]+) ms\)", log)
+    began = re.search(r"record: recording to .+? from boot \(the mods hashed in [0-9.]+ ms, their data copied in ([0-9.]+) ms\)", log)
     assert began, "the line that begins the recording does not say how long the data took"
     assert "the data of yamyi-mods is in the replay: 1 files" in log, log[-800:]
     print(f"player_replay_test: from boot the replay carries the mod's ini ({len(red)} bytes copied in {began.group(1)} ms)")
@@ -1615,7 +1615,7 @@ def mod_data_stays_the_replays_after_a_stop(work: Path, file: Path) -> None:
             pass
         game.step(60)
         stopped = log_path.read_text(encoding="utf-8", errors="replace")
-        assert re.search(r"mod data to \S*\.playing", stopped), "after the stop the mod data is not the replay's own copy"
+        assert re.search(r"mod data to .*?\.playing[^,]*, never the player's own", stopped), "after the stop the mod data is not the replay's own copy"
         assert not (viewer / "mod-data").exists()
         # Past the stop, the mod reads for the first time: its ini is not there (the replay's is taken away), so it writes its
         # default file, and where that goes says which folder it read.
