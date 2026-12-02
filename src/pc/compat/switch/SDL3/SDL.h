@@ -99,6 +99,7 @@
 #define SDL_SetWindowFullscreen Shim_SetWindowFullscreen
 #define SDL_SetWindowFullscreenMode Shim_SetWindowFullscreenMode
 #define SDL_SetWindowIcon Shim_SetWindowIcon
+#define SDL_SetWindowRelativeMouseMode Shim_SetWindowRelativeMouseMode
 #define SDL_RaiseWindow Shim_RaiseWindow
 #define SDL_GetWindowSafeArea Shim_GetWindowSafeArea
 #define SDL_GetWindowProperties Shim_GetWindowProperties
@@ -240,6 +241,7 @@
 
 /* --- the rest ----------------------------------------------------------------- */
 #define SDL_SetAtomicInt SDL_AtomicSet
+#define SDL_AddAtomicInt SDL_AtomicAdd
 #define SDL_GetAtomicInt SDL_AtomicGet
 #define SDL_ShowSimpleMessageBox Shim_ShowSimpleMessageBox
 #define SDL_ShowMessageBox Shim_ShowMessageBox

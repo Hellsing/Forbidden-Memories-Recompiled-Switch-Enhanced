@@ -308,6 +308,7 @@ bool Shim_SetWindowFullscreenMode(SDL_Window *window, const Shim_DisplayMode *mo
     return 1;
 }
 bool Shim_SetWindowIcon(SDL_Window *window, SDL_Surface *icon) { (void)window; (void)icon; return 1; }
+bool Shim_SetWindowRelativeMouseMode(SDL_Window *window, bool relative) { (void)window; (void)relative; return 1; }
 bool Shim_RaiseWindow(SDL_Window *window) { (void)window; return 1; }
 
 bool Shim_GetWindowSafeArea(SDL_Window *window, SDL_Rect *rect)
