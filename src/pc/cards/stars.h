@@ -63,9 +63,10 @@ int Stars_DisplayStep(int shown);
  * or the same one twice; no retail card is either) never asks. Otherwise the
  * mods' "choice": "ask" (the disc's: the SELECT A GUARDIAN STAR box),
  * "first" (always the first, no box) or "best" (the one with the better
- * matchups against `enemy`, the `count` stars of the opponent's face-up
- * monsters; the first on a tie or with none). -1 to ask, 0 for the first
- * star, 1 for the second. */
+ * matchups against `enemy`, the `count` stars of the opponent's played
+ * monsters, face-down included, each with the star the field bar shows; the
+ * first on a tie or with none). -1 to ask, 0 for the first star, 1 for the
+ * second. */
 enum { STARS_CHOICE_ASK, STARS_CHOICE_FIRST, STARS_CHOICE_BEST };
 int Stars_ChoiceMode(void);
 int Stars_SummonChoice(int first, int second, const int *enemy, int count);

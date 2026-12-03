@@ -162,8 +162,9 @@ class GuardianStarsTab(Tab):
         choice.bind("<<ComboboxSelected>>", lambda e: self.set_choice())
         WrapLabel(self.advanced, style="Hint.TLabel",
                   text="ask: the SELECT A GUARDIAN STAR box (the disc's); first: always the first star; best: the "
-                       "star that does best against the opponent's face-up monsters. A card with one star (the "
-                       "second none, or the same) never asks.").pack(side="left", fill="x", expand=True)
+                       "star that does best against the opponent's played monsters, face-down included (each with "
+                       "the star the field bar shows). A card with one star (the second none, or the same) never "
+                       "asks.").pack(side="left", fill="x", expand=True)
         self.status = WrapLabel(self, style="Warning.TLabel")
         self.status.pack(fill="x", pady=(6, 0))
 

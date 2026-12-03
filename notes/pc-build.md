@@ -4661,7 +4661,10 @@ The opponent's **monster row** is read from `D_801A7AD8` (records
 the two object collectors read"), not its hand (`0-4`) or its spells and
 traps (`10-14`). Face-down monsters count too: the record still has the star
 the monster was given, and the choice is made against what the opponent has
-played. `Stars_PickForCard` shares that collector; it used to read the hand
+played. That is the active star `func_80023144` puts in `D_8009B344` for the
+field card bar, which shows it for a face-down opponent monster too, so the
+helper reads a star the player can already see. `Stars_PickForCard` shares
+that collector; it used to read the hand
 for `"choice": "best"`, which `v0.1.0-dev.3` fixes. The colour is written
 through `CardTextColors_Apply`'s guardian-star part and restored as the game
 restores every text colour, so no later text keeps it. `pc_stars_duel`

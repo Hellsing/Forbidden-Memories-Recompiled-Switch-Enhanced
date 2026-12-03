@@ -42,7 +42,10 @@ monsters, `10-14` the spells and traps. The helper reads the opponent's
 
 - **face-down monsters count too.** The choice is made against what the
   opponent has played, and the record still holds the star the monster was
-  given even while its card back is shown.
+  given even while its card back is shown. That star is not hidden: the
+  field card bar shows it for a face-down opponent monster (`func_80023144`
+  puts it in `D_8009B344`; `notes/modding.md`, the `stars` part: "only that
+  for an opponent's face-down monster").
 - the opponent's **hand** is not counted, even when its cards are face up;
 - the **spell and trap row** is not counted, and a non-monster record is
   skipped by its type as well;
@@ -62,10 +65,10 @@ are unchanged.
 
 - It is not a battle simulation: ATK/DEF, position, terrain, equips and
   monster effects are not part of the score, only the guardian-star matchup.
-- It uses the opponent's face-down monsters' recorded stars. That is
-  deliberate — the pick is meant to answer "what is best against what has
-  been played" — but it does use information the card back hides from the
-  player.
+- The card back hides the monster's identity and stats, not its active
+  guardian star: the field bar shows that star (`func_80023144`,
+  `D_8009B344`), and the player can read it with R2/L2 and the field cursor.
+  The helper therefore uses only information the player can see.
 - Green and red are the game's own ramps; there is no second symbol for
   colour-blind players, and an exact tie is white.
 - Nothing here changes gameplay, random numbers, saves or matching code;

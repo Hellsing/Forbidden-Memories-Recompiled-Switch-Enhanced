@@ -21,7 +21,10 @@ static void stars_of(int card_id, int *first, int *second)
  * two object collectors read"): 0-4 the hand, 5-9 the monsters, 10-14 the
  * spells and traps, so the monster row starts at DUEL_FIELD_ROW_SIZE. A
  * monster set face down still has its star in the record, and the helper
- * counts it: the choice is made against what the opponent has played. */
+ * counts it: the choice is made against what the opponent has played. The
+ * star read is the active one (DUEL_CARD_FLAG_USE_GUARDIAN_STAR_2), the same
+ * func_80023144 puts in D_8009B344 for the field bar, so it is the star the
+ * player can read there even while the card back is shown. */
 static int enemy_stars(int *enemy)
 {
     int slot, count = 0;

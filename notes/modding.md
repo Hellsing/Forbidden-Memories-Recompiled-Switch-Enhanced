@@ -2417,7 +2417,7 @@ backwards is its own entry, so a matchup may be one-sided.
 | `default_bonus` | what the disc's two cycles give instead of 500 (both signs), and what `beats` and a matchup with no `bonus` give |
 | `replace` | `true`: every pair starts at 0, the disc's cycles gone |
 | `stars` | declares a star: `id` 1 to 15, `name` (a string, or one per language: `en-us`, `en-eu`, `fr`, `de`, `it`, `es`, and `default`), `icon` (a PNG in the mod), `palette` (`game`, the default: the disc's stars' own 16 colors, as the game draws them; `own`: the PNG's, up to 15), and `beats` (stars it is strong against: +default for it, -default for them) |
-| `choice` | at a summon: `ask` (the disc's SELECT A GUARDIAN STAR box), `first` (no box: the first star), `best` (no box: the star that does better against the opponent's face-up monsters, what it gains attacking them less what they gain attacking it; the first on a tie or with none) |
+| `choice` | at a summon: `ask` (the disc's SELECT A GUARDIAN STAR box), `first` (no box: the first star), `best` (no box: the star that does better against the opponent's played monsters, face-down included, each with the star the field bar shows; what it gains attacking them less what they gain attacking it; the first on a tie or with none) |
 
 A minimal mod is one matchup; everything left out is the disc's. Where two
 mods set the same pair the later one wins. Stars 11 to 15 are neutral against

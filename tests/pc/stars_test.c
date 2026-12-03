@@ -314,7 +314,7 @@ int main(void)
         assert(Duel_CalcGuardianStarMatchup(1, 2) == 1500 && Duel_CalcGuardianStarMatchup(0, 1) == 0 &&
                Duel_CalcGuardianStarMatchup(1, 0) == 0);
         {
-            /* "best" against a face-up monster with no star: both stars
+            /* "best" against an opponent monster with no star: both stars
                score 0, so the first. */
             int enemy[1] = {0};
             JsonDocument *best = Json_Parse("{\"guardian_stars\": {\"choice\": \"best\"}}", NULL, 0);

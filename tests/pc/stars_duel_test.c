@@ -113,6 +113,16 @@ int main(void)
     occupy(5, 2, DUEL_CARD_FLAG_FACE_DOWN);
     assert(Stars_FieldScore(3) == 1000);
     assert(Stars_FieldBetter(1, 3) == 3);
+    /* "choice": "best" reads the same row: a face-down Uranus makes Saturn
+       the better star. The old reader skipped it (and read the hand). */
+    assert(Stars_PickForCard(1) == 1);
+    /* A face-down monster using its second star is scored with that star,
+       the active one the field bar shows. */
+    clear_field();
+    occupy(5, 4, DUEL_CARD_FLAG_FACE_DOWN | DUEL_CARD_FLAG_USE_GUARDIAN_STAR_2);
+    assert(Stars_FieldScore(3) == 1000);   /* Uranus, not Sun */
+    assert(Stars_FieldBetter(1, 3) == 3);
+    assert(Stars_PickForCard(1) == 1);
 
     /* A monster's chosen star is the second once the record says so. */
     clear_field();
