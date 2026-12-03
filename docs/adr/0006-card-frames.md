@@ -31,7 +31,7 @@ needs to know how a field card arrived, not just what it is.
 2. Keep the dynamic board behavior in the `.nro`, not in code shipped with a
    mod. `DuelCardRecord` gets a port-only `frame_origin` byte at the unused
    `0x19` (size stays `0x1C`), set when a fusion or ritual completes and
-   cleared when the slot changes card.
+   cleared when the card leaves the field or the slot changes card.
 3. The table's mod decides whether the dynamic colors apply, through its
    `dynamic_origins` setting. `Cards_FrameColorForOrigin` returns purple for a
    fusion origin, blue for a ritual origin, and the type's color for a direct

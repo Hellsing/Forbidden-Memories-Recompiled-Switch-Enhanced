@@ -194,7 +194,8 @@ u8 *Duel_SetupCardRecord(s32 a, s32 b) {
 #ifdef MEMORIES_PC
     /* A slot now holding another card does not keep a summon's origin; the
      * same id (a screen rebuilding a field card) keeps it, as it keeps
-     * stat_modifier above. */
+     * stat_modifier above. A card that leaves the field clears it in
+     * DuelCard_DeactivateRecord. */
     if (previous_id != v) p->frame_origin = CARD_ORIGIN_NONE;
 #endif
     p->attack =
