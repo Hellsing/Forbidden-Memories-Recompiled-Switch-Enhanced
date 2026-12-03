@@ -5613,6 +5613,32 @@ python tools/pc/build_game32.py       # fetches llvm-mingw, CMake, Ninja and the
 tmp/pc/game32/memories-pc.exe
 ```
 
+To build and run the native test tree the way CI's `core-windows` job does:
+
+```sh
+python tools/pc/check_pc_windows.py
+```
+
+It uses the same pinned llvm-mingw, Ninja and CMake, points CMake at the static
+zlib and libpng under `tmp/pc/win32-deps`, runs CTest with the **native**
+`ctest` and then the three Windows-only gates. MSVC is not a supported
+compiler: a Visual Studio cache builds 64-bit and silently skips every `-m32`
+test, so a cache configured with another generator or compiler is refused
+rather than reused (`--fresh` replaces it). `python tools/agent/verify.py
+--cmake` runs the same gate on Windows.
+
+One case needs a host tool beside the compiler: `pc_sdk_launchers` runs the
+SDK's `build-mod.sh`, whose `tar` needs `xz` to unpack the pinned `.tar.xz`.
+Git for Windows does not always ship `xz`; the GitHub runner does. Without it
+the gate excludes that one case and prints `NOT PERFORMED`, and every other
+case still runs.
+
+`test_path_layout.py` needs a UTF-8 active code page: it gives CTest a temp
+folder whose name is outside every ANSI code page, and the port opens files
+with narrow `fopen`, which goes through that page. On a host with, say, code
+page 1252 it is reported `NOT PERFORMED` rather than failed; the runner uses
+UTF-8.
+
 ### From Linux
 
 `./build-pc.sh` builds the Windows executable as well as the Linux one, so

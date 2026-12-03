@@ -63,14 +63,18 @@ int main(int argc, char **argv) {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, required=True)
+    parser.add_argument("--exclude", action="append", default=[],
+                        help="CTest -E regex for a case this host cannot evaluate (repeatable)")
     args = parser.parse_args()
     build = args.build.resolve()
     with tempfile.TemporaryDirectory(prefix="memories-paths-") as temp:
         folder = Path(temp) / NAME
         folder.mkdir()
         env = dict(os.environ, TMPDIR=str(folder), TEMP=str(folder), TMP=str(folder))
-        subprocess.run(["ctest", "--test-dir", str(build), "-C", "Release", "--output-on-failure"],
-                       env=env, check=True)
+        command = ["ctest", "--test-dir", str(build), "-C", "Release", "--output-on-failure"]
+        if args.exclude:
+            command += ["-E", "|".join(args.exclude)]
+        subprocess.run(command, env=env, check=True)
         exe = "memories_fs_test.exe" if sys.platform == "win32" else "memories_fs_test"
         copy = folder / exe
         shutil.copy2(build / exe, copy)

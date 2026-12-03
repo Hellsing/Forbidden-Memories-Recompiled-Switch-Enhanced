@@ -4,6 +4,10 @@
 Never turns an unrun phase into a pass. Writes a JSON report under
 .ecc/reports/ and prints an evidence-style summary.
 
+The native step is platform-aware: on Windows it runs the repository's own
+gate (tools/pc/check_pc_windows.py), so it configures with llvm-mingw instead
+of whatever `cmake` happens to be on PATH.
+
     python tools/agent/verify.py
     python tools/agent/verify.py --cmake
     python tools/agent/verify.py --switch-build   # macOS Apple Silicon only
@@ -111,6 +115,27 @@ def phase_diff(report: Report) -> None:
 def phase_cmake(report: Report, enabled: bool) -> None:
     if not enabled:
         report.add("native tests", "SKIP", "pass --cmake to enable")
+        return
+    if platform.system() == "Windows":
+        # The repository's own gate: pinned CMake, Ninja, llvm-mingw and the
+        # static libraries, so an MSVC `cmake` on PATH cannot be picked.
+        completed = run([sys.executable, "tools/pc/check_pc_windows.py"])
+        combined = (completed.stdout or "") + (completed.stderr or "")
+        skipped = [
+            line for line in combined.splitlines() if line.startswith("NOT PERFORMED")
+        ]
+        if completed.returncode == 0:
+            detail = "check_pc_windows exit 0"
+            if skipped:
+                detail += "; " + "; ".join(skipped)
+            report.add("native tests", "PASS", detail, tail(combined, 6))
+        else:
+            report.add(
+                "native tests",
+                "FAIL",
+                "check_pc_windows exit %d" % completed.returncode,
+                tail(combined),
+            )
         return
     if not shutil.which("cmake"):
         report.add("native tests", "SKIP", "cmake not found")

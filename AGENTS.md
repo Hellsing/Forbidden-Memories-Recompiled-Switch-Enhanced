@@ -107,7 +107,7 @@ There are four environments. They are not interchangeable.
 
 | Environment | Can do | Cannot do | Authority |
 | --- | --- | --- | --- |
-| Windows workstation (this checkout) | Docs, rules, Python tooling, static review, git work | Authoritative Switch build, console run | Analysis only |
+| Windows workstation (this checkout) | Docs, rules, Python tooling, static review, git work, and the native CTest tree with the pinned llvm-mingw (`tools/pc/check_pc_windows.py`) | Authoritative Switch build, console run | Analysis and native-test host |
 | `ubuntu-24.04` GitHub runner | Rules, portable CMake tests, and the Switch release build (pinned LLVM 21 + devkitA64) | Real console behavior | Release-build and regression authority |
 | macOS Apple Silicon (local) | The same Switch build with devkitPro | CI automation | Supported build host (ADR 0005) |
 | Switch 1 + Atmosphère | Boot, memory layout, input, rendering, saves, performance | Reproducible clean build | Acceptance authority |
@@ -124,6 +124,11 @@ python -m unittest discover -s tools/agent/tests
 cmake -S . -B tmp/pc/cmake-test -DBUILD_TESTING=ON
 cmake --build tmp/pc/cmake-test
 ctest --test-dir tmp/pc/cmake-test --output-on-failure
+
+# Native test gate on Windows: fetches the pinned llvm-mingw, CMake, Ninja and
+# static libraries into tmp/pc the first time, then configures, builds, runs
+# CTest and the Windows-only gates. MSVC is not a supported compiler.
+python tools/pc/check_pc_windows.py
 
 # Switch build (macOS Apple Silicon + devkitPro only)
 MEMORIES_VERSION=vX.Y.Z-switch.N python3 tools/pc/build.py --target switch
