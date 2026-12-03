@@ -221,6 +221,9 @@ if(BUILD_TESTING)
     find_package(Threads REQUIRED)
     add_executable(memories_replay_seek_test tests/pc/replay_seek_test.c src/pc/debug/replay_seek.c src/pc/guest/state_pages.c)
     target_link_libraries(memories_replay_seek_test PRIVATE Threads::Threads)
+    if(WIN32)
+        target_link_libraries(memories_replay_seek_test PRIVATE memories_pc_fs)   # the start state's path is UTF-8
+    endif()
     add_executable(memories_translated_state_symbols_test tests/pc/translated_state_symbols_test.c
                    src/pc/guest/translated_state_symbols.c)
     add_executable(memories_control_protocol_test tests/pc/control_protocol_test.c src/pc/debug/control_protocol.c)
@@ -1483,12 +1486,12 @@ if(Python3_Interpreter_FOUND)
             COMMAND "${Python3_EXECUTABLE}" tests/pc/player_replay_test.py
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
         set_tests_properties(pc_player_replay PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800)
-        # The checkpoints a player's replay takes in play (notes/replays.md, "Jumping in a replay"), with no seek:
-        # the control, the budget and the control channel's `checkpoints`. Needs the game and MEMORIES_DISC.
+        # The checkpoints a player's replay takes in play and the seek that uses them (notes/replays.md, "Jumping in a
+        # replay"): the control, the budget, the control channel's `checkpoints` and `seek`. Needs the game and MEMORIES_DISC.
         add_test(NAME pc_replay_seek
             COMMAND "${Python3_EXECUTABLE}" tests/pc/replay_seek_test.py
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-        set_tests_properties(pc_replay_seek PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 3600)
+        set_tests_properties(pc_replay_seek PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200)
         # A control client is answered while the game is paused: info, step 0, peek
         # and quit; the rest waits (notes/agent-control.md). Needs the game and
         # MEMORIES_DISC; skipped without them, as on CI.

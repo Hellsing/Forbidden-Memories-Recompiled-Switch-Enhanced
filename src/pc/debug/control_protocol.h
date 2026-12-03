@@ -23,6 +23,10 @@
  *     info              frame, VBlank, mode, build id
  *     checkpoints       a player's replay in play: how many checkpoints are kept (replay_seek.h), the bytes of
  *                       their pages, and the newest one's frame and VBlank
+ *     seek F            a player's replay in play jumps to frame F (decimal) of its own numbering, the H lines'
+ *                       (recorder.h, Recorder_Seek): "ok frame F vblank V" once it is there, F and V the frame
+ *                       and VBlank it landed on in that numbering (the first point at or after F), not the
+ *                       process's counts that step and info give
  *     jump TARGET [OPPONENT [DECK]]
  *                       another screen through the debug menu (title_jump.h):
  *                       title, debug, duel, free_duel, build_deck, library,
@@ -80,12 +84,13 @@ typedef enum {
     CONTROL_RECORD_BOOT,
     CONTROL_SAVEMEM,
     CONTROL_LOADMEM,
-    CONTROL_CHECKPOINTS
+    CONTROL_CHECKPOINTS,
+    CONTROL_SEEK
 } ControlKind;
 
 typedef struct {
     ControlKind kind;
-    uint32_t count;   /* step: VBlanks; savemem, loadmem: the slot */
+    uint32_t count;   /* step: VBlanks; savemem, loadmem: the slot; seek: the frame */
     int pad;          /* pad: 0 for pad 1, 1 for pad 2 */
     uint16_t bits;    /* pad */
     uint32_t address; /* peek, poke: as given (normalised by ControlProtocol_GuestRange) */

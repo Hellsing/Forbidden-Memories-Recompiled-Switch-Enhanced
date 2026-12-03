@@ -179,6 +179,10 @@ int ControlProtocol_Parse(char *line, ControlCommand *command, uint8_t *data, ch
     } else if (!strcmp(name, "checkpoints")) {
         command->kind = CONTROL_CHECKPOINTS;
         if (!at_end(&cursor)) return fail(error, error_size, "usage: checkpoints");
+    } else if (!strcmp(name, "seek")) {
+        command->kind = CONTROL_SEEK;
+        if (number(word(&cursor), 0, &command->count) || !at_end(&cursor))
+            return fail(error, error_size, "usage: seek F (F is a frame of the replay, decimal)");
     } else if (!strcmp(name, "hash") || !strcmp(name, "info") || !strcmp(name, "quit")) {
         command->kind = name[0] == 'h' ? CONTROL_HASH : name[0] == 'i' ? CONTROL_INFO : CONTROL_QUIT;
         if (!at_end(&cursor)) {

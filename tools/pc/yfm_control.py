@@ -340,6 +340,14 @@ class Game:
         fields = self.command("checkpoints").split()
         return {fields[at]: int(fields[at + 1]) for at in range(0, len(fields) - 1, 2)}
 
+    def seek(self, frame: int) -> dict[str, int]:
+        """A player's replay in play jumps to `frame` of its own numbering, the H lines' (notes/replays.md, "Jumping in a
+        replay"): {"frame", "vblank"} where it landed, the first point at or after `frame`, in that numbering. Not the
+        process's counts that step and info give, which go on from where they were (and are left as they are here).
+        ControlError with the reason when the game refuses it."""
+        fields = self.command(f"seek {int(frame)}").split()
+        return {fields[at]: int(fields[at + 1]) for at in range(0, len(fields) - 1, 2)}
+
     def mode(self) -> int:
         """The active main mode (MODE), without its flags."""
         return self.u8("D_8009B26C") & 0x1F

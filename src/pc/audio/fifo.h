@@ -48,6 +48,8 @@ typedef struct {
     int16_t join[2];         /* consumer only: the frame a skip's crossfade starts from */
     uint32_t join_left;      /* consumer only: frames of that crossfade still to do */
     uint32_t dropped;        /* producer only: frames that found the ring full */
+    uint32_t drop_to;        /* atomic, written by the producer: the frames before this count are not to be heard (AudioFifo_Drop) */
+    uint32_t drop_seen;      /* consumer only: the drop_to it has read past; another value is a new drop */
     uint32_t underruns;      /* written by the consumer only; read through AudioFifo_Underruns */
     uint32_t skipped;        /* written by the consumer only; read through AudioFifo_Skipped */
 } AudioFifo;
@@ -95,6 +97,14 @@ static inline void AudioFifo_Push(AudioFifo *fifo, const int16_t *frames, size_t
     __atomic_store_n(&fifo->head, head + (uint32_t)count, __ATOMIC_RELEASE);
 }
 
+/* Producer: what is queued now is not to be heard (a replay's seek jumps: the frames from before it). The consumer
+ * skips them at its next pop, crossfaded from what it last played as a skip is, and primes again on the frames
+ * pushed after. Not AudioFifo_Reset, which a consumer inside AudioFifo_Pop would race. */
+static inline void AudioFifo_Drop(AudioFifo *fifo)
+{
+    __atomic_store_n(&fifo->drop_to, fifo->head, __ATOMIC_RELEASE);
+}
+
 /* Consumer: the first frames of `out` crossfaded from the frame `from` over
  * the `*left` frames still owed (AUDIO_FIFO_FADE at the start), so a sound
  * that jumps (the device's own mixer to the FIFO's and back, or the FIFO
@@ -116,8 +126,25 @@ static inline void AudioFifo_Join(const int16_t from[2], uint32_t *left, int16_t
 static inline size_t AudioFifo_Pop(AudioFifo *fifo, int16_t *out, size_t count)
 {
     uint32_t head = __atomic_load_n(&fifo->head, __ATOMIC_ACQUIRE), tail = fifo->tail;
-    uint32_t queued = head - tail;
+    uint32_t queued = head - tail, drop = __atomic_load_n(&fifo->drop_to, __ATOMIC_ACQUIRE);
     size_t i, take;
+    /* Only a drop not read past yet: a drop_to left behind would read as ahead again once the counts have run 2^31
+     * frames past it (13 hours of sound), so the signed test is for a new one only. */
+    if (drop != fifo->drop_seen) {
+        if ((int32_t)(drop - tail) > 0) {
+            /* Dropped (AudioFifo_Drop): read past, as a skip is, and primed again from what comes after. A drop read
+             * ahead of the head read above is taken up to it, and the rest at the next pop. */
+            uint32_t skip = drop - tail < queued ? drop - tail : queued;
+            __atomic_store_n(&fifo->skipped, fifo->skipped + skip, __ATOMIC_RELAXED);
+            tail += skip;
+            queued -= skip;
+            fifo->join[0] = fifo->heard[0];
+            fifo->join[1] = fifo->heard[1];
+            fifo->join_left = fifo->level ? AUDIO_FIFO_FADE : 0;
+            fifo->primed = 0;
+        }
+        if ((int32_t)(drop - tail) <= 0) fifo->drop_seen = drop;
+    }
     if (queued > AUDIO_FIFO_MOST) {
         uint32_t skip = queued - AUDIO_FIFO_PRIME;
         __atomic_store_n(&fifo->skipped, fifo->skipped + skip, __ATOMIC_RELAXED);

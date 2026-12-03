@@ -114,6 +114,7 @@ build with the old combination; the eight smoke cases unchanged.
 | `savemem SLOT` / `loadmem SLOT` | a save state in the game's memory, slot 0 to 7 (below) |
 | `info` | frame, VBlank, mode, build id |
 | `checkpoints` | a player's replay in play: how many checkpoints it has kept, and their bytes (below) |
+| `seek F` | a player's replay in play jumps to frame F of its own numbering; the reply is where it landed, in that numbering (below) |
 | `wheel N` | turn the mouse wheel N notches (decimal, signed, positive away from the player), once, for `host->wheel` |
 | `key N` | type a key for `host->text_key`, once: N the decimal ASCII code (32 to 126), 8 Backspace, 13 Enter or 27 Escape |
 | `pointer X Y [BTN]` / `pointer off` | put the mouse at picture coordinates (decimal, 320x240; widescreen x -53 to 372) holding BTN (hex: 1 left, 2 right, 4 middle) for `host->pointer`, until `pointer off` or the client leaves; the real mouse is ignored meanwhile. It makes no pad bits, so a mod that reads it drives itself |
@@ -330,14 +331,30 @@ build with the old combination; the eight smoke cases unchanged.
     (a name a slot), so that `state-load-cpu`, `-rng` and `-mips-stack` check the
     memory path with the same hashes.
   - `checkpoints`: `ok checkpoints N unique U every E newest F vblank V`: a player's replay in
-    play keeps a save state in memory every E VBlanks (`MEMORIES_REPLAY_CHECKPOINT_EVERY`, 0 is
-    off and the default; notes/replays.md, "Jumping in a replay"): N are kept, U is the bytes of
+    play keeps a save state in memory every E VBlanks (`MEMORIES_REPLAY_CHECKPOINT_EVERY`: 600 by
+    default on Windows and Linux, 0 elsewhere; 0 is off; notes/replays.md, "Jumping in a replay"): N are kept, U is the bytes of
     their pages (what `MEMORIES_REPLAY_CHECKPOINT_MB` counts) and `newest F vblank V` is the
     frame (in the replay's own numbering) and VBlank of the newest, which is left out when none
     is kept (`ok checkpoints 0 unique 0 every 0`). It is also what the game says when the play
     stops (one `replay: checkpoints: ...` line, only when they are on) and, with
     `MEMORIES_TRACE=state`, at each one (`replay checkpoint N: VBlank I frame F mode M, ...`).
     Answered while the game is paused, like `info`. `yfm_control.Game.checkpoints()` parses it.
+  - `seek F`: a player's replay in play (`MEMORIES_PLAY` of a .yfmreplay) jumps to frame F (decimal) of
+    its own numbering, the `H` lines' (notes/replays.md, "Jumping in a replay", has its rules). It loads the
+    newest checkpoint before F and runs on to it uncapped, or runs on from here when F is ahead and no
+    checkpoint is an interval ahead, and answers `ok frame F vblank V` where it landed: the first point at or
+    after F, F and V in the replay's numbering (the `H` line's frame and VBlank), not the process's counts that
+    `step` and `info` give, which go on from where they were (a client that steps after a jump takes
+    `info`'s frame minus the landed frame as the offset). Nothing is read until it lands, as during a
+    `step`. Refused (`err ...`, with why): no player's replay playing; the play also recorded
+    (`MEMORIES_RECORD`, `replay.py --update`); a host action stopped it (a `poke`, a `load`, a jump); the
+    checkpoints off; the play not begun; and, from boot, a target before the first checkpoint (the
+    restart that reaches it is not in yet: the reason names the earliest frame a jump reaches). A seek
+    while the clock is paused (rate 0) lands paused; from the end (`MEMORIES_REPLAY_END_PAUSE=1` holds the
+    end for a client, as a window's end is held) it plays again. A host action in the window while it
+    runs (F7's load, a menu row that ends replays, the mods window) ends the play and the jump
+    with it: the answer is `err the jump to frame F was cut short at frame G: ... ended the replay`, the
+    clock back at its rate. `yfm_control.Game.seek(F)` gives `{"frame", "vblank"}`.
   - `info`: `ok frame F vblank V mode M build B jumps J clock C replay R` (M the raw
     mode byte `D_8009B26C`, B the build id in hex, J the jumps taken so far,
     step 6, C `virtual` or `real`, the clock running, and R, last, `none`, `playing`
