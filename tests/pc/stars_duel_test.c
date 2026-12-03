@@ -4,7 +4,17 @@
  * the hand or the spell and trap row, and face-down monsters included
  * (notes/duel-card-record.md, "Which row the two object collectors read"). */
 #include "../../src/pc/cards/stars.c"
+#if defined(__GNUC__) && !defined(__clang__)
+/* game/duel_card.h's offset asserts cast a pointer to an integer, which GCC
+ * does not take as a constant expression and calls variably modified at file
+ * scope; clang folds them. The struct-size and offset asserts still run. */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wvariably-modified"
+#endif
 #include "../../src/pc/cards/stars_duel.c"
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 #include <assert.h>
 #include <stdarg.h>
 #include <string.h>

@@ -714,9 +714,7 @@ if(BUILD_TESTING)
         target_compile_options(memories_stars_duel_test PRIVATE -mno-ms-bitfields)
     endif()
     if(NOT MSVC)
-        # No -Wpedantic: game/duel_card.h's offset asserts are not integer
-        # constant expressions to GCC, which calls them variably modified.
-        target_compile_options(memories_stars_duel_test PRIVATE -Wall -Wextra -Werror)
+        target_compile_options(memories_stars_duel_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
     add_test(NAME pc_stars_duel COMMAND memories_stars_duel_test)
     add_executable(memories_attributes_test tests/pc/attributes_test.c src/pc/mods/json.c)
