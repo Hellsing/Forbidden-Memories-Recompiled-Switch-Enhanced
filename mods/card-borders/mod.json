@@ -1,9 +1,9 @@
 {
     "id": "card-borders",
     "name": "TCG card borders",
-    "version": "1.0",
+    "version": "1.1",
     "author": "DecompRecomp",
-    "description": "Colors fusion monsters purple, ritual monsters blue and Ritual Spell cards green, as in the card game. Its Dynamic field borders setting also colors a monster on the board by how it was summoned.",
+    "description": "Colors printed Fusion Monsters purple, ritual monsters blue and Ritual Spell cards green, as in the card game. Its Dynamic field borders setting also colors a monster on the board by how it was summoned.",
     "min_api": 31,
     "restart": true,
     "enabled": true,
@@ -17,7 +17,7 @@
         }
     ],
     "card_frames": {
-        "purple": [2, 9, 10, 11, 15, 22, 23, 30, 31, 33, 36, 37, 39, 41, 63, 64, 69, 73, 82, 92, 96, 97, 98, 99, 100, 117, 133, 138, 149, 154, 157, 162, 168, 171, 193, 215, 217, 228, 230, 244, 251, 272, 294, 357, 375, 376, 377, 386, 390, 392, 401, 404, 409, 412, 413, 423, 425, 426, 430, 431, 433, 434, 438, 440, 443, 448, 449, 450, 456, 457, 458, 459, 460, 462, 465, 467, 470, 471, 473, 479, 483, 485, 487, 495, 502, 508, 511, 518, 519, 520, 529, 531, 533, 539, 542, 545, 546, 551, 564, 567, 570, 571, 582, 587, 593, 594, 595, 610, 613, 617, 620, 626, 627, 633, 638, 639, 641, 642, 643, 647, 650, 713],
+        "purple": [15, 30, 37, 43, 69, 86, 92, 115, 133, 168, 189, 215, 217, 223, 230, 272, 294, 370, 380, 385, 389, 409, 427, 437, 442, 458, 465, 467, 471, 473, 482, 487, 495, 508, 509, 521, 531, 533, 545, 564, 565, 572, 594, 613, 617, 618, 639, 707, 713],
         "blue": [360, 364, 701, 702, 704, 709, 710, 717, 718, 719, 722],
         "green": [665, 666, 667, 670, 671, 673, 674, 675, 676, 677, 678, 679, 680, 691, 692, 693, 694, 695, 696, 697, 698, 699, 700, 721]
     }

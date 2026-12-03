@@ -1,6 +1,8 @@
 # 0006 — Card frame colors are a data table, not card replacements
 
 - **Status:** Accepted
+- **Amended by:** [0007](0007-fusion-borders-are-printed.md) — the shipped
+  purple list is the printed Fusion Monster set, not the game's fusion results
 - **Date:** 2026-12-03
 - **Deciders:** fork maintainer
 - **Related:** `notes/modding.md` → "Card frames", `notes/more-cards.md` →

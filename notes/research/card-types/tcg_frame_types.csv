@@ -1,0 +1,723 @@
+fm_id,catalog_name,passcode,matched_name,frame_type,source
+1,Blue-eyes White Dragon,89631139,Blue-Eyes White Dragon,normal,passcode
+2,Mystical Elf,15025844,Mystical Elf,normal,passcode
+3,Hitotsu-me Giant,76184692,Hitotsu-Me Giant,normal,passcode
+4,Baby Dragon,88819587,Baby Dragon,normal,passcode
+5,Ryu-kishin,15303296,Ryu-Kishin,normal,passcode
+6,Feral Imp,41392891,Feral Imp,normal,passcode
+7,Winged Dragon #1,87796900,"Winged Dragon, Guardian of the Fortress #1",normal,passcode
+8,Mushroom Man,14181608,Mushroom Man,normal,passcode
+9,Shadow Specter,40575313,Shadow Specter,normal,passcode
+10,Blackland Fire Dragon,87564352,Blackland Fire Dragon,normal,passcode
+11,Sword Arm of Dragon,13069066,Sword Arm of Dragon,normal,passcode
+12,Swamp Battleguard,40453765,Swamp Battleguard,effect,passcode
+13,Tyhone,72842870,Tyhone,normal,passcode
+14,Battle Steer,18246479,Battle Steer,normal,passcode
+15,Flame Swordsman,45231177,Flame Swordsman,fusion,passcode
+16,Time Wizard,71625222,Time Wizard,effect,passcode
+17,Right Leg of the Forbidden One,08124921,Right Leg of the Forbidden One,normal,passcode
+18,Left Leg of the Forbidden One,44519536,Left Leg of the Forbidden One,normal,passcode
+19,Right Arm of the Forbidden One,70903634,Right Arm of the Forbidden One,normal,passcode
+20,Left Arm of the Forbidden One,07902349,Left Arm of the Forbidden One,normal,passcode
+21,Exodia the Forbidden,33396948,Exodia the Forbidden One,effect,passcode
+22,Summoned Skull,70781052,Summoned Skull,normal,passcode
+23,The Wicked Worm Beast,06285791,The Wicked Worm Beast,effect,passcode
+24,Skull Servant,32274490,Skull Servant,normal,passcode
+25,Horn Imp,69669405,Horn Imp,normal,passcode
+26,Battle Ox,05053103,Battle Ox,normal,passcode
+27,Beaver Warrior,32452818,Beaver Warrior,normal,passcode
+28,Rock Ogre Grotto #1,68846917,Rock Ogre Grotto #1,normal,passcode
+29,Mountain Warrior,04931562,Mountain Warrior,normal,passcode
+30,Zombie Warrior,31339260,Zombie Warrior,fusion,passcode
+31,Koumori Dragon,67724379,Koumori Dragon,normal,passcode
+32,Two-headed King Rex,94119974,Two-Headed King Rex,normal,passcode
+33,Judge Man,30113682,Judge Man,normal,passcode
+34,Saggi the Dark Clown,66602787,Saggi the Dark Clown,normal,passcode
+35,Dark Magician,46986414,Dark Magician,normal,passcode
+36,The Snake Hair,29491031,The Snake Hair,normal,passcode
+37,Gaia the Dragon Champion,66889139,Gaia the Dragon Champion,fusion,passcode
+38,Gaia the Fierce Knight,06368038,Gaia The Fierce Knight,normal,passcode
+39,Curse of Dragon,28279543,Curse of Dragon,normal,passcode
+40,Dragon Piper,55763552,Dragon Piper,effect,passcode
+41,Celtic Guardian,91152256,Celtic Guardian,normal,passcode
+42,Illusionist Faceless Mage,28546905,Illusionist Faceless Mage,normal,passcode
+43,Karbonala Warrior,54541900,Karbonala Warrior,fusion,passcode
+44,Rogue Doll,91939608,Rogue Doll,normal,passcode
+45,Oscillo Hero #2,27324313,Wattkid,normal,passcode
+46,Griffore,53829412,Griffore,normal,passcode
+47,Torike,80813021,Torike,normal,passcode
+48,Sangan,26202165,Sangan,effect,passcode
+49,Big Insect,53606874,Big Insect,normal,passcode
+50,Basic Insect,89091579,Basic Insect,normal,passcode
+51,Armored Lizard,15480588,Armored Lizard,normal,passcode
+52,Hercules Beetle,52584282,Hercules Beetle,normal,passcode
+53,Killer Needle,88979991,Killer Needle,normal,passcode
+54,Gokibore,15367030,Gokibore,normal,passcode
+55,Giant Flea,41762634,Giant Flea,normal,passcode
+56,Larvae Moth,87756343,Larvae Moth,effect,passcode
+57,Great Moth,14141448,Great Moth,effect,passcode
+58,Kuriboh,40640057,Kuriboh,effect,passcode
+59,Mammoth Graveyard,40374923,Mammoth Graveyard,normal,passcode
+60,Great White,13429800,Great White,normal,passcode
+61,Wolf,49417509,Wolf,normal,passcode
+62,Harpie Lady,76812113,Harpie Lady,normal,passcode
+63,Harpie Lady Sisters,12206212,Harpie Lady Sisters,effect,passcode
+64,Tiger Axe,49791927,Tiger Axe,normal,passcode
+65,Silver Fang,90357090,Silver Fang,normal,passcode
+66,Kojikocy,01184620,Kojikocy,normal,passcode
+67,Perfectly Ultimate Great Moth,48579379,Perfectly Ultimate Great Moth,effect,passcode
+68,Garoozis,14977074,Garoozis,normal,passcode
+69,Thousand Dragon,41462083,Thousand Dragon,fusion,passcode
+70,Fiend Kraken,77456781,Fiend Kraken,normal,passcode
+71,Jellyfish,14851496,Jellyfish,normal,passcode
+72,Cocoon of Evolution,40240595,Cocoon of Evolution,effect,passcode
+73,Kairyu-shin,76634149,Kairyu-Shin,normal,passcode
+74,Giant Soldier of Stone,13039848,Giant Soldier of Stone,normal,passcode
+75,Man-eating Plant,49127943,Man-Eating Plant,normal,passcode
+76,Krokodilus,76512652,Krokodilus,normal,passcode
+77,Grappler,02906250,Grappler,normal,passcode
+78,Axe Raider,48305365,Axe Raider,normal,passcode
+79,Megazowler,75390004,Megazowler,normal,passcode
+80,Uraby,01784619,Uraby,normal,passcode
+81,Crawling Dragon #2,38289717,Crawling Dragon #2,normal,passcode
+82,Red-eyes B. Dragon,74677422,Red-Eyes Black Dragon,normal,passcode
+83,Castle of Dark Illusions,00062121,Castle of Dark Illusions,effect,passcode
+84,Reaper of the Cards,33066139,Reaper of the Cards,effect,passcode
+85,King of Yamimakai,69455834,King of Yamimakai,normal,passcode
+86,Barox,06840573,Barox,fusion,passcode
+87,Dark Chimera,32344688,Dark Chimera,normal,passcode
+88,Metal Guardian,68339286,Metal Guardian,normal,passcode
+89,Catapult Turtle,95727991,Catapult Turtle,effect,passcode
+90,Gyakutenno Megami,31122090,Gyakutenno Megami,normal,passcode
+91,Mystic Horseman,68516705,Mystic Horseman,normal,passcode
+92,Rabid Horseman,94905343,Rabid Horseman,fusion,passcode
+93,Zanki,30090452,Zanki,normal,passcode
+94,Crawling Dragon,67494157,Crawling Dragon,normal,passcode
+95,Crass Clown,93889755,Crass Clown,effect,passcode
+96,Armored Zombie,20277860,Armored Zombie,normal,passcode
+97,Dragon Zombie,66672569,Dragon Zombie,normal,passcode
+98,Clown Zombie,92667214,Clown Zombie,normal,passcode
+99,Pumpking the King of Ghosts,29155212,Pumpking the King of Ghosts,effect,passcode
+100,Battle Warrior,55550921,Battle Warrior,normal,passcode
+101,Wings of Wicked Flame,92944626,Wings of Wicked Flame,normal,passcode
+102,Mask of Darkness,28933734,Mask of Darkness,effect,passcode
+103,Job-change Mirror,55337339,Job-Change Mirror,normal,passcode
+104,Curtain of the Dark Ones,22026707,Curtain of the Dark Ones,normal,passcode
+105,Tomozaurus,46457856,Tomozaurus,normal,passcode
+106,Spirit of the Winds,54615781,Spirit of the Winds,normal,passcode
+107,Kageningen,80600490,Kageningen,normal,passcode
+108,Graveyard and the Hand of Invitation,27094595,Graveyard and the Hand of Invitation,normal,passcode
+109,Goddess with the Third Eye,53493204,Goddess with the Third Eye,effect,passcode
+110,Hero of the East,89987208,Hero of the East,normal,passcode
+111,Doma The Angel of Silence,16972957,Doma The Angel of Silence,normal,passcode
+112,That Which Feeds on Life,52367652,That Which Feeds on Life,normal,passcode
+113,Dark Gray,09159938,Dark Gray,normal,passcode
+114,White Magical Hat,15150365,White Magical Hat,effect,passcode
+115,Kamion Wizard,41544074,Kamionwizard,fusion,passcode
+116,Nightmare Scorpion,88643173,Nightmare Scorpion,normal,passcode
+117,Spirit of the Books,14037717,Spirit of the Books,normal,passcode
+118,Supporter in the Shadows,41422426,Supporter in the Shadows,normal,passcode
+119,Trial of Nightmares,77827521,Trial of Nightmare,normal,passcode
+120,Dream Clown,13215230,Dream Clown,effect,passcode
+121,Sleeping Lion,40200834,Sleeping Lion,normal,passcode
+122,Yamatano Dragon Scroll,76704943,Yamatano Dragon Scroll,normal,passcode
+123,Dark Plant,13193642,Dark Plant,normal,passcode
+124,Ancient Tool,49587396,Ancient Tool,normal,passcode
+125,Faith Bird,75582395,Faith Bird,normal,passcode
+126,Orion the Battle King,02971090,Orion the Battle King,normal,passcode
+127,Ansatsu,48365709,Ansatsu,normal,passcode
+128,LaMoon,75850803,LaMoon,normal,passcode
+129,Nemuriko,90963488,Nemuriko,normal,passcode
+130,Weather Control,37243151,Weather Control,normal,passcode
+131,Octoberser,74637266,Octoberser,normal,passcode
+132,The 13th Grave,00032864,The 13th Grave,normal,passcode
+133,Charubin the Fire Knight,37421579,Charubin the Fire Knight,fusion,passcode
+134,Mystical Capture Chain,63515678,Mystical Capture Chain,normal,passcode
+135,Fiend's Hand,52800428,Fiend's Hand,normal,passcode
+136,Witty Phantom,36304921,Witty Phantom,normal,passcode
+137,Mystery Hand,62793020,Mystery Hand,normal,passcode
+138,Dragon Statue,09197735,Dragon Statue,normal,passcode
+139,Blue-eyed Silver Zombie,35282433,Blue-Eyed Silver Zombie,normal,passcode
+140,Toad Master,62671448,Toad Master,normal,passcode
+141,Spiked Snail,98075147,Spiked Snail,normal,passcode
+142,Flame Manipulator,34460851,Flame Manipulator,normal,passcode
+143,Necrolancer the Timelord,61454890,Necrolancer the Time-lord,normal,passcode
+144,Djinn the Watcher of the Wind,97843505,Djinn the Watcher of the Wind,normal,passcode
+145,The Bewitching Phantom Thief,24348204,The Bewitching Phantom Thief,normal,passcode
+146,Temple of Skulls,00732302,Temple of Skulls,normal,passcode
+147,Monster Egg,36121917,Monster Egg,normal,passcode
+148,The Shadow Who Controls the Dark,63125616,The Shadow Who Controls the Dark,normal,passcode
+149,Lord of the Lamp,99510761,Lord of the Lamp,normal,passcode
+150,Akihiron,36904469,Akihiron,normal,passcode
+151,Rhaimundos of the Red Sword,62403074,Rhaimundos of the Red Sword,normal,passcode
+152,The Melting Red Shadow,98898173,The Melting Red Shadow,normal,passcode
+153,Dokuroizo the Grim Reaper,25882881,Dokuroizo the Grim Reaper,normal,passcode
+154,Fire Reaper,53581214,Fire Reaper,normal,passcode
+155,Larvas,94675535,Larvas,normal,passcode
+156,Hard Armor,20060230,Hard Armor,normal,passcode
+157,Firegrass,53293545,Firegrass,normal,passcode
+158,Man Eater,93553943,Man Eater,normal,passcode
+159,Dig Beak,29948642,Dig Beak,normal,passcode
+160,M-warrior #1,56342351,M-Warrior #1,normal,passcode
+161,M-warrior #2,92731455,M-Warrior #2,normal,passcode
+162,Tainted Wisdom,28725004,Tainted Wisdom,effect,passcode
+163,Lisark,55210709,Lisark,normal,passcode
+164,Lord of Zemia,81618817,Lord of Zemia,normal,passcode
+165,The Judgement Hand,28003512,The Judgement Hand,normal,passcode
+166,Mysterious Puppeteer,54098121,Mysterious Puppeteer,effect,passcode
+167,Ancient Jar,81492226,Ancient Jar,normal,passcode
+168,Darkfire Dragon,17881964,Darkfire Dragon,fusion,passcode
+169,Dark King of the Abyss,53375573,Dark King of the Abyss,normal,passcode
+170,Spirit of the Harp,80770678,Spirit of the Harp,normal,passcode
+171,Big Eye,16768387,Big Eye,effect,passcode
+172,Armaill,53153481,Armaill,normal,passcode
+173,Dark Prisoner,89558090,Dark Prisoner,normal,passcode
+174,Hurricail,15042735,Hurricail,normal,passcode
+175,Ancient Brain,42431843,Ancient Brain,normal,passcode
+176,Fire Eye,88435542,Fire Eye,normal,passcode
+177,Monsturtle,15820147,Monsturtle,normal,passcode
+178,Claw Reacher,41218256,Claw Reacher,normal,passcode
+179,Phantom Dewan,77603950,Phantom Dewan,normal,passcode
+180,Arlownay,14708569,Arlownay,normal,passcode
+181,Dark Shade,40196604,Dark Shade,normal,passcode
+182,Masked Clown,77581312,Masked Clown,normal,passcode
+183,Lucky Trinket,03985011,Lucky Trinket,normal,passcode
+184,Genin,49370026,Genin,normal,passcode
+185,Eyearmor,64511793,Eyearmor,normal,passcode
+186,Fiend Refrection #2,02863439,Fiend Reflection #2,normal,passcode
+187,Gate Deeg,49258578,Gate Deeg,normal,passcode
+188,Synchar,75646173,Synchar,normal,passcode
+189,Fusionist,01641882,Fusionist,fusion,passcode
+190,Akakieisu,38035986,Akakieisu,normal,passcode
+191,LaLa Li-oon,09430387,LaLa Li-oon,normal,passcode
+192,Key Mace,01929294,Key Mace,normal,passcode
+193,Turtle Tiger,37313348,Turtle Tiger,normal,passcode
+194,Terra the Terrible,63308047,Terra the Terrible,normal,passcode
+195,Doron,00756652,Doron,normal,passcode
+196,Arma Knight,36151751,Arma Knight,normal,passcode
+197,Mech Mole Zombie,63545455,Mech Mole Zombie,normal,passcode
+198,Happy Lover,99030164,Happy Lover,normal,passcode
+199,Penguin Knight,36039163,Penguin Knight,effect,passcode
+200,Petit Dragon,75356564,Petit Dragon,normal,passcode
+201,Frenzied Panda,98818516,Frenzied Panda,normal,passcode
+202,Air Marmot of Nefariousness,75889523,Archfiend Marmot of Nefariousness,normal,passcode
+203,Phantom Ghost,61201220,Phantom Ghost,normal,passcode
+204,Mabarrel,98795934,Mabarrel,normal,passcode
+205,Dorover,24194033,Dorover,normal,passcode
+206,Twin Long Rods #1,60589682,Twin Long Rods #1,normal,passcode
+207,Droll Bird,97973387,Droll Bird,normal,passcode
+208,Petit Angel,38142739,Petit Angel,normal,passcode
+209,Winged Cleaver,39175982,Winged Cleaver,normal,passcode
+210,Hinotama Soul,96851799,Hinotama Soul,normal,passcode
+211,Kaminarikozou,15510988,Thunder Kid,normal,passcode
+212,Meotoko,53832650,Meotoko,normal,passcode
+213,Aqua Madoor,85639257,Aqua Madoor,normal,passcode
+214,Kagemusha of the Blue Flame,15401633,Kagemusha of the Blue Flame,normal,passcode
+215,Flame Ghost,58528964,Flame Ghost,fusion,passcode
+216,Dryad,84916669,Doriado,normal,passcode
+217,B. Skull Dragon,11901678,Black Skull Dragon,fusion,passcode
+218,Two-mouth Darkruler,57305373,Two-Mouth Darkruler,normal,passcode
+219,Solitude,84794011,Solitude,normal,passcode
+220,Masked Sorcerer,10189126,Masked Sorcerer,effect,passcode
+221,Kumootoko,56283725,Kumootoko,normal,passcode
+222,Midnight Fiend,83678433,Midnight Fiend,normal,passcode
+223,Roaring Ocean Snake,19066538,Roaring Ocean Snake,fusion,passcode
+224,Trap Master,46461247,Trap Master,effect,passcode
+225,Fiend Sword,22855882,Fiend Sword,normal,passcode
+226,Skull Stalker,54844990,Skull Stalker,normal,passcode
+227,Hitodenchak,46718686,Hitodenchak,normal,passcode
+228,Wood Remains,17733394,Wood Remains,normal,passcode
+229,Hourglass of Life,08783685,Hourglass of Life,normal,passcode
+230,Rare Fish,80516007,Rare Fish,fusion,passcode
+231,Wood Clown,17511156,Wood Clown,normal,passcode
+232,Madjinn Gunn,43905751,Madjinn Gunn,normal,passcode
+233,Dark Titan of Terror,89494469,Dark Titan of Terror,normal,passcode
+234,Beautiful Headhuntress,16899564,Beautiful Headhuntress,normal,passcode
+235,Wodan the Resident of the Forest,42883273,Wodan the Resident of the Forest,effect,passcode
+236,Guardian of the Labyrinth,89272878,Guardian of the Labyrinth,normal,passcode
+237,Haniwa,84285623,Haniwa,normal,passcode
+238,Yashinoki,41061625,Yashinoki,normal,passcode
+239,Vishwar Randi,78556320,Vishwar Randi,normal,passcode
+240,The Drdek,08944575,The Drdek,normal,passcode
+241,Dark Assailant,41949033,Dark Assailant,normal,passcode
+242,Candle of Fate,47695416,Candle of Fate,normal,passcode
+243,Water Element,03732747,Water Element,normal,passcode
+244,Dissolverock,40826495,Dissolverock,normal,passcode
+245,Meda Bat,76211194,Meda Bat,normal,passcode
+246,One Who Hunts Souls,03606209,One Who Hunts Souls,normal,passcode
+247,Root Water,39004808,Root Water,normal,passcode
+248,Master & Expert,75499502,Master & Expert,normal,passcode
+249,Water Omotics,02483611,Water Omotics,normal,passcode
+250,Hyo,38982356,Hyo,normal,passcode
+251,Enchanting Mermaid,75376965,Enchanting Mermaid,normal,passcode
+252,Nekogal #1,01761063,Nekogal #1,normal,passcode
+253,Angelwitch,37160778,Fairywitch,normal,passcode
+254,Embryonic Beast,64154377,Embryonic Beast,normal,passcode
+255,Prevent Rat,00549481,Prevent Rat,normal,passcode
+256,Dimensional Warrior,37043180,D.D. Warrior,effect,passcode
+257,Stone Armadiller,63432835,Stone Armadiller,normal,passcode
+258,Beastking of the Swamps,99426834,Beastking of the Swamps,effect,passcode
+259,Ancient Sorcerer,36821538,Ancient Sorcerer,normal,passcode
+260,Lunar Queen Elzaim,62210247,Lunar Queen Elzaim,normal,passcode
+261,Wicked Mirror,15150371,Archfiend Mirror,normal,passcode
+262,The Little Swordsman of Aile,25109950,The Little Swordsman of Aile,effect,passcode
+263,Rock Ogre Grotto #2,62193699,Rock Ogre Grotto #2,normal,passcode
+264,Wing Egg Elf,98582704,Wing Egg Elf,normal,passcode
+265,The Furious Sea King,18710707,The Furious Sea King,normal,passcode
+266,Princess of Tsurugi,51371017,Princess of Tsurugi,effect,passcode
+267,Unknown Warrior of Fiend,97360116,Unknown Warrior of Fiend,normal,passcode
+268,Sectarian of Secrets,15507080,Sectarian of Secrets,normal,passcode
+269,Versago the Destroyer,50259460,Versago the Destroyer,effect,passcode
+270,Wetha,96643568,Wetha,normal,passcode
+271,Megirus Light,23032273,Megirus Light,normal,passcode
+272,Mavelus,59036972,Mavelus,fusion,passcode
+273,Ancient Tree of Enlightenment,86421986,Ancient Tree of Enlightenment,normal,passcode
+274,Green Phantom King,22910685,Green Phantom King,normal,passcode
+275,Ground Attacker Bugroth,58314394,Ground Attacker Bugroth,normal,passcode
+276,Ray & Temperature,85309439,Ray & Temperature,normal,passcode
+277,Gorgon Egg,11793047,Gorgon Egg,normal,passcode
+278,Petit Moth,58192742,Petit Moth,normal,passcode
+279,King Fog,84686841,King Fog,normal,passcode
+280,Protector of the Throne,10071456,Protector of the Throne,normal,passcode
+281,Mystic Clown,47060154,Mystic Clown,normal,passcode
+282,Mystical Sheep #2,83464209,Mystical Sheep #2,normal,passcode
+283,Holograh,10859908,Holograh,normal,passcode
+284,Tao the Chanter,46247516,Tao the Chanter,normal,passcode
+285,Serpent Marauder,82742611,Serpent Marauder,normal,passcode
+286,Gatekeeper,19737320,Gatekeeper,normal,passcode
+287,Ogre of the Black Shadow,45121025,Ogre of the Black Shadow,normal,passcode
+288,Dark Artist,72520073,Dark Artist,effect,passcode
+289,Change Slime,18914778,Change Slime,normal,passcode
+290,Moon Envoy,45909477,Moon Envoy,normal,passcode
+291,Fireyarou,71407486,Fireyarou,normal,passcode
+292,Psychic Kappa,07892180,Psychic Kappa,normal,passcode
+293,Masaki the Legendary Swordsman,44287299,Masaki the Legendary Swordsman,normal,passcode
+294,Dragoness the Wicked Knight,70681994,Dragoness the Wicked Knight,fusion,passcode
+295,Bio Plant,07670542,Bio Plant,normal,passcode
+296,One-eyed Shield Dragon,33064647,One-Eyed Shield Dragon,normal,passcode
+297,Cyber Soldier of Darkworld,75559356,Cyber Soldier of Darkworld,normal,passcode
+298,Wicked Dragon with the Ersatz Head,02957055,Wicked Dragon with the Ersatz Head,normal,passcode
+299,Sonic Maid,38942059,Sonic Maid,normal,passcode
+300,Kurama,85705804,Kurama,normal,passcode
+301,Legendary Sword,61854111,Legendary Sword,spell,passcode
+302,Sword of Dark Destruction,37120512,Sword of Dark Destruction,spell,passcode
+303,Dark Energy,04614116,Dark Energy,spell,passcode
+304,Axe of Despair,40619825,Axe of Despair,spell,passcode
+305,Laser Cannon Armor,77007920,Laser Cannon Armor,spell,passcode
+306,Insect Armor with Laser Cannon,03492538,Insect Armor with Laser Cannon,spell,passcode
+307,Elf's Light,39897277,Elf's Light,spell,passcode
+308,Beast Fangs,46009906,Beast Fangs,spell,passcode
+309,Steel Shell,02370081,Steel Shell,spell,passcode
+310,Vile Germs,39774685,Vile Germs,spell,passcode
+311,Black Pendant,65169794,Black Pendant,spell,passcode
+312,Silver Bow and Arrow,01557499,Silver Bow and Arrow,spell,passcode
+313,Horn of Light,38552107,Horn of Light,spell,passcode
+314,Horn of the Unicorn,64047146,Horn of the Unicorn,spell,passcode
+315,Dragon Treasure,01435851,Dragon Treasure,spell,passcode
+316,Electro-whip,37820550,Electro-Whip,spell,passcode
+317,Cyber Shield,63224564,Cyber Shield,spell,passcode
+318,Elegant Egotist,90219263,Elegant Egotist,spell,passcode
+319,Mystical Moon,36607978,Mystical Moon,spell,passcode
+320,Stop Defense,63102017,Stop Defense,spell,passcode
+321,Malevolent Nuzzler,99597615,Malevolent Nuzzler,spell,passcode
+322,Violet Crystal,15052462,Violet Crystal,spell,passcode
+323,Book of Secret Arts,91595718,Book of Secret Arts,spell,passcode
+324,Invigoration,98374133,Invigoration,spell,passcode
+325,Machine Conversion Factory,25769732,Machine Conversion Factory,spell,passcode
+326,Raise Body Heat,51267887,Raise Body Heat,spell,passcode
+327,Follow Wind,98252586,Follow Wind,spell,passcode
+328,Power of Kaishin,77027445,Power of Kaishin,spell,passcode
+329,Dragon Capture Jar,50045299,Dragon Capture Jar,trap,passcode
+330,Forest,87430998,Forest,spell,passcode
+331,Wasteland,23424603,Wasteland,spell,passcode
+332,Mountain,50913601,Mountain,spell,passcode
+333,Sogen,86318356,Sogen,spell,passcode
+334,Umi,22702055,Umi,spell,passcode
+335,Yami,59197169,Yami,spell,passcode
+336,Dark Hole,53129443,Dark Hole,spell,passcode
+337,Raigeki,12580477,Raigeki,spell,passcode
+338,Mooyan Curry,58074572,Mooyan Curry,spell,passcode
+339,Red Medicine,38199696,Red Medicine,spell,passcode
+340,Goblin's Secret Remedy,11868825,Goblin's Secret Remedy,spell,passcode
+341,Soul of the Pure,47852924,Soul of the Pure,spell,passcode
+342,Dian Keto the Cure Master,84257639,Dian Keto the Cure Master,spell,passcode
+343,Sparks,76103675,Sparks,spell,passcode
+344,Hinotama,46130346,Hinotama,spell,passcode
+345,Final Flame,73134081,Final Flame,spell,passcode
+346,Ookazi,19523799,Ookazi,spell,passcode
+347,Tremendous Fire,46918794,Tremendous Fire,spell,passcode
+348,Swords of Revealing Light,72302403,Swords of Revealing Light,spell,passcode
+349,Spellbinding Circle,18807108,Spellbinding Circle,trap,passcode
+350,Dark-piercing Light,45895206,Dark-Piercing Light,spell,passcode
+351,Yaranzo,71280811,Yaranzo,normal,passcode
+352,Kanan the Swordmistress,12829151,Kanan the Swordmistress,normal,passcode
+353,Takriminos,44073668,Takriminos,normal,passcode
+354,Stuffed Animal,71068263,Stuffed Animal,normal,passcode
+355,Megasonic Eye,07562372,Megasonic Eye,normal,passcode
+356,Super War-lion,N/A,Super War-Lion,ritual,name
+357,Yamadron,70345785,Yamadron,normal,passcode
+358,Seiyaryu,06740720,Seiyaryu,normal,passcode
+359,Three-legged Zombies,33734439,Three-Legged Zombies,normal,passcode
+360,Zera The Mant,N/A,Zera the Mant,ritual,name
+361,Flying Penguin,05628232,Flying Penguin,normal,passcode
+362,Millennium Shield,32012841,Millennium Shield,normal,passcode
+363,Fairy's Gift,68401546,Fairy's Gift,normal,passcode
+364,Black Luster Soldier,N/A,Black Luster Soldier,ritual,name
+365,Fiend's Mirror,N/A,Fiend's Mirror,ritual,name
+366,Labyrinth Wall,67284908,Labyrinth Wall,normal,passcode
+367,Jirai Gumo,94773007,Jirai Gumo,effect,passcode
+368,Shadow Ghoul,30778711,Shadow Ghoul,effect,passcode
+369,Wall Shadow,63162310,Wall Shadow,effect,passcode
+370,Labyrinth Tank,99551425,Labyrinth Tank,fusion,passcode
+371,Sanga of the Thunder,25955164,Sanga of the Thunder,effect,passcode
+372,Kazejin,62340868,Kazejin,effect,passcode
+373,Suijin,98434877,Suijin,effect,passcode
+374,Gate Guardian,N/A,Gate Guardian,effect,name
+375,Dungeon Worm,51228280,Dungeon Worm,normal,passcode
+376,Monster Tamer,97612389,Monster Tamer,normal,passcode
+377,Ryu-kishin Powered,24611934,Ryu-Kishin Powered,normal,passcode
+378,Swordstalker,50005633,Swordstalker,normal,passcode
+379,La Jinn the Mystical Genie,97590747,La Jinn the Mystical Genie of the Lamp,normal,passcode
+380,Blue-eyes Ultimate Dragon,N/A,Blue-Eyes Ultimate Dragon,fusion,name
+381,Toon Alligator,59383041,Toon Alligator,normal,passcode
+382,Rude Kaiser,26378150,Rude Kaiser,normal,passcode
+383,Parrot Dragon,62762898,Parrot Dragon,normal,passcode
+384,Dark Rabbit,99261403,Dark Rabbit,normal,passcode
+385,Bickuribox,25655502,Bickuribox,fusion,passcode
+386,Harpie's Pet Dragon,52040216,Harpie's Pet Dragon,effect,passcode
+387,Mystic Lamp,98049915,Mystic Lamp,effect,passcode
+388,Pendulum Machine,24433920,Pendulum Machine,normal,passcode
+389,Giltia the D. Knight,51828629,Giltia the D. Knight,fusion,passcode
+390,Launcher Spider,87322377,Launcher Spider,normal,passcode
+391,Zoa,24311372,Zoa,normal,passcode
+392,Metalzoa,50705071,Metalzoa,effect,passcode
+393,Zone Eater,86100785,Zone Eater,effect,passcode
+394,Steel Scorpion,13599884,Steel Scorpion,effect,passcode
+395,Dancing Elf,59983499,Dancing Elf,normal,passcode
+396,Ocubeam,86088138,Ocubeam,normal,passcode
+397,Leghul,12472242,Leghul,effect,passcode
+398,Ooguchi,58861941,Ooguchi,effect,passcode
+399,Swordsman from a Foreign Land,85255550,Swordsman from a Distant Land,effect,passcode
+400,Emperor of the Land and Sea,11250655,Emperor of the Land and Sea,normal,passcode
+401,Ushi Oni,48649353,Ushi Oni,normal,passcode
+402,Monster Eye,84133008,Monster Eye,effect,passcode
+403,Leogun,10538007,Leogun,normal,passcode
+404,Tatsunootoshigo,47922711,Tatsunootoshigo,normal,passcode
+405,Saber Slasher,73911410,Sword Slasher,normal,passcode
+406,Yaiba Robo,10315429,Yaiba Robo,normal,passcode
+407,Machine King,46700124,Machine King,effect,passcode
+408,Giant Mech-soldier,72299832,Giant Mech-Soldier,normal,passcode
+409,Metal Dragon,09293977,Metal Dragon,fusion,passcode
+410,Mechanical Spider,45688586,Karakuri Spider,effect,passcode
+411,Bat,72076281,Bat,normal,passcode
+412,Giga-tech Wolf,08471389,Giga-Tech Wolf,normal,passcode
+413,Cyber Soldier,44865098,Cyber Soldier,normal,passcode
+414,Shovel Crusher,71950093,Shovel Crusher,normal,passcode
+415,Mechanicalchacer,07359741,Mechanicalchaser,normal,passcode
+416,Blocker,34743446,Blocker,normal,passcode
+417,Blast Juggler,70138455,Blast Juggler,effect,passcode
+418,Golgoil,07526150,Golgoil,normal,passcode
+419,Giganto,33621868,Giganto,normal,passcode
+420,Cyber-Stein,69015963,Cyber-Stein,effect,passcode
+421,Cyber Commander,06400512,Cyber Commander,normal,passcode
+422,Jinzo #7,32809211,Jinzo #7,effect,passcode
+423,Dice Armadillo,69893315,Dice Armadillo,normal,passcode
+424,Sky Dragon,95288024,Sky Dragon,normal,passcode
+425,Thunder Dragon,31786629,Thunder Dragon,effect,passcode
+426,Stone D.,68171737,Stone Dragon,normal,passcode
+427,Kaiser Dragon,94566432,Kaiser Dragon,fusion,passcode
+428,Magician of Faith,31560081,Magician of Faith,effect,passcode
+429,Goddess of Whim,67959180,Goddess of Whim,effect,passcode
+430,Water Magician,93343894,Water Magician,normal,passcode
+431,Ice Water,20848593,Ice Water,normal,passcode
+432,Waterdragon Fairy,66836598,Waterdragon Fairy,normal,passcode
+433,Ancient Elf,93221206,Ancient Elf,normal,passcode
+434,Beautiful Beast Trainer,29616941,Beautiful Beast Trainer,normal,passcode
+435,Water Girl,55014050,Water Girl,normal,passcode
+436,White Dolphin,92409659,White Dolphin,normal,passcode
+437,Deepsea Shark,28593363,Deepsea Shark,fusion,passcode
+438,Metal Fish,55998462,Metal Fish,normal,passcode
+439,Bottom Dweller,81386177,Bottom Dweller,normal,passcode
+440,7 Colored Fish,23771716,7 Colored Fish,normal,passcode
+441,Mech Bass,50176820,Mech Bass,normal,passcode
+442,Aqua Dragon,86164529,Aqua Dragon,fusion,passcode
+443,Sea King Dragon,23659124,Sea King Dragon,normal,passcode
+444,Turu-Purun,59053232,Turu-Purun,normal,passcode
+445,Guardian of the Sea,85448931,Sentinel of the Seas,normal,passcode
+446,Aqua Snake,12436646,Aqua Snake,normal,passcode
+447,Giant Red Seasnake,58831685,Giant Red Seasnake,normal,passcode
+448,Spike Seadra,85326399,Spike Seadra,normal,passcode
+449,"30,000-Year White Turtle",11714098,"30,000-Year White Turtle",normal,passcode
+450,Kappa Avenger,48109103,Kappa Avenger,normal,passcode
+451,Kanikabuto,84103702,Kanikabuto,normal,passcode
+452,Zarigun,10598400,Zarigun,normal,passcode
+453,Millennium Golem,47986555,Millennium Golem,normal,passcode
+454,Destroyer Golem,73481154,Destroyer Golem,normal,passcode
+455,Barrel Rock,10476868,Barrel Rock,normal,passcode
+456,Minomushi Warrior,46864967,Minomushi Warrior,normal,passcode
+457,Stone Ghost,72269672,Stone Ghost,normal,passcode
+458,Kaminari Attack,09653271,Kaminari Attack,fusion,passcode
+459,Tripwire Beast,45042329,Tripwire Beast,normal,passcode
+460,Bolt Escargot,12146024,Bolt Escargot,normal,passcode
+461,Bolt Penguin,48531733,Bolt Penguin,normal,passcode
+462,The Immortal of Thunder,84926738,The Immortal of Thunder,effect,passcode
+463,Electric Snake,11324436,Electric Snake,effect,passcode
+464,Wing Eagle,47319141,Wing Eagle,normal,passcode
+465,Punished Eagle,74703140,Punished Eagle,fusion,passcode
+466,Skull Red Bird,10202894,Skull Red Bird,normal,passcode
+467,Crimson Sunbird,46696593,Crimson Sunbird,fusion,passcode
+468,Queen Bird,73081602,Queen Bird,normal,passcode
+469,Armed Ninja,09076207,Armed Ninja,effect,passcode
+470,Magical Ghost,46474915,Magical Ghost,normal,passcode
+471,Soul Hunter,72869010,Soul Hunter,fusion,passcode
+472,Air Eater,08353769,Air Eater,normal,passcode
+473,Vermillion Sparrow,35752363,Vermillion Sparrow,fusion,passcode
+474,Sea Kamen,71746462,Sea Kamen,normal,passcode
+475,Sinister Serpent,08131171,Sinister Serpent,effect,passcode
+476,Ganigumo,34536276,Ganigumo,normal,passcode
+477,Alinsection,70924884,Alinsection,normal,passcode
+478,Insect Soldiers of the Sky,07019529,Insect Soldiers of the Sky,effect,passcode
+479,Cockroach Knight,33413638,Cockroach Knight,effect,passcode
+480,Kuwagata α,60802233,Kuwagata α,normal,passcode
+481,Burglar,06297941,Burglar,normal,passcode
+482,Pragtical,33691040,Pragtical,fusion,passcode
+483,Garvas,69780745,Garvas,normal,passcode
+484,Ameba,95174353,Ameba,effect,passcode
+485,Korogashi,32569498,Korogashi,normal,passcode
+486,Boo Koo,68963107,Boo Koo,normal,passcode
+487,Flower Wolf,95952802,Flower Wolf,fusion,passcode
+488,Rainbow Flower,21347810,Rainbow Flower,effect,passcode
+489,Barrel Lily,67841515,Barrel Lily,normal,passcode
+490,Needle Ball,94230224,Needle Ball,effect,passcode
+491,Peacock,20624263,Peacock,normal,passcode
+492,Hoshiningen,67629977,Hoshiningen,effect,passcode
+493,Maha Vailo,93013676,Maha Vailo,effect,passcode
+494,Rainbow Marine Mermaid,29402771,Rainbow Marine Mermaid,normal,passcode
+495,Musician King,56907389,Musician King,fusion,passcode
+496,Wilmee,92391084,Wilmee,normal,passcode
+497,Yado Karu,29380133,Yado Karu,effect,passcode
+498,Morinphen,55784832,Morinphen,normal,passcode
+499,Kattapillar,81179446,Kattapillar,normal,passcode
+500,Dragon Seeker,28563545,Dragon Seeker,effect,passcode
+501,Man-eater Bug,54652250,Man-Eater Bug,effect,passcode
+502,D. Human,81057959,D. Human,normal,passcode
+503,Turtle Raccoon,17441953,Turtle Raccoon,normal,passcode
+504,Fungi of the Musk,53830602,Fungi of the Musk,normal,passcode
+505,Prisman,80234301,Prisman,normal,passcode
+506,Gale Dogra,16229315,Gale Dogra,effect,passcode
+507,Crazy Fish,53713014,Crazy Fish,normal,passcode
+508,Cyber Saurus,89112729,Cyber Saurus,fusion,passcode
+509,Bracchio-raidus,16507828,Bracchio-raidus,fusion,passcode
+510,Laughing Flower,42591472,Laughing Flower,normal,passcode
+511,Bean Soldier,84990171,Bean Soldier,normal,passcode
+512,Cannon Soldier,11384280,Cannon Soldier,effect,passcode
+513,Guardian of the Throne Room,47879985,Guardian of the Throne Room,normal,passcode
+514,Brave Scizzar,74277583,Brave Scizzar,normal,passcode
+515,The Statue of Easter Island,10262698,The Statue of Easter Island,normal,passcode
+516,Muka Muka,46657337,Muka Muka,effect,passcode
+517,Sand Stone,73051941,Sand Stone,normal,passcode
+518,Boulder Tortoise,09540040,Boulder Tortoise,normal,passcode
+519,Fire Kraken,46534755,Fire Kraken,normal,passcode
+520,Turtle Bird,72929454,Turtle Bird,normal,passcode
+521,Skullbird,08327462,Skullbird,fusion,passcode
+522,Monstrous Bird,35712107,Monstrous Bird,normal,passcode
+523,The Bistro Butcher,71107816,The Bistro Butcher,effect,passcode
+524,Star Boy,08201910,Star Boy,effect,passcode
+525,Spirit of the Mountain,34690519,Spirit of the Mountain,normal,passcode
+526,Neck Hunter,70084224,Neck Hunter,normal,passcode
+527,Milus Radiant,07489323,Milus Radiant,effect,passcode
+528,Togex,33878931,Togex,normal,passcode
+529,Flame Cerebrus,60862676,Flame Cerebrus,normal,passcode
+530,Eldeen,06367785,Eldeen,normal,passcode
+531,Mystical Sand,32751480,Mystical Sand,fusion,passcode
+532,Gemini Elf,69140098,Gemini Elf,normal,passcode
+533,Kwagar Hercules,95144193,Kwagar Hercules,fusion,passcode
+534,Minar,32539892,Minar,effect,passcode
+535,Kamakiriman,68928540,Kamakiriman,normal,passcode
+536,Mechaleon,94412545,Mechaleon,normal,passcode
+537,Mega Thunderball,21817254,Mega Thunderball,normal,passcode
+538,Niwatori,07805359,Niwatori,normal,passcode
+539,Corroding Shark,34290067,Corroding Shark,normal,passcode
+540,Skelengel,60694662,Skelengel,effect,passcode
+541,Hane-Hane,07089711,Hane-Hane,effect,passcode
+542,Misairuzame,33178416,Misairuzame,normal,passcode
+543,Tongyo,69572024,Tongyo,normal,passcode
+544,Dharma Cannon,96967123,Dharma Cannon,normal,passcode
+545,Skelgon,32355828,Skelgon,fusion,passcode
+546,Wow Warrior,69750536,Wow Warrior,normal,passcode
+547,Griggle,95744531,Griggle,effect,passcode
+548,Bone Mouse,21239280,Bone Mouse,normal,passcode
+549,Frog The Jam,68638985,Slime Toad,normal,passcode
+550,Behegon,94022093,Behegon,normal,passcode
+551,Dark Elf,21417692,Dark Elf,effect,passcode
+552,Winged Dragon #2,57405307,"Winged Dragon, Guardian of the Fortress #2",normal,passcode
+553,Mushroom Man #2,93900406,Mushroom Man #2,effect,passcode
+554,Lava Battleguard,20394040,Lava Battleguard,effect,passcode
+555,Tyhone #2,56789759,Tyhone #2,normal,passcode
+556,The Wandering Doomed,93788854,The Wandering Doomed,normal,passcode
+557,Steel Ogre Grotto #1,29172562,Steel Ogre Grotto #1,normal,passcode
+558,Pot the Trick,55567161,Pot the Trick,normal,passcode
+559,Oscillo Hero,82065276,Oscillo Hero,normal,passcode
+560,Invader from Another Dimension,28450915,Invader from Another Dimension,normal,passcode
+561,Lesser Dragon,55444629,Lesser Dragon,normal,passcode
+562,Needle Worm,81843628,Needle Worm,effect,passcode
+563,Wretched Ghost of the Attic,17238333,Wretched Ghost of the Attic,normal,passcode
+564,Great Mammoth of Goldfine,54622031,Great Mammoth of Goldfine,fusion,passcode
+565,Man-eating Black Shark,80727036,Man-Eating Black Shark,fusion,passcode
+566,Yormungarde,17115745,Yormungarde,normal,passcode
+567,Darkworld Thorns,43500484,Darkworld Thorns,normal,passcode
+568,Anthrosaurus,89904598,Anthrosaurus,normal,passcode
+569,Drooling Lizard,16353197,Drooling Lizard,normal,passcode
+570,Trakadon,42348802,Trakodon,normal,passcode
+571,B. Dragon Jungle King,89832901,B. Dragon Jungle King,normal,passcode
+572,Empress Judge,15237615,Empress Judge,fusion,passcode
+573,Little D,42625254,Little D,normal,passcode
+574,Witch of the Black Forest,78010363,Witch of the Black Forest,effect,passcode
+575,Ancient One of the Deep Forest,14015067,Ancient One of the Deep Forest,normal,passcode
+576,Giant Scorpion of the Tundra,41403766,Giant Scorpion of the Tundra,normal,passcode
+577,Crow Goblin,77998771,Crow Goblin,normal,passcode
+578,Leo Wizard,04392470,Leo Wizard,normal,passcode
+579,Abyss Flower,40387124,Abyss Flower,normal,passcode
+580,Patrol Robo,76775123,Patrol Robo,effect,passcode
+581,Takuhee,03170832,Takuhee,normal,passcode
+582,Dark Witch,35565537,Dark Witch,normal,passcode
+583,Weather Report,72053645,Weather Report,effect,passcode
+584,Binding Chain,08058240,Binding Chain,normal,passcode
+585,Mechanical Snail,34442949,Mechanical Snail,normal,passcode
+586,Greenkappa,61831093,Greenkappa,effect,passcode
+587,Mon Larvas,07225792,Mon Larvas,normal,passcode
+588,Living Vase,34320307,Living Vase,normal,passcode
+589,Tentacle Plant,60715406,Tentacle Plant,normal,passcode
+590,Beaked Snake,06103114,Beaked Snake,normal,passcode
+591,Morphing Jar,33508719,Morphing Jar,effect,passcode
+592,Muse-A,69992868,Muse-A,normal,passcode
+593,Giant Turtle Who Feeds on Flames,96981563,Giant Turtle Who Feeds on Flames,normal,passcode
+594,Rose Spectre of Dunn,32485271,Rose Spectre of Dunn,fusion,passcode
+595,Fiend Refrection #1,68870276,Fiend Reflection #1,normal,passcode
+596,Ghoul with an Appetite,95265975,Ghoul with an Appetite,normal,passcode
+597,Pale Beast,21263083,Pale Beast,normal,passcode
+598,Little Chimera,68658728,Little Chimera,effect,passcode
+599,Violent Rain,94042337,Violent Rain,normal,passcode
+600,Key Mace #2,20541432,Key Mace #2,normal,passcode
+601,Tenderness,57935140,Tenderness,normal,passcode
+602,Penguin Soldier,93920745,Penguin Soldier,effect,passcode
+603,Fairy Dragon,20315854,Fairy Dragon,normal,passcode
+604,Obese Marmot of Nefariousness,56713552,Obese Marmot of Nefariousness,normal,passcode
+605,Liquid Beast,93108297,Liquid Beast,normal,passcode
+606,Twin Long Rods #2,29692206,Twin Long Rods #2,normal,passcode
+607,Great Bill,55691901,Great Bill,normal,passcode
+608,Shining Friendship,82085619,Shining Friendship,normal,passcode
+609,Bladefly,28470714,Bladefly,effect,passcode
+610,Electric Lizard,55875323,Electric Lizard,effect,passcode
+611,Hiro's Shadow Scout,81863068,Hiro's Shadow Scout,effect,passcode
+612,Lady of Faith,17358176,Lady of Faith,normal,passcode
+613,Twin-headed Thunder Dragon,54752875,Twin-Headed Thunder Dragon,fusion,passcode
+614,Hunter Spider,80141480,Hunter Spider,normal,passcode
+615,Armored Starfish,17535588,Armored Starfish,normal,passcode
+616,Hourglass of Courage,43530283,Hourglass of Courage,effect,passcode
+617,Marine Beast,29929832,Marine Beast,fusion,passcode
+618,Warrior of Tradition,56413937,Warrior of Tradition,fusion,passcode
+619,Rock Spirit,82818645,Rock Spirit,normal,passcode
+620,Snakeyashi,29802344,Snakeyashi,normal,passcode
+621,Succubus Knight,55291359,Succubus Knight,normal,passcode
+622,Ill Witch,81686058,Ill Witch,normal,passcode
+623,The Thing That Hides in the Mud,18180762,The Thing That Hides in the Mud,normal,passcode
+624,High Tide Gyojin,54579801,High Tide Gyojin,normal,passcode
+625,Fairy of the Fountain,81563416,Fairy of the Fountain,normal,passcode
+626,Amazon of the Seas,17968114,Amazon of the Seas,normal,passcode
+627,Nekogal #2,43352213,Nekogal #2,normal,passcode
+628,Witch's Apprentice,80741828,Witch's Apprentice,effect,passcode
+629,Armored Rat,16246527,Armored Rat,normal,passcode
+630,Ancient Lizard Warrior,43230671,Ancient Lizard Warrior,normal,passcode
+631,Maiden of the Moonlight,79629370,Maiden of the Moonlight,normal,passcode
+632,Stone Ogre Grotto,15023985,Stone Ogre Grotto,normal,passcode
+633,Winged Egg of New Life,42418084,Winged Egg of New Life,normal,passcode
+634,Night Lizard,78402798,Night Lizard,normal,passcode
+635,Queen's Double,05901497,Queen's Double,effect,passcode
+636,Blue-winged Crown,41396436,Blue-Winged Crown,normal,passcode
+637,Trent,78780140,Trent,normal,passcode
+638,Queen of Autumn Leaves,04179849,Queen of Autumn Leaves,normal,passcode
+639,Amphibious Bugroth,40173854,Amphibious Bugroth,fusion,passcode
+640,Acid Crawler,77568553,Acid Crawler,normal,passcode
+641,Invader of the Throne,03056267,Invader of the Throne,effect,passcode
+642,Mystical Sheep #1,30451366,Mystical Sheep #1,effect,passcode
+643,Disk Magician,76446915,Disk Magician,normal,passcode
+644,Flame Viper,02830619,Flame Viper,normal,passcode
+645,Royal Guard,39239728,Royal Guard,normal,passcode
+646,Gruesome Goo,65623423,Gruesome Goo,normal,passcode
+647,Hyosube,02118022,Hyosube,normal,passcode
+648,Machine Attacker,38116136,Machine Attacker,normal,passcode
+649,Hibikime,64501875,Hibikime,normal,passcode
+650,Whiptail Crow,91996584,Whiptail Crow,normal,passcode
+651,Kunai with Chain,37390589,Kunai with Chain,trap,passcode
+652,Magical Labyrinth,64389297,Magical Labyrinth,spell,passcode
+653,Warrior Elimination,90873992,Warrior Elimination,spell,passcode
+654,Salamandra,32268901,Salamandra,spell,passcode
+655,Cursebreaker,69666645,,spell,catalog-type
+656,Eternal Rest,95051344,Eternal Rest,spell,passcode
+657,Megamorph,22046459,Megamorph,spell,passcode
+658,Metalmorph,68540058,Metalmorph,trap,passcode
+659,Winged Trumpeter,94939166,,equip,catalog-type
+660,Stain Storm,21323861,Acid Rain,spell,passcode
+661,Crush Card,57728570,Crush Card Virus,trap,passcode
+662,Eradicating Aerosol,94716515,Eradicating Aerosol,spell,passcode
+663,Breath of Light,20101223,Breath of Light,spell,passcode
+664,Eternal Draught,56606928,Eternal Drought,spell,passcode
+665,Curse of Millennium Shield,83094937,,ritual,catalog-type
+666,Yamadron Ritual,29089635,,ritual,catalog-type
+667,Gate Guardian Ritual,56483330,,ritual,catalog-type
+668,Bright Castle,82878489,Shine Palace,spell,passcode
+669,Shadow Spell,29267084,Shadow Spell,trap,passcode
+670,Black Luster Ritual,55761792,Black Luster Ritual,spell,passcode
+671,Zera Ritual,81756897,Zera Ritual,spell,passcode
+672,Harpie's Feather Duster,18144506,Harpie's Feather Duster,spell,passcode
+673,War-lion Ritual,54539105,War-Lion Ritual,spell,passcode
+674,Beastry Mirror Ritual,81933259,Beastly Mirror Ritual,spell,passcode
+675,Ultimate Dragon,17928958,,ritual,catalog-type
+676,Commencement Dance,43417563,Commencement Dance,spell,passcode
+677,Hamburger Recipe,80811661,Hamburger Recipe,spell,passcode
+678,Revival of Sennen Genjin,16206366,,ritual,catalog-type
+679,Novox's Prayer,43694075,Novox's Prayer,spell,passcode
+680,Curse of Tri-Horned Dragon,79699070,,ritual,catalog-type
+681,House of Adhesive Tape,15083728,House of Adhesive Tape,trap,passcode
+682,Eatgaboon,42578427,Eatgaboon,trap,passcode
+683,Bear Trap,78977532,,trap,catalog-type
+684,Invisible Wire,15361130,,trap,catalog-type
+685,Acid Trap Hole,41356845,Acid Trap Hole,trap,passcode
+686,Widespread Ruin,77754944,Widespread Ruin,trap,passcode
+687,Goblin Fan,04149689,Goblin Fan,trap,passcode
+688,Bad Reaction to Simochi,40633297,Bad Reaction to Simochi,trap,passcode
+689,Reverse Trap,77622396,Reverse Trap,trap,passcode
+690,Fake Trap,03027001,Fake Trap,trap,passcode
+691,Revived of Serpent Night Dragon,39411600,,ritual,catalog-type
+692,Turtle Oath,76806714,Turtle Oath,spell,passcode
+693,Contruct of Mask,02304453,,ritual,catalog-type
+694,Resurrection of Chakra,39399168,Resurrection of Chakra,spell,passcode
+695,Puppet Ritual,05783166,,ritual,catalog-type
+696,Javelin Beetle Pact,41182875,Javelin Beetle Pact,spell,passcode
+697,Garma Sword Oath,78577570,Garma Sword Oath,spell,passcode
+698,Cosmo Queen's Prayer,04561679,,ritual,catalog-type
+699,Revival of Skeleton Rider,31066283,Revival of Dokurorider,spell,passcode
+700,Fortress Whale's Oath,77454922,Fortress Whale's Oath,spell,passcode
+701,Performance of Sword,N/A,Performance of Sword,ritual,name
+702,Hungry Burger,N/A,Hungry Burger,ritual,name
+703,Sengenjin,N/A,Sengenjin,normal,name
+704,Skull Guardian,N/A,Skull Guardian,ritual,name
+705,Tri-horned Dragon,N/A,Tri-Horned Dragon,normal,name
+706,Serpent Night Dragon,N/A,Serpent Night Dragon,normal,name
+707,Skull Knight,02504891,Skull Knight,fusion,passcode
+708,Cosmo Queen,N/A,Cosmo Queen,normal,name
+709,Chakra,N/A,Chakra,ritual,name
+710,Crab Turtle,N/A,Crab Turtle,ritual,name
+711,Mikazukinoyaiba,38277918,Mikazukinoyaiba,normal,passcode
+712,Meteor Dragon,64271667,Meteor Dragon,normal,passcode
+713,Meteor B. Dragon,N/A,Meteor Black Dragon,fusion,name
+714,Firewing Pegasus,27054370,Firewing Pegasus,normal,passcode
+715,Psycho-Puppet,N/A,,none,game-only
+716,Garma Sword,N/A,Garma Sword,ritual,name
+717,Javelin Beetle,N/A,Javelin Beetle,ritual,name
+718,Fortress Whale,N/A,Fortress Whale,ritual,name
+719,Dokurorider,N/A,Dokurorider,ritual,name
+720,Mask of Shine & Dark,N/A,,none,game-only
+721,Dark Magic Ritual,N/A,,ritual,catalog-type
+722,Magician of Black Chaos,N/A,Magician of Black Chaos,ritual,name

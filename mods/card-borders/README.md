@@ -9,7 +9,7 @@ card game does, without replacing any card's name, text, art, stats or rules.
 | --- | --- |
 | Normal Monster | gold (unchanged) |
 | Effect Monster | orange (unchanged) |
-| Fusion Monster | **purple** |
+| Fusion Monster (printed) | **purple** |
 | Ritual Monster | **blue** |
 | Spell / Equip | green (unchanged) |
 | Ritual Spell | **green** (the game draws them blue) |
@@ -17,15 +17,26 @@ card game does, without replacing any card's name, text, art, stats or rules.
 
 The table comes from the project's own research:
 
-- 122 monsters among the 204 fusion results (`notes/card-catalog.csv` and
-  `notes/research/fusion-and-drop-tables/fusions_by_result.csv`);
+- the 49 cards printed as Fusion Monsters
+  (`notes/research/card-types/tcg_frame_types.csv`);
 - the eleven ritual monsters — Zera The Mant, Black Luster Soldier,
   Performance of Sword, Hungry Burger, Skull Guardian, Chakra, Crab Turtle,
   Javelin Beetle, Fortress Whale, Dokurorider, Magician of Black Chaos;
 - the 24 Ritual Spell cards (every card whose catalog type is `Ritual`).
 
-A fusion result that is a Spell, Trap, Ritual or Equip card keeps its kind's
-color: only a monster becomes purple.
+## A fusion result is not a Fusion Monster
+
+Forbidden Memories has no Fusion Monster type. Its fusion table says which card
+a pair of materials turns into, and those results include ordinary monsters:
+Mystical Elf, Summoned Skull, Blackland Fire Dragon, Celtic Guardian and 88
+more are Normal Monsters that the game happens to let you fuse into. It misses
+printed Fusion Monsters too: Blue-Eyes Ultimate Dragon is purple even though
+the game's fusion table never produces it.
+
+So this mod colors the card that was **printed** purple, not every card the
+game can fuse into. To see a fusion actually happen, use the dynamic board
+rule below: it colors a card when it was Fusion Summoned, whatever its printed
+frame.
 
 ## Dynamic field borders
 
@@ -39,8 +50,11 @@ of a monster on the duel board by how it arrived:
 
 The card view, the hand, the Library and the deck keep the static identity
 color: a fusion monster is purple in the card viewer even when it was played
-from the hand. The setting is read when the game starts, so changing it asks
-for a restart, like the rest of the mod.
+from the hand. On the board the summon wins: a printed Fusion Monster played
+from your hand is drawn gold (or orange for an effect monster), because in
+Forbidden Memories that is a normal summon, and only a Fusion Summon makes it
+purple. The setting is read when the game starts, so changing it asks for a
+restart, like the rest of the mod.
 
 ## Switch
 
@@ -84,4 +98,10 @@ python -m unittest tools.agent.tests.test_card_border_frames
 ```
 
 `mod.json` is the source of truth once generated; the test fails when the
-committed table and `notes/` disagree.
+committed table and `notes/` disagree. The purple ids come from the committed
+research file, not from the fusion tables; regenerating *that* needs network
+access and is described in `notes/research/card-types/README.md`.
+
+Version 1.1 dropped the 92 ordinary monsters that 1.0 colored purple and added
+19 printed Fusion Monsters. The setting key, its default and the mod API level
+are unchanged, so upgrading is a plain overwrite.

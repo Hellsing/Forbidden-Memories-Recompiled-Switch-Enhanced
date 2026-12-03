@@ -2044,7 +2044,7 @@ rules whenever it is the last entry for that card.
 
 ```json
 "card_frames": {
-    "purple": [2, 9, 10],
+    "purple": [37, 69, 92],
     "blue": [360, 364],
     "green": [665, 666]
 }
@@ -2060,21 +2060,31 @@ rules whenever it is the last entry for that card.
   about a color without either losing its own work.
 - `min_api` 31.
 
+A card id here is an identity claim, not a rule. The game's fusion table is
+not one: 122 of the 621 monsters appear as a fusion result, but most were
+printed as ordinary Normal Monsters (Mystical Elf, Summoned Skull, Blackland
+Fire Dragon, Celtic Guardian), and printed Fusion Monsters such as Blue-Eyes
+Ultimate Dragon are not in the table at all. `notes/research/card-types/` has
+the printed frame type of all 722 cards; do not generate `purple` from
+`fusions_by_result.csv`.
+
 The mod that provides the table also decides the field colors. With its
 setting `dynamic_origins` on, a monster on the board is purple when it was
 Fusion Summoned and blue when it was Ritual Summoned; the same card played
 from the hand shows its type's color (`gold`, or `orange` for an effect
 monster). The card view, the hand and the Library always show the table's
-identity color. The setting belongs to the mod: a `card_frames` mod without it
-leaves the field alone. With a `card_layout` anime frame on, the style's own
-color wins in the card view and the hand, as every style does; the field
-colors still apply.
+identity color. That includes the printed Fusion Monsters: a Blue-Eyes
+Ultimate Dragon in the hand is purple, and gold on the board only when you
+play it from the hand instead of fusing into it. The setting belongs to the
+mod: a `card_frames` mod without it leaves the field alone. With a
+`card_layout` anime frame on, the style's own color wins in the card view and
+the hand, as every style does; the field colors still apply.
 
-`mods/card-borders` is the shipped table: the 122 monsters among the game's
-204 fusion results purple, the eleven ritual monsters blue and the 24 Ritual
-Spell cards green. `tools/pc/card_border_frames.py` regenerates it, and
+`mods/card-borders` is the shipped table: the 49 printed Fusion Monsters
+purple, the eleven ritual monsters blue and the 24 Ritual Spell cards green.
+`tools/pc/card_border_frames.py` regenerates it, and
 `tools/agent/tests/test_card_border_frames.py` keeps it in step with the
-catalog research.
+catalog and the printed-type research.
 
 ## The duel's pictures
 

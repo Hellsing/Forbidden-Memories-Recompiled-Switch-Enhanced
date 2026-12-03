@@ -11,12 +11,18 @@ name, text, art, stats or rules.
 
 Where each color comes from:
 
-* purple: the monsters among the 204 fusion results
-  (notes/research/fusion-and-drop-tables/fusions_by_result.csv). A fusion
-  result that is a Spell, Trap, Ritual or Equip keeps its kind's color.
+* purple: the cards printed as Fusion Monsters
+  (notes/research/card-types/tcg_frame_types.csv). The game has no Fusion
+  Monster type: 122 of its 621 monsters appear as a fusion result, but most
+  of them were printed as ordinary Normal Monsters, and printed Fusion
+  Monsters such as Blue-Eyes Ultimate Dragon are not in its fusion table. A
+  fusion result is not a color (notes/research/card-types/README.md).
 * blue: the game's eleven ritual monsters, the results of the 24 Ritual
   Spell cards.
 * green: every Ritual Spell card in notes/card-catalog.csv.
+
+Purple is also the board's color for a monster that was actually Fusion
+Summoned, through the mod's "dynamic_origins" setting.
 """
 
 from __future__ import annotations
@@ -31,11 +37,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 CATALOG = ROOT / "notes" / "card-catalog.csv"
 FUSIONS = ROOT / "notes" / "research" / "fusion-and-drop-tables" / "fusions_by_result.csv"
+FRAME_TYPES = ROOT / "notes" / "research" / "card-types" / "tcg_frame_types.csv"
 MANIFEST = ROOT / "mods" / "card-borders" / "mod.json"
 
-# The catalog's type column for the cards that are not monsters. A fusion
-# result of one of these keeps its kind's color: only a monster can be
-# purple.
+# The catalog's type column for the cards that are not monsters. A card that
+# is not a monster in the game cannot be a Fusion Monster.
 NON_MONSTER_TYPES = {"Magic", "Trap", "Ritual", "Equip"}
 
 # The eleven ritual monsters of Forbidden Memories (the 24 Ritual Spell cards
@@ -50,25 +56,48 @@ def read_catalog() -> dict[int, dict[str, str]]:
 
 
 def fusion_results() -> list[int]:
+    """Every card the game's fusion table can produce.
+
+    Not a color source: most of these were printed as ordinary Normal
+    Monsters and some printed Fusion Monsters are missing from it. The tests
+    use it to prove that a fusion result alone never makes a card purple.
+    """
     with FUSIONS.open(newline="", encoding="utf-8-sig") as handle:
         return [int(row["result_id"]) for row in csv.DictReader(handle)]
 
 
+def read_frame_types() -> dict[int, str]:
+    """The printed TCG frame type of every card, by Forbidden Memories id."""
+    with FRAME_TYPES.open(newline="", encoding="utf-8-sig") as handle:
+        rows = list(csv.DictReader(handle))
+    seen: dict[int, str] = {}
+    for row in rows:
+        card = int(row["fm_id"])
+        if card in seen:
+            raise SystemExit(f"{FRAME_TYPES.name} lists card {card} twice")
+        seen[card] = row["frame_type"]
+    return seen
+
+
 def build_card_frames() -> dict[str, list[int]]:
     catalog = read_catalog()
-    results = fusion_results()
-    missing = sorted({card for card in results if card not in catalog})
+    frame_types = read_frame_types()
+    missing = sorted(set(catalog) - set(frame_types))
     if missing:
-        raise SystemExit(f"fusion results not in the catalog: {missing}")
+        raise SystemExit(f"cards with no printed frame type: {missing}")
+    extra = sorted(set(frame_types) - set(catalog))
+    if extra:
+        raise SystemExit(f"printed frame types for cards not in the catalog: {extra}")
     for card in RITUAL_MONSTERS:
         if card not in catalog:
             raise SystemExit(f"ritual monster {card} is not in the catalog")
         if catalog[card]["type"] in NON_MONSTER_TYPES:
             raise SystemExit(f"ritual monster {card} is a {catalog[card]['type']}")
 
-    purple = sorted(
-        card for card in results if catalog[card]["type"] not in NON_MONSTER_TYPES
-    )
+    purple = sorted(card for card, frame in frame_types.items() if frame == "fusion")
+    for card in purple:
+        if catalog[card]["type"] in NON_MONSTER_TYPES:
+            raise SystemExit(f"fusion monster {card} is a {catalog[card]['type']}")
     blue = sorted(RITUAL_MONSTERS)
     green = sorted(
         card for card, row in catalog.items() if row["type"] == "Ritual"
@@ -83,11 +112,11 @@ def build_manifest() -> dict:
     return {
         "id": "card-borders",
         "name": "TCG card borders",
-        "version": "1.0",
+        "version": "1.1",
         "author": "DecompRecomp",
         "description": (
-            "Colors fusion monsters purple, ritual monsters blue and Ritual "
-            "Spell cards green, as in the card game. Its Dynamic field "
+            "Colors printed Fusion Monsters purple, ritual monsters blue and "
+            "Ritual Spell cards green, as in the card game. Its Dynamic field "
             "borders setting also colors a monster on the board by how it "
             "was summoned."
         ),

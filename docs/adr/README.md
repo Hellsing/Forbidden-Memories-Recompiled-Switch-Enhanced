@@ -12,3 +12,4 @@ dated, and states the context, the decision, and what it costs.
 | [0004](0004-agent-operating-system.md) | The agent operating system | Accepted |
 | [0005](0005-fork-versioning.md) | Fork versioning: switch releases and dev pre-releases | Accepted |
 | [0006](0006-card-frames.md) | Card frame colors are a data table | Accepted |
+| [0007](0007-fusion-borders-are-printed.md) | Fusion borders follow the printed card | Accepted |
