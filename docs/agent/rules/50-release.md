@@ -6,12 +6,15 @@ is not a release. A CI green check is not a console pass.
 ## Version
 
 ```text
-vX.Y.Z-switch.N
+vX.Y.Z-switch.N      a Switch build of the upstream release vX.Y.Z (full release)
+vX.Y.Z-dev.N         a fork milestone (GitHub pre-release; never /releases/latest)
 ```
 
-- `X.Y.Z` is the stable upstream release this fork is based on.
-- `N` starts at 1 and increments for Switch-only fixes.
-- No pre-release suffix, no `dev-*`, no reuse, no moved tags.
+- `X.Y.Z` is the stable upstream release this fork is based on. A `-dev.N`
+  release names that base in its notes even when the milestone is not a
+  rebuild of a newer upstream tag.
+- `N` starts at 1 and increments for Switch-only fixes or the next milestone.
+- No reuse and no moved tags. A published release is immutable; fix forward.
 
 ## Preflight
 
@@ -41,7 +44,7 @@ Record:
 - commit SHA and tag;
 - GNU build ID;
 - SHA-256 of `.nro` and ZIP;
-- compiler/tool versions and the `macos-15` run URL;
+- compiler/tool versions and the `switch-release.yml` run URL;
 - the exact package contents.
 
 ## Package inspection

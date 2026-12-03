@@ -66,7 +66,7 @@ save format, or the mod linkage table and you cannot explain both sides.
 
 Active on this fork:
 
-- `switch-release.yml` — build every push/PR; draft on `v*-switch.*` tags.
+- `switch-release.yml` — build every push/PR; draft on `v*-switch.*` and `v*-dev.*` tags.
 - `switch-sync-upstream.yml` — every six hours; merges a stable upstream tag.
 - `agent-rules.yml` — repository invariants on PR and `master`.
 
@@ -82,13 +82,17 @@ equivalent locally or in a throwaway fork.
 ## Tags
 
 ```text
-vX.Y.Z-switch.N
+vX.Y.Z-switch.N      a full release, built on the stable upstream release vX.Y.Z
+vX.Y.Z-dev.N         a fork milestone, published as a GitHub pre-release
 ```
 
-- `X.Y.Z` must be a stable upstream release, no hyphen.
-- `N` starts at 1; increments for Switch-only fixes.
+- `X.Y.Z` must be a stable upstream release, no hyphen; a `-dev.N` tag names
+  that base in its notes even when it is not a rebuild of a newer tag.
+- `N` starts at 1; increments for Switch-only fixes or the next milestone.
 - Annotated tags only. Never move or delete a published tag.
 - The tag message names the upstream base.
+- A `-dev.N` release is a pre-release: never `/releases/latest`, never published
+  before a console pass.
 
 ## Rollback
 

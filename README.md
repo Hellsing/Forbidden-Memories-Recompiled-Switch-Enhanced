@@ -7,8 +7,8 @@ text of the European translations.
 This is an unofficial fork of [Yu-Gi-Oh! Forbidden Memories Recompiled](https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled), which rebuilt
 the game from C that matches the original byte for byte and ported it to Windows, Linux,
 macOS and Android. This fork adds the Switch port only, and follows the upstream: each of its
-stable releases is released here for the Switch. Problems with the Switch build belong here,
-not upstream.
+stable releases is released here for the Switch. The Switch port and its releases are
+maintained by Hellsing. Problems with the Switch build belong here, not upstream.
 
 ![Your field at 4x resolution with 3D Monsters](docs/screenshots/field.jpg)
 
@@ -24,7 +24,7 @@ not upstream.
 
 ## Install
 
-1. Download `yfm-redecomp-<version>-switch.zip` from [Releases](https://github.com/hitaloose/Yu-Gi-Oh-Forbidden-Memories-Recompiled/releases/latest).
+1. Download `yfm-redecomp-<version>-switch.zip` from [Releases](https://github.com/Hellsing/Yu-Gi-Oh-Forbidden-Memories-Recompiled/releases/latest).
 2. Unpack it onto the SD card's root (or copy `yfm-redecomp-<version>-switch.nro` alone into
    `sdmc:/switch/`: it makes `sdmc:/switch/yfm-redecomp/` with `game/`, `mods/` and `user/` on
    its first start).
@@ -61,7 +61,10 @@ copied into an empty slot. Emulator save states are not memory cards; save in ga
 A release is named `vX.Y.Z-switch.N`: the upstream release `vX.Y.Z` it is built on, and `N`,
 the Switch build of it (`.1` first, then fixes of the Switch port only). A workflow watches the
 upstream and drafts `vX.Y.Z-switch.1` when it releases; it is published once tried on a Switch.
-See [Nintendo Switch](notes/switch.md), "Fork releases".
+
+Fork milestones are pre-releases named `vX.Y.Z-dev.N` (for example `v0.1.0-dev.1`). They name
+the upstream base they build on, `/releases/latest` never points at them, and they are
+published only after a console pass. See [Nintendo Switch](notes/switch.md), "Fork releases".
 
 ## Build
 
@@ -70,7 +73,8 @@ MEMORIES_VERSION=v0.3.0-switch.1 python3 tools/pc/build.py --target switch
 python3 tools/pc/package_switch.py --version v0.3.0-switch.1
 ```
 
-needs macOS on Apple Silicon and devkitPro (devkitA64, libnx, the Switch portlibs). The
+needs the pinned LLVM 21 and devkitPro (devkitA64, libnx, the Switch portlibs); the CI builds
+it on `ubuntu-24.04`, and macOS on Apple Silicon works too. The
 toolchain, the memory layout and the packaging: [Nintendo Switch](notes/switch.md).
 
 The PC, macOS and Android builds, the matching decompilation and their docs are the
@@ -112,7 +116,7 @@ _Generated from `config/slus_01411/functions.csv` and `config/slus_01411/overlay
 ## Community
 
 The upstream's [Discord](https://discord.gg/Gn6Mag52q) is about the game and the PC port.
-Report Switch problems in this fork's [issues](https://github.com/hitaloose/Yu-Gi-Oh-Forbidden-Memories-Recompiled/issues).
+Report Switch problems in this fork's [issues](https://github.com/Hellsing/Yu-Gi-Oh-Forbidden-Memories-Recompiled/issues).
 
 ## License
 

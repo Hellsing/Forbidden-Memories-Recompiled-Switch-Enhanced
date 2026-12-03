@@ -133,7 +133,7 @@ SECRET_PATTERNS: Sequence[Tuple[str, re.Pattern]] = (
     ),
 )
 
-TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)-switch\.(\d+)$")
+TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)-(switch|dev)\.(\d+)$")
 
 
 # --------------------------------------------------------------------------
@@ -170,11 +170,18 @@ def scan_text_for_secrets(text: str) -> List[Tuple[int, str]]:
     return findings
 
 
+def release_kind(tag: str) -> Optional[str]:
+    """The tag's family: "switch" (an upstream release build) or "dev" (a
+    fork milestone pre-release), or None when it is not a release tag."""
+    match = TAG_RE.match(tag)
+    return match.group(4) if match else None
+
+
 def valid_release_tag(tag: str) -> bool:
     match = TAG_RE.match(tag)
     if not match:
         return False
-    return int(match.group(4)) >= 1
+    return int(match.group(5)) >= 1
 
 
 def parse_attributes(text: str) -> List[Tuple[str, List[str]]]:
@@ -468,8 +475,9 @@ def check_workflows(report: Report) -> None:
     release = workflow_dir / "switch-release.yml"
     if release.is_file():
         text = release.read_text(encoding="utf-8", errors="ignore")
-        if "macos-15" not in text:
-            problems.append("switch-release.yml is not pinned to macos-15")
+        # ADR 0005: releases are built on the pinned ubuntu-24.04 toolchain.
+        if "runs-on: ubuntu-24.04" not in text:
+            problems.append("switch-release.yml does not build releases on ubuntu-24.04")
         if "package_switch.py" not in text:
             problems.append("switch-release.yml does not package the Switch build")
 

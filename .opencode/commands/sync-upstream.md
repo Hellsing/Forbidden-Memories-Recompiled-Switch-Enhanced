@@ -12,7 +12,7 @@ Use the `upstream-sync` skill for tag `$ARGUMENTS`.
 4. Resolve conflicts by ownership from the skill. If a conflict touches matching
    bytes, memory layout or save format and both sides are not understood, abort
    and report the files. Do not guess.
-5. Verify: rules, unit tests, diff check, then the `macos-26` tag build and console
+5. Verify: rules, unit tests, diff check, then the `ubuntu-24.04` tag build and console
    smoke. A merge is not done until the build is green.
 6. Report the tag, merge commit, conflicts resolved, verification status, and
    the next tag (`vX.Y.Z-switch.1`).

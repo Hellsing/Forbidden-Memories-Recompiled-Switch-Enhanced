@@ -3,20 +3,21 @@ name: Switch release
 # This fork's own build (notes/switch.md, "Fork releases"). Every push to
 # master and every pull request builds the homebrew as a check; a
 # vX.Y.Z-switch.N tag (pushed by hand, or by switch-sync-upstream.yml after an
-# upstream release) also makes a draft release with the .nro and the ZIP, to
-# test on a Switch and publish. The upstream's workflows stay in the tree, so
-# its changes merge cleanly, but are disabled on this repository.
+# upstream release) or a vX.Y.Z-dev.N fork milestone also makes a draft release
+# with the .nro and the ZIP, to test on a Switch and publish. The upstream's
+# workflows stay in the tree, so its changes merge cleanly, but are disabled on
+# this repository.
 
 on:
   push:
     branches: [master]
-    tags: ['v*-switch.*']
+    tags: ['v*-switch.*', 'v*-dev.*']
   pull_request:
     branches: [master]
   workflow_dispatch:
     inputs:
       tag:
-        description: An existing vX.Y.Z-switch.N tag to build and draft a release for (empty builds only)
+        description: An existing vX.Y.Z-switch.N or vX.Y.Z-dev.N tag to build and draft a release for (empty builds only)
         required: false
         type: string
 
@@ -33,17 +34,18 @@ jobs:
   # host's toolchain (macos_toolchain.json, linux_toolchain.json), with
   # devkitPro's devkitA64, libnx and portlibs for linking.
   #
-  # A tag builds on macOS, the release authority (ADR 0002). A branch or pull
-  # request builds the same tree on ubuntu-24.04: GitHub's hosted macOS pool
-  # returned no runner at all on 2026-12-02 (jobs cancelled with zero steps
-  # after the 15-minute acquisition timeout, macos-15 and macos-26 alike), and
-  # Linux is the pool that is reliably available.
+  # A tag builds the release artifact on ubuntu-24.04: the same pinned LLVM 21
+  # and devkitA64 that pass the portable suite, and the pool that is reliably
+  # available (GitHub's hosted macOS pool returned no runner at all on
+  # 2026-12-02/03). ADR 0002 and 0005 record that choice; a macOS build stays
+  # possible with the same sources.
   build:
     name: package (switch)
-    runs-on: ${{ (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) && 'macos-26' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     outputs:
       tag: ${{ steps.version.outputs.tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
     defaults:
       run:
         shell: bash
@@ -56,12 +58,20 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: |
           tag="$INPUT_TAG"
+          prerelease=false
           if [ -z "$tag" ] && [ "$REF_TYPE" = tag ]; then tag="$REF_NAME"; fi
-          if [ -n "$tag" ] && ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-switch\.[0-9]+$ ]]; then
-            echo "::error::$tag is not a vX.Y.Z-switch.N tag"
-            exit 1
+          if [ -n "$tag" ]; then
+            if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-switch\.[0-9]+$ ]]; then
+              prerelease=false
+            elif [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$ ]]; then
+              prerelease=true
+            else
+              echo "::error::$tag is not a vX.Y.Z-switch.N or a vX.Y.Z-dev.N tag"
+              exit 1
+            fi
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
           echo "PACKAGE_VERSION=${tag:-dev-${GITHUB_SHA:0:12}}" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
@@ -186,20 +196,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.build.outputs.tag }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
           UPSTREAM: krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled
+          UPSTREAM_BASE: v0.3.0
         run: |
-          base="${RELEASE_TAG%-switch.*}"
+          case "$RELEASE_TAG" in
+            *-switch.*) base="${RELEASE_TAG%-switch.*}"; kind="release" ;;
+            *-dev.*) base="$UPSTREAM_BASE"; kind="fork dev pre-release" ;;
+            *) echo "::error::$RELEASE_TAG has no known family"; exit 1 ;;
+          esac
           cat > notes.md <<EOF
-          Nintendo Switch homebrew, based on the upstream release [$base](https://github.com/$UPSTREAM/releases/tag/$base) (its changes are listed there).
+          Nintendo Switch homebrew ($kind), based on the upstream release [$base](https://github.com/$UPSTREAM/releases/tag/$base) (its changes are listed there).
 
           **Install:** unpack \`yfm-redecomp-$RELEASE_TAG-switch.zip\` onto the SD card's root (or copy the \`.nro\` alone into \`sdmc:/switch/\`), put your USA disc's \`.bin\` in \`sdmc:/switch/yfm-redecomp/game/\` and start the homebrew **in place of a game** (hold **R** while starting any game). See the [README](https://github.com/$GH_REPO#readme).
 
           EOF
           if gh release view "$RELEASE_TAG" --json isDraft > release-state.json; then
             python3 -c 'import json; assert json.load(open("release-state.json"))["isDraft"], "Refusing to replace a published release"'
-            gh release edit "$RELEASE_TAG" --prerelease=false
+            gh release edit "$RELEASE_TAG" --prerelease="$PRERELEASE"
           else
-            gh release create "$RELEASE_TAG" --verify-tag --draft --prerelease=false \
+            gh release create "$RELEASE_TAG" --verify-tag --draft --prerelease="$PRERELEASE" \
               --title "$RELEASE_TAG" --notes-file notes.md --generate-notes
           fi
           gh release upload "$RELEASE_TAG" release/* --clobber

@@ -78,6 +78,13 @@ sdmc:/switch/yfm-redecomp/mods/ come with this release; their code
 Data mods (texture packs, card and drop changes) work: put each one's
 folder in the same mods/ folder. Other mods that contain code do not run
 on the Switch.
+
+Credits
+-------
+Switch port and this release: Hellsing. The decompilation and the PC, macOS
+and Android ports are the upstream project's (MIT). 3D Monsters, AI Hard
+Mode, Hand Camera and Yamyi Mods are their authors' mods. Yu-Gi-Oh! belongs
+to Konami; nothing here grants rights to the game or its assets.
 """
 
 

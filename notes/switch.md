@@ -224,7 +224,14 @@ This repository is a fork of
 rebase), so a merge only has to resolve what changed since the last one.
 
 - **Tags**: `vX.Y.Z-switch.N`, the upstream release `vX.Y.Z` and the Switch
-  build of it, `.1` first. Each is a full release, not a pre-release.
+  build of it, `.1` first; each is a full release. `vX.Y.Z-dev.N` is a fork
+  milestone and a GitHub **pre-release**, never `/releases/latest`; its notes
+  name the upstream base it builds on. Both are drafted by CI and published
+  only after a console pass.
+- **Build host**: `switch-release.yml` builds tags on `ubuntu-24.04` with the
+  pinned LLVM 21 and devkitA64 (ADR 0002, ADR 0005). A macOS Apple Silicon
+  build with the same sources is still supported locally; GitHub's hosted
+  macOS pool has repeatedly returned no runner.
 - **Upstream releases**: `.github/workflows/switch-sync-upstream.yml` looks
   at the upstream's latest stable release every six hours (its
   pre-releases are left alone; a manual run can name a tag). One with no

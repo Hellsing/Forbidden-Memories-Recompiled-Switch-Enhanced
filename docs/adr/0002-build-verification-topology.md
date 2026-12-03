@@ -1,6 +1,8 @@
 # 0002 — Build and verification topology
 
 - **Status:** Accepted
+- **Amended by:** [0005](0005-fork-versioning.md) — a release may be built on
+  `ubuntu-24.04` with the same pinned toolchain; macOS remains supported.
 - **Date:** 2026-12-02
 - **Deciders:** fork maintainer
 - **Related:** `.github/workflows/switch-release.yml`, `notes/switch.md` →

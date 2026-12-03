@@ -27,7 +27,7 @@ and Android; this fork adds and maintains the Switch port and releases it.
 
 **What ships.** `yfm-redecomp-<version>-switch.nro` and
 `yfm-redecomp-<version>-switch.zip`, with SHA-256 files, built from a tag on
-`macos-26` and drafted as a GitHub release.
+`ubuntu-24.04` and drafted as a GitHub release.
 
 **What never ships.** Retail disc data, BIOS files, encryption keys, memory-card
 images, or any user save. The player supplies their own legally obtained disc.
@@ -108,9 +108,9 @@ There are four environments. They are not interchangeable.
 | Environment | Can do | Cannot do | Authority |
 | --- | --- | --- | --- |
 | Windows workstation (this checkout) | Docs, rules, Python tooling, static review, git work | Authoritative Switch build, console run | Analysis only |
-| `macos-26` GitHub runner | Pinned LLVM 21 + guest IR pass, devkitA64/libnx, package `.nro`/ZIP (tag builds) | Real console behavior | Release-build authority |
+| `ubuntu-24.04` GitHub runner | Rules, portable CMake tests, and the Switch release build (pinned LLVM 21 + devkitA64) | Real console behavior | Release-build and regression authority |
+| macOS Apple Silicon (local) | The same Switch build with devkitPro | CI automation | Supported build host (ADR 0005) |
 | Switch 1 + Atmosphère | Boot, memory layout, input, rendering, saves, performance | Reproducible clean build | Acceptance authority |
-| `ubuntu-24.04` runner | Rules checks, portable CMake tests; the Switch verification build for branches and PRs (same pinned LLVM 21 + devkitA64) | A release build; upstream matching workflows are disabled on this fork | Regression authority for portable tests and for the tree |
 
 ### Commands
 
@@ -142,9 +142,9 @@ rest `NOT PERFORMED`, and writes a JSON report under `.ecc/reports/`.
 | --- | --- |
 | Docs / rules only | `rules_check.py` passes; links resolve; no build claim |
 | `tools/agent/**` | Unit tests pass; `rules_check.py` passes |
-| Switch platform C | Switch verification build passes (`ubuntu-24.04` for a PR, `macos-26` for a tag); console smoke or a named owner + issue for the missing console run |
+| Switch platform C | Switch verification build passes (`ubuntu-24.04`, for a PR and for a tag); console smoke or a named owner + issue for the missing console run |
 | Native port C | Relevant `tests/pc/` target passes; CI build passes |
-| Upstream merge | Clean merge, `macos-26` tag build, console smoke, new `-switch.N` tag |
+| Upstream merge | Clean merge, `ubuntu-24.04` tag build, console smoke, new `-switch.N` tag |
 | Release | Console acceptance, SHA-256, draft release notes, upgrade-over-old test |
 | Matching/decomp | Clean `make match` reaches the retail SHA-256 on the upstream tree or a local private-disc run; this fork's matching workflows are disabled |
 
@@ -254,7 +254,7 @@ Conflict protocol:
 6. Abort rather than guess: `git merge --abort`, then open an issue listing the
    conflicting files.
 
-After a successful merge: build on `macos-26`, smoke on console, tag
+After a successful merge: build on `ubuntu-24.04`, smoke on console, tag
 `vX.Y.Z-switch.1`, push the tag, test the draft, publish. A Switch-only fix gets
 the next `N` (`vX.Y.Z-switch.N+1`).
 
@@ -265,7 +265,10 @@ Full procedure: `docs/agent/rules/20-fork-and-upstream.md` and
 
 ## 7. Releases
 
-- Tag format: `v<upstream>.<minor>.<patch>-switch.<N>`, e.g. `v0.3.0-switch.3`.
+- Tag formats: `v<upstream>.<minor>.<patch>-switch.<N>` for a Switch build of
+  an upstream release (e.g. `v0.3.0-switch.3`), and
+  `v<X>.<Y>.<Z>-dev.<N>` for a fork milestone (e.g. `v0.1.0-dev.1`), which is
+  a GitHub **pre-release** and never `/releases/latest`.
 - `switch-release.yml` builds every push and PR; a tag drafts a release.
 - **A draft is not a release.** Publish only after a console pass.
 - Every release carries the `.nro`, the SD-card ZIP, and `.sha256` files.

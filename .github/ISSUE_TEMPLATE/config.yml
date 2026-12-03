@@ -1,7 +1,7 @@
 blank_issues_enabled: true
 contact_links:
   - name: PC, macOS or Android problem
-    url: https://github.com/Unchiga/Yu-Gi-Oh-Forbidden-Memories-Recompiled/issues
+    url: https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled/issues
     about: The upstream project owns the desktop and Android ports.
   - name: Upstream Discord
     url: https://discord.gg/Gn6Mag52q
