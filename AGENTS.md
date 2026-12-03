@@ -148,13 +148,16 @@ rest `NOT PERFORMED`, and writes a JSON report under `.ecc/reports/`.
 | Docs / rules only | `rules_check.py` passes; links resolve; no build claim |
 | `tools/agent/**` | Unit tests pass; `rules_check.py` passes |
 | Switch platform C | Switch verification build passes (`ubuntu-24.04`, for a PR and for a tag); console smoke or a named owner + issue for the missing console run |
-| Native port C | Relevant `tests/pc/` target passes; CI build passes |
+| Native port C | Relevant `tests/pc/` target passes (`python tools/pc/check_pc_windows.py` on Windows); CI build passes |
 | Upstream merge | Clean merge, `ubuntu-24.04` tag build, console smoke, new `-switch.N` tag |
 | Release | Console acceptance, SHA-256, draft release notes, upgrade-over-old test |
 | Matching/decomp | Clean `make match` reaches the retail SHA-256 on the upstream tree or a local private-disc run; this fork's matching workflows are disabled |
 
 Never write "tested" or "works" without naming the environment and the command.
 Never turn a missing check into a pass.
+
+Every row also ends on `origin`: committed on the working branch and pushed
+(§5.5). Evidence that is not pushed is not handed over.
 
 ---
 
@@ -207,7 +210,7 @@ Use the `evidence-verify` skill. Minimum:
 5. Diff review: every changed file is intentional; no generated, retail or
    secret file is staged
 
-### 5.5 Commit
+### 5.5 Commit and push
 
 Conventional Commits, imperative, scoped:
 
@@ -225,12 +228,27 @@ Types: `feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `perf`, `ci`,
 One logical change per commit. Checkpoint commits are allowed while iterating;
 squash only after the evidence is copied into the PR body or final commit.
 
-**Done means committed.** A task that changes the tree is not finished until
-the intended change is committed on the working branch and `git status --short`
-is empty. Report the commit hash. Leave work uncommitted only when the user
-explicitly asked for a review, a diff, or a checkpoint without a commit; say so
-in the final message. A missing check does not block the commit: record
-`Verify: NOT PERFORMED + owner` and keep the gap visible.
+**Done means committed and pushed.** A task that changes the tree is not
+finished until the intended change is committed on the working branch and
+pushed to `origin`:
+
+```sh
+git push origin <branch>
+git status -sb                      # no "ahead"
+git rev-list --count '@{u}..HEAD'   # 0
+```
+
+Report the **pushed** commit hash and the remote branch. `git status --short`
+is empty and the branch is level with its upstream. Leave work local only when
+the user explicitly asked for a review, a diff, or a checkpoint without a
+commit, or when the push is impossible (no credentials, remote rejected): say
+so and name exactly what is left unpushed. Never force-push, never push
+`upstream`, and never publish a release before its console acceptance
+(`docs/agent/rules/50-release.md`). A credential is never printed, echoed or
+passed on a command line.
+
+A missing check does not block the commit: record `Verify: NOT PERFORMED +
+owner` and keep the gap visible.
 
 ---
 

@@ -21,9 +21,12 @@ console behavior.
 | 5. Console | `switch-port` acceptance checklist | acceptance authority |
 | 6. Security | secret/path diff review, workflow permissions | local + CI |
 | 7. Diff | `git diff --check`, staged-file review | local |
+| 8. Push | `git push origin <branch>`, `git status -sb` shows no `ahead` | local + origin |
 
-`python tools/agent/verify.py` runs phases 0–2 and 7, and optionally 3–4 with
-flags. It writes `.ecc/reports/verify-<utc>.json`.
+`python tools/agent/verify.py` runs phases 0–2 and 7, reports the branch's
+relationship with its upstream (the read-only half of phase 8), and optionally
+runs 3–4 with flags. It never pushes. It writes
+`.ecc/reports/verify-<utc>.json`.
 
 Do not run a phase that the environment cannot support just to fill a row. Mark
 it `NOT PERFORMED` and state the dependency.
@@ -56,6 +59,7 @@ Security:
   Workflows:   PASS (contents: read)
 
 Overall:       LOCAL PASS / TARGET NOT VERIFIED
+Push:          origin/<branch> <sha> (level with upstream)
 Blocked by:    macOS build + console smoke
 ```
 
@@ -66,10 +70,16 @@ Blocked by:    macOS build + console smoke
   reason.
 - A skipped test is `NOT PERFORMED`, never `PASS`.
 - If the diff includes generated or retail files, stop and remove them.
-- Verification ends in a commit. After the report, commit the intended changes
-  with `Why/How/Verify` and confirm `git status --short` is empty; an
-  uncommitted handover is incomplete unless the user asked for a review-only
-  diff or a no-commit checkpoint.
+- Verification ends in a commit and a push. After the report, commit the
+  intended changes with `Why/How/Verify`, push the branch, and confirm
+  `git status -sb` shows no `ahead` with `git status --short` empty. An
+  uncommitted or unpushed handover is incomplete unless the user asked for a
+  review-only diff or a no-commit checkpoint, or the push is impossible (say
+  which, and what remains local). Never force-push, never push `upstream`, and
+  never publish a release before console acceptance.
+- The native phase on Windows is `python tools/pc/check_pc_windows.py`, not a
+  bare `cmake`: MSVC is unsupported and would build 64-bit while skipping the
+  `-m32` tests.
 - After an upstream merge, phases 4 and 5 are mandatory before tagging.
 - After a release, verify the published assets, not the local `dist/`.
 

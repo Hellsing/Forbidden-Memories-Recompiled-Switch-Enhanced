@@ -3,9 +3,12 @@
 # Why: the problem, invariant, or user-visible symptom.
 # How: the approach, only if it is not obvious from the diff.
 # Verify: the exact command and result, or "NOT PERFORMED" plus the owner.
+# Push: origin/<branch>, then report the pushed hash (AGENTS.md 5.5).
 #
 # Types: feat fix refactor docs test chore perf ci build revert
 # Scopes: switch, pc, mods, agent, repo, release, ci, docs, upstream
 #
 # Rules: one logical change; no retail data; no secrets; no generated files.
+# A task ends with the branch pushed to origin, not only committed.
 # Fork history is merge-only: do not amend or force-push master.
+# Never push upstream, and never publish a release before console acceptance.

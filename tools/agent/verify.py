@@ -6,7 +6,8 @@ Never turns an unrun phase into a pass. Writes a JSON report under
 
 The native step is platform-aware: on Windows it runs the repository's own
 gate (tools/pc/check_pc_windows.py), so it configures with llvm-mingw instead
-of whatever `cmake` happens to be on PATH.
+of whatever `cmake` happens to be on PATH. The push step is read-only: it
+reports unpushed commits and never pushes.
 
     python tools/agent/verify.py
     python tools/agent/verify.py --cmake
@@ -201,6 +202,42 @@ def phase_target(report: Report) -> None:
     )
 
 
+def push_state(ahead: int, behind: int, upstream: str) -> tuple:
+    """(status, detail) for a branch/upstream comparison.
+
+    Unpushed commits are a WARN, never a FAIL: verify runs before the commit
+    as often as after it. The handover rule lives in AGENTS.md 5.5.
+    """
+    if not upstream:
+        return "WARN", "no upstream branch; push -u to set one"
+    if ahead and behind:
+        return "WARN", "%d unpushed, %d behind %s" % (ahead, behind, upstream)
+    if ahead:
+        return "WARN", "%d unpushed commit(s) on %s" % (ahead, upstream)
+    if behind:
+        return "WARN", "%d commit(s) behind %s" % (behind, upstream)
+    return "PASS", "up to date with %s" % upstream
+
+
+def git_count(*args: str) -> int:
+    text = git_value(*args)
+    return int(text) if text.isdigit() else 0
+
+
+def phase_push(report: Report) -> None:
+    """Read-only: how the working branch compares with its upstream."""
+    upstream = git_value("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+    if upstream:
+        status, detail = push_state(
+            git_count("rev-list", "--count", "@{u}..HEAD"),
+            git_count("rev-list", "--count", "HEAD..@{u}"),
+            upstream,
+        )
+    else:
+        status, detail = push_state(0, 0, "")
+    report.add("push", status, detail)
+
+
 def write_report(report: Report) -> Path:
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -261,6 +298,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     phase_cmake(report, args.cmake)
     phase_switch_build(report, args.switch_build)
     phase_target(report)
+    phase_push(report)
 
     path = write_report(report)
     print_report(report, path)

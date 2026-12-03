@@ -5,7 +5,7 @@ claim must name one.
 
 | Environment | What it proves | What it cannot prove |
 | --- | --- | --- |
-| Windows workstation | Rules, docs, Python tooling, static review, git state | Switch build, console behavior |
+| Windows workstation | Rules, docs, Python tooling, static review, git state, the native CTest tree with the pinned llvm-mingw | Switch build, console behavior |
 | `macos-15` GitHub runner | Pinned LLVM 21 + guest IR pass, devkitA64/libnx, `.nro` and ZIP | Real hardware behavior |
 | Switch 1 + Atmosphère | Boot, memory layout, input, rendering, saves, performance | Clean reproducible build |
 | `ubuntu-24.04` runner | Rules, portable CMake tests | Switch package; matching CI is disabled here |
@@ -31,6 +31,11 @@ python -m unittest discover -s tools/agent/tests
 cmake -S . -B tmp/pc/cmake-test -DBUILD_TESTING=ON
 cmake --build tmp/pc/cmake-test
 ctest --test-dir tmp/pc/cmake-test --output-on-failure
+
+# Windows: the same gate CI's core-windows job runs, with the pinned
+# llvm-mingw, Ninja, CMake and static libraries. MSVC is not supported: a
+# Visual Studio cache builds 64-bit and silently skips every -m32 test.
+python tools/pc/check_pc_windows.py
 
 # Native smoke gate, with the retail disc and the pinned 32-bit toolchain.
 # This is the upstream tree's gate, not a Switch gate.
@@ -66,19 +71,25 @@ Rules:
 - A warning is an accepted risk or a failure; it is never a pass.
 - Do not run a destructive or environment-inappropriate command to fill a row.
 
-## Done means committed
+## Done means committed and pushed
 
 Verification is not the handover. After the checks pass, commit the intended
-change with its evidence (`AGENTS.md` §5.5), then confirm:
+change with its evidence (`AGENTS.md` §5.5), push it, then confirm:
 
 ```sh
-git status --short     # empty
-git log -1 --oneline   # the commit you name in the report
+git status --short                  # empty
+git log -1 --oneline                # the commit you name in the report
+git status -sb                      # no "ahead"
+git rev-list --count '@{u}..HEAD'   # 0
 ```
 
-An uncommitted handover is incomplete unless the user explicitly asked for a
-review-only diff or a no-commit checkpoint; say which. A `NOT PERFORMED` phase
-is recorded in the commit body, not hidden by skipping the commit.
+A task that changes the tree ends on `origin`, and the report names the pushed
+hash. An uncommitted or unpushed handover is incomplete unless the user
+explicitly asked for a review-only diff, a no-commit checkpoint, or the push is
+impossible; say which and what remains local. Never force-push, never push
+`upstream`, and never publish a release before console acceptance. A
+`NOT PERFORMED` phase is recorded in the commit body, not hidden by skipping the
+commit.
 
 ## Definition of done by change type
 
