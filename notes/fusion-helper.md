@@ -6,15 +6,16 @@ and `MEMORIES_FUSION_HELPER=1` also enables it.
 The panel names the best card the hand can make (by ATK), with its ATK/DEF,
 and numbers the cards to pick for it. It also considers fusing onto one of
 your own field monsters: that monster is named first in the target line
-(`Red-Eyes B. Dragon -> B. Skull Dragon`) and carries badge **1** on its cell,
-as the first material. The hand cards keep the game's own pick numbers
-(**1, 2, …**), so the hand badges agree with the selection tags the game
-draws on those cards. A field line is offered only when its result is
-strictly stronger on the ranked stat than the monster's recorded stats, so a
-deployed card is never traded down; active monster-effect stat auras are not
-predicted (see below). The field monster is always the first material,
-because the duel's own placement fuses the marked hand cards onto the
-occupied field card under the cursor. While the line can still be made, the
+(`Red-Eyes B. Dragon -> B. Skull Dragon`) and carries an amber **F** badge on
+its cell, as the first material. The hand cards keep the game's own pick
+numbers (**1, 2, …**), so the hand badges agree with the selection tags the
+game draws on those cards; the field's letter cannot be mistaken for the
+first pick. A field line is offered only when its result is strictly stronger
+on the ranked stat than the monster's recorded stats, so a deployed card is
+never traded down; active monster-effect stat auras are not predicted (see
+below). The field monster is always the first material, because the duel's own
+placement fuses the marked hand cards onto the occupied field card under the
+cursor. While the line can still be made, the
 badge marks which monster to put the cursor on before confirming.
 
 Face-down monsters in your own monster row are included, so the panel shows
@@ -43,8 +44,8 @@ internal game resolution, and uses translation/mod fonts. The see-through
 panel sits in the empty strip above the FIELD box, left-aligned
 with it, so it never covers the zones or the hand. Pick-order badges sit in
 each hand card's top-right corner (the game's selection tags use the
-top-left) and the chosen field monster's badge sits on its projected cell;
-both follow the actual objects. This works
+top-left) in white, the chosen field monster's amber **F** sits on its
+projected cell, and both follow the actual objects. This works
 with the SDL/OpenGL and SDL fallback presenters and the legacy X11 backend.
 Small windows clip long names with an ellipsis. No additional assets needed.
 
@@ -106,5 +107,6 @@ both a retail fusion and an added mod card, checks visibility and unchanged
 card/RNG state, and saves window screenshots under
 `tmp/pc/fusion-helper-smoke/`. It uses SDL's offscreen driver by default.
 Its pinned frames cover the hand-only panel; the field-monster panel and the
-on-cell badge still need a deterministic next-hand frame added on a host with
-the build and disc.
+on-cell amber **F** badge still need a deterministic next-hand frame added on
+a host with the build and disc, so the field marker is verified by a hardware
+screenshot until then.

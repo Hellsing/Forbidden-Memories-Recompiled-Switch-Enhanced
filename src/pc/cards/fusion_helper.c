@@ -243,15 +243,20 @@ static void describe(char *out, size_t size, const char *label, const char *card
     else snprintf(out, size, "%s%s   ATK %d  DEF %d", label, card_name, Fusion_Attack(card), Fusion_Defense(card));
 }
 
+/* The field monster is a lettered, amber badge: a hand card's number is the
+ * game's own pick number, so the two must not both read "1". */
+#define FIELD_BADGE_COLOR 0xffc46bu
+#define HAND_BADGE_COLOR 0xf2f6f8u
+
 /* One pick-order badge, and the bounds it adds to the redraw. */
-static void mark(MenuCanvas *canvas, int bx, int by, int size, int badge, const char *number,
+static void mark(MenuCanvas *canvas, int bx, int by, int size, int badge, const char *number, uint32_t color,
                  int *x, int *y, int *w, int *h)
 {
     int right = *x + *w, bottom = *y + *h;
     if (!*w) { *x = bx; *y = by; right = bx; bottom = by; }
     fill(canvas, bx, by, size, size, 0x0b0f18u, 170);
     OverlayText_Draw(canvas, bx + (size - OverlayText_Width(number, badge)) / 2, by + size / 2,
-                     bx + size, number, badge, 0xf2f6f8u);
+                     bx + size, number, badge, color);
     if (bx < *x) *x = bx;
     if (by < *y) *y = by;
     if (bx + size > right) right = bx + size;
@@ -333,16 +338,16 @@ void FusionHelper_Draw(MenuCanvas *canvas, int *x, int *y, int *w, int *h)
     if (!view.unsupported && view.status == 1) {
         /* Pick-order badges in each hand card's top-right corner (the game's
          * own selection tags take the top-left one) while the card can still
-         * be made. Picks made are skipped. A field monster is the first
-         * material, so its cell is marked 1; the hand cards keep the game's
-         * own pick numbers (1..n), which its selection tags show. */
+         * be made. Picks made are skipped. The field monster is the first
+         * material, so its cell gets an amber "F"; the hand cards keep the
+         * game's own pick numbers (1..n), which its selection tags show. */
         int first = view.picked + (view.field >= 0);
         if (view.field >= 0) {
             ScreenPair at;
             if (field_cell(view.field_record, &at)) {
                 int size = badge + badge / 2;
                 mark(canvas, screen_x(at.x + FIELD_CARD_WIDTH - 3) - size, screen_y(at.y + 5),
-                     size, badge, "1", x, y, w, h);
+                     size, badge, "F", FIELD_BADGE_COLOR, x, y, w, h);
             }
         }
         for (i = first; i < view.route.count; i++) {
@@ -351,9 +356,10 @@ void FusionHelper_Draw(MenuCanvas *canvas, int *x, int *y, int *w, int *h)
             int bx = screen_x(view.card_x[slot] + HAND_CARD_WIDTH - 3) - size;
             int by = screen_y(view.card_y[slot] + 5);
             /* Hand badges keep the game's own pick numbers (1..n), so they
-             * agree with its selection tags on the same cards. */
+             * agree with its selection tags on the same cards; the field's
+             * letter cannot collide with them. */
             snprintf(number, sizeof(number), "%d", i + 1 - (view.field >= 0));
-            mark(canvas, bx, by, size, badge, number, x, y, w, h);
+            mark(canvas, bx, by, size, badge, number, HAND_BADGE_COLOR, x, y, w, h);
         }
     }
     /* Bounds are consumed by the platform's partial upload/clear path. */
