@@ -70,6 +70,9 @@ HOST_HEAP_UNITS = {
     # checkpoints back with it, which a block of the guest heap would be.
     # The recorder keeps pointers to these blocks in statics only.
     "src/pc/debug/replay_seek.c",
+    # ...and the play's files as each checkpoint had them (D4): the listings and
+    # the bytes of the files, which a seek that loads a checkpoint writes back.
+    "src/pc/debug/replay_folders.c",
 }
 
 

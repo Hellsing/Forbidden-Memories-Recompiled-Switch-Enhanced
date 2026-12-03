@@ -450,7 +450,7 @@ int Win32_ModuleName(uintptr_t address, char *out, unsigned size, uintptr_t *off
     return 1;
 }
 
-int Win32_Restart(void)
+int Win32_Restart(int keeps_control)
 {
     STARTUPINFOW startup;
     PROCESS_INFORMATION process;
@@ -458,6 +458,7 @@ int Win32_Restart(void)
     DWORD length = GetModuleFileNameW(NULL, path, MAX_PATH);
     if (Monitor_Active()) {
         /* The monitor starts the game again once this one has exited. */
+        Monitor_Shared()->restart_keeps_control = keeps_control != 0;
         Monitor_Shared()->restart = 1;
         fflush(NULL);
         TerminateProcess(GetCurrentProcess(), 0);

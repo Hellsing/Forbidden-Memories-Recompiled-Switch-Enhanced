@@ -46,6 +46,7 @@ The text of the game's log is read as UTF-8, and no path is matched by a pattern
 letters that are not ASCII (win_unicode_ctest.py)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -291,9 +292,12 @@ def the_budget(work: Path, file: Path, unlimited: Play) -> None:
 
 LANDED = re.compile(r"replay: seek: landed at frame (\d+) VBlank (\d+) in ([0-9.]+) ms: (?:loaded the checkpoint at frame (\d+)"
                     r"(?: \(the start state\))? \(assembled in ([0-9.]+) ms, its checks ([0-9.]+) ms, applied in ([0-9.]+) ms\), "
-                    r"then ran (\d+) frames|ran (\d+) frames from frame (\d+), no load)")
+                    r"then ran (\d+) frames|ran (\d+) frames from frame (\d+), no load|the play restarted from boot for it, then ran "
+                    r"(\d+) frames)")
 LOADS = re.compile(r"replay: seek to frame (\d+) from frame (\d+): loads the checkpoint at frame (\d+) VBlank (\d+)( \(the start state\))?")
 RUNS = re.compile(r"replay: seek to frame (\d+) from frame (\d+): runs on, no load")
+RESTARTS = re.compile(r"replay: seek to frame (\d+) from frame (\d+): before the first checkpoint \((?:kept|none kept yet)\): the "
+                      r"play restarts from boot")
 SEARCH_DIFFERS = "the I lines' cursor of the checkpoint at VBlank"
 END_PAUSE = {"MEMORIES_REPLAY_END_PAUSE": "1"}   # the end pauses, as in a window: a client can seek back from it
 
@@ -316,7 +320,8 @@ class Seeker:
         self.vblank_offset = 0   # the process's VBlank count minus the replay's (the state brings the count back)
         self.seeks: list[dict] = []
         self.compared = 0
-        extra = {"MEMORIES_PLAY": str(file), "MEMORIES_USER_DIR": str(work / f"{tag}-user"), "SDL_AUDIODRIVER": "dummy",
+        self.user = work / f"{tag}-user"   # the viewer's folder; the play's own is replays/.playing in it
+        extra = {"MEMORIES_PLAY": str(file), "MEMORIES_USER_DIR": str(self.user), "SDL_AUDIODRIVER": "dummy",
                  "MEMORIES_REPLAY_CHECKPOINT_MB": "", "MEMORIES_TRACE": "state", **END_PAUSE}
         if not DEFAULT_EVERY:
             extra["MEMORIES_REPLAY_CHECKPOINT_EVERY"] = "600"   # where they are off by default, the seek is what is tested
@@ -360,13 +365,16 @@ class Seeker:
         line = LANDED.search(said)
         assert line, f"{self.tag}: no landing line for the seek to {target}: {said[-600:]}"
         loads, runs = LOADS.search(said), RUNS.search(said)
+        restarted = line.group(11) is not None
         record = {"target": target, "frame": landed["frame"], "ms": float(line.group(3)), "load": bool(loads), "run": bool(runs),
+                  "restarted": restarted, "files_not_put_back": landed.get("files_not_put_back", 0),
                   "from": int(loads.group(3)) if loads else None, "start": bool(loads and loads.group(5)),
                   "assemble_ms": float(line.group(5)) if loads else None, "checks_ms": float(line.group(6)) if loads else None,
                   "apply_ms": float(line.group(7)) if loads else None, "paused": "paused, as it was" in said[line.start():],
-                  "ran": int(line.group(8) or line.group(9)),
+                  "ran": int(line.group(8) or line.group(9) or line.group(11)),
                   "text": said}
-        assert loads or runs, f"{self.tag}: the seek to {target} said neither a load nor a run: {said[-400:]}"
+        assert loads or runs or restarted, f"{self.tag}: the seek to {target} said neither a load nor a run: {said[-400:]}"
+        assert restarted == bool(landed.get("restarted")), (self.tag, landed, said[-400:])
         assert SEARCH_DIFFERS not in said, f"{self.tag}: the I lines' search disagrees with a checkpoint: {said[-400:]}"
         assert "out of step" not in said, f"{self.tag}: the seek to {target} parted from the recording: {said[-600:]}"
         stood = self.game.info()
@@ -406,23 +414,18 @@ class Seeker:
 
 def describe(record: dict) -> str:
     how = (f"loaded the {'start state' if record['start'] else 'checkpoint at frame %d' % record['from']}" if record["load"]
-           else "ran, no load")
+           else "restarted the play from boot" if record.get("restarted") else "ran, no load")
     return f"to {record['target']}: at {record['frame']} in {record['ms']:.0f} ms, {how}"
 
 
 def seek_back_and_forward(work: Path, file: Path) -> dict:
-    """§3 cases 2 and 3 on the from-boot file that reaches the first duel, and the refusal of a target before the first
-    checkpoint (a from-boot restart, S2c's): step to frame 2500, seek 1200 (a load), 300 frames compared; forward over visited
-    ground (the newest checkpoint is ahead: a load) and into new ground (past every checkpoint: a run, no load)."""
+    """§3 cases 2 and 3 on the from-boot file that reaches the first duel: step to frame 2500, seek 1200 (a load), 300 frames
+    compared; forward over visited ground (the newest checkpoint is ahead: a load) and into new ground (past every checkpoint: a
+    run, no load). A target before the first checkpoint restarts the play (case 6 from boot, restart_before_the_first_checkpoint)."""
     seeker = Seeker(work, "seek-boot", file)
     try:
         seeker.to_frame(2500)
         at = seeker.frame()
-        try:
-            seeker.game.seek(100)
-            raise AssertionError("a seek before the first checkpoint of a play from boot was taken")
-        except yfm_control.ControlError as refused:
-            assert "before the first checkpoint" in str(refused) and "the earliest frame a jump reaches is" in str(refused), refused
         back = seeker.seek(1200)
         assert back["load"] and not back["start"] and back["from"] < 1200, back
         newest = seeker.game.checkpoints()
@@ -599,12 +602,12 @@ def across_settings_lines(work: Path) -> None:
         seeker.close()
 
 
-def across_a_duel(work: Path, file: Path, tag: str, gate: bool = True) -> dict:
+def across_a_duel(work: Path, file: Path, tag: str, gate: bool = True, env: dict | None = None) -> dict:
     """Back across the battle of animated_battle_inputs (to the first checkpoint in the duel), played through it again to near
     the end, back once more and forward over it (visited ground: a load), the game's own check comparing every H line on the
     way and each landing and the 120 frames after it compared by the client; the end as recorded. `gate` False: the report of a mod's set (§3 case 9's preview), which
     never fails: what matched, and if not, the first frame that differs and what the log says."""
-    seeker = Seeker(work, tag, file)
+    seeker = Seeker(work, tag, file, env)
     result: dict = {"tag": tag}
     try:
         end = seeker.end
@@ -626,6 +629,7 @@ def across_a_duel(work: Path, file: Path, tag: str, gate: bool = True) -> dict:
                 raise
             result["failed"] = str(failed).splitlines()[0][:300]
         text = seeker.log()
+        result["text"] = text
         parted = player.OUT_OF_STEP.search(text)
         result["first_difference"] = int(parted.group(2)) if parted else None
         result["matched"] = parted is None and result.get("done") == "all as recorded"
@@ -638,19 +642,248 @@ def across_a_duel(work: Path, file: Path, tag: str, gate: bool = True) -> dict:
         seeker.close()
 
 
-def mod_previews(work: Path, files: list[tuple[str, Path]]) -> None:
-    """Report only (§3 case 9 and the M1 decision are S2c's): the same seeks on each mod set recorded on the battle."""
+# §3 case 9: the shipped code mods a seek is known to part with (M1's input): {fixture name: what was found}. A mod here is
+# reported, not gated; every other one is.
+SEEK_KNOWN_TO_PART: dict[str, str] = {}
+DATA_PUT_BACK = re.compile(r"replay: seek: the play's files are put back as the checkpoint at frame \d+ had them: (\d+) written, "
+                           r"(\d+) removed")
+
+
+def each_code_mod(work: Path, files: list[tuple[str, Path]]) -> None:
+    """§3 case 9, a gate: the same seeks as the battle's (back across the duel's battle, through it again, back and forward over
+    visited ground, to the end) on each mod set recorded on the battle, every H line as recorded. A mod of SEEK_KNOWN_TO_PART
+    is reported (the first frame that differs and the log's lines), never a failure; any other that parts fails."""
+    failed = []
     for name, file in files:
-        try:
-            result = across_a_duel(work, file, f"seek-{name}", gate=False)
-        except Exception as error:   # never a failure of this test
-            print(f"replay_seek_test: preview {name}: could not run: {str(error).splitlines()[0][:300]}")
-            continue
+        result = across_a_duel(work, file, f"seek-{name}", gate=False)
+        data = [(int(w), int(r)) for w, r in DATA_PUT_BACK.findall(result.get("text", ""))]
+        written = sum(w for w, _ in data)
+        removed = sum(r for _, r in data)
         if result["matched"]:
-            print(f"replay_seek_test: preview {name}: matched ({describe(result['back'])}; {describe(result['forward'])})")
+            print(f"replay_seek_test: case 9, {name}: matched ({describe(result['back'])}; {describe(result['forward'])}); the "
+                  f"play's files put back at {len(data)} loads ({written} written, {removed} removed)")
+            if name in SEEK_KNOWN_TO_PART:
+                print(f"replay_seek_test: case 9, {name} matched: it can leave SEEK_KNOWN_TO_PART")
+            continue
+        lines = [line for line in result.get("text", "").splitlines() if "out of step" in line or "replay: seek:" in line][:6]
+        report = (f"first difference at frame {result['first_difference']}; "
+                  f"{result.get('failed', 'the end: ' + str(result.get('done')))}; the log: {' | '.join(lines)}")
+        if name in SEEK_KNOWN_TO_PART:
+            print(f"replay_seek_test: case 9, {name}: parts, as known ({SEEK_KNOWN_TO_PART[name]}): {report}")
         else:
-            print(f"replay_seek_test: preview {name}: did not match: first difference at frame {result['first_difference']}; "
-                  f"{result.get('failed', 'the end: ' + str(result.get('done')))}")
+            print(f"replay_seek_test: case 9, {name}: PARTS: {report}")
+            failed.append(name)
+    assert not failed, f"case 9: a seek parts with {failed} (see above)"
+
+
+SLOT_TAG = b"YFMSLOT\x01"   # save_slots.c: the port's token after it, made from the time and the clock at each save
+
+
+def folder_digest(folder: Path, tokens: bool = True) -> dict[str, str]:
+    """Every file under `folder` by SHA-256, its path under it (the names may hold any letter: compared, never matched).
+    `tokens` False: a save slot's token (save_slots.c, fresh_token: the time and the clock, never the same twice) is left
+    out, so that two saves of the same game compare equal."""
+    if not folder.is_dir():
+        return {}
+    found = {}
+    for path in sorted(folder.rglob("*")):
+        if not path.is_file():
+            continue
+        data = bytearray(path.read_bytes())
+        at = data.find(SLOT_TAG) if not tokens else -1
+        if at >= 0:
+            data[at + len(SLOT_TAG):at + len(SLOT_TAG) + 4] = bytes(4)
+        found[path.relative_to(folder).as_posix()] = hashlib.sha256(data).hexdigest()
+    return found
+
+
+PUT_BACK = re.compile(r"replay: seek: the play's files are put back as the checkpoint at frame (\d+) had them: (\d+) written, "
+                      r"(\d+) removed(?:, (\d+) could not be)?")
+
+
+def the_play_begins(seeker: Seeker, target: int) -> dict:
+    """A play from here begins once its start state is in, some frames into the boot: until then a seek is refused as too
+    early. The first seek (a run) gives the replay's numbering."""
+    for _ in range(200):
+        try:
+            return seeker.seek(target, compare=0)
+        except yfm_control.ControlError as refused:
+            assert "has not begun yet" in str(refused), refused
+            seeker.game.step(30)
+    raise AssertionError(f"{seeker.tag}: the play from here never began")
+
+
+def across_a_save(work: Path, file: Path) -> dict:
+    """§3 case 4, a seek across a save (D4): record_at_run_time's file (from here) saves at the shop, in the save slot menu,
+    which reads the slots from the play's progress folder when it opens (a used slot is drawn so, and asks before it is
+    saved over). Played to past the save, then back to before it: the play's progress/ must be as it was there (the slot
+    the save wrote is gone again), and the save after it, the menu reading the slots again, must play as recorded to the
+    end. Without the files put back the slot is there when the menu opens (S2b's game: the negative control). The viewer's
+    own progress is never touched."""
+    seeker = Seeker(work, "seek-save", file)
+    progress = seeker.user / "replays/.playing/progress"
+    viewer = player.progress_digest(seeker.user)
+    result: dict = {}
+    try:
+        first = the_play_begins(seeker, 1000)
+        before = folder_digest(progress)
+        slot = progress / "saves/slot01.sav"
+        assert not slot.exists(), f"seek-save: the slot is there before the save: {sorted(before)}"
+        while not slot.exists() and seeker.frame() < seeker.end - 300:
+            seeker.game.step(100)
+        assert slot.exists(), "seek-save: the play never saved"
+        saved_at = seeker.frame()
+        seeker.game.step(200)
+        after, after_frame = folder_digest(progress, tokens=False), seeker.frame()
+        assert after != before, "seek-save: the save changed nothing in the play's progress"
+        at = len(seeker.log())
+        back = seeker.seek(first["frame"], compare=0)
+        result["back"] = back
+        result["digest_at_landing"] = folder_digest(progress) == before
+        said = seeker.log_until(lambda text: PUT_BACK.search(text), at, timeout=5)
+        put = PUT_BACK.search(said)
+        result["put_back"] = put.group(0) if put else None
+        # Saved again after the jump, at the same frame: the play's progress is what the play without the jump made (the same
+        # slot's bytes but its token, which is new at every save, and no file the linear play never wrote, such as a deck
+        # slots file a load's redraft could make).
+        seeker.to_frame(after_frame)
+        result["slot_again"] = slot.exists()
+        result["same_after"] = folder_digest(progress, tokens=False) == after
+        result["done"] = seeker.run_to_end()
+        print(f"replay_seek_test: case 4: saved by frame {saved_at}; {describe(back)}; the play's progress at the landing as it "
+              f"was there: {result['digest_at_landing']}; {result['put_back']}; the end: {result['done']}; saved again as the play "
+              f"without the jump had it: {result['same_after']}")
+        assert back["load"], back
+        assert result["digest_at_landing"], f"seek-save: the play's progress is not as it was at frame {first['frame']}"
+        assert put and int(put.group(3)) >= 1 and not put.group(4), f"seek-save: {result['put_back']}"
+        assert result["done"] == "all as recorded", f"seek-save: the end says {result['done']}"
+        assert result["slot_again"], "seek-save: the play did not save again after the seek"
+        assert result["same_after"], "seek-save: after the jump the play's progress is not what the play without it made"
+        assert player.progress_digest(seeker.user) == viewer, "seek-save: the play changed the viewer's saves"
+        return result
+    finally:
+        seeker.close()
+
+
+def restart_before_the_first_checkpoint(work: Path, file: Path, no_monitor: bool = False) -> dict:
+    """§3 case 6 from boot (D6): on the from-boot file, past its first checkpoint, `seek 300` is before it: the game answers
+    `ok restart frame 300` and restarts the play (replays/next.txt with `seek 300`); yfm_control follows (the client closes,
+    connects again to the same port, asks `seek 300` once more) and gets where the new game landed, every frame after it as
+    recorded, then the end as recorded. The marker was taken, and `quit` ends the new game: nothing of the family is left.
+    With MEMORIES_NO_MONITOR=1 on Windows the restart is a new process, which the Game owns from then on."""
+    tag = "seek-restart" + ("-no-monitor" if no_monitor else "")
+    seeker = Seeker(work, tag, file, {"MEMORIES_NO_MONITOR": "1"} if no_monitor else None)
+    root = seeker.game.process.pid
+    try:
+        seeker.to_frame(1500)
+        first = Play(seeker.log(), None).points[0][2]
+        assert 300 < first, f"{tag}: the first checkpoint is at frame {first}"
+        before = len(seeker.log())
+        landed = seeker.seek(300)
+        said = seeker.log()[before:]
+        assert landed["restarted"] and not landed["load"] and RESTARTS.search(said), (landed, said[-600:])
+        assert "replays/next.txt asks for frame 300 of the replay" in said, said[-600:]
+        assert not (seeker.user / "replays/next.txt").exists(), f"{tag}: the marker was left"
+        if no_monitor and os.name == "nt":
+            assert seeker.game.process.pid != root, f"{tag}: the Game does not own the new process"
+        done = seeker.run_to_end()
+        assert done == "all as recorded", f"{tag}: the end says {done}"
+        print(f"replay_seek_test: case 6 from boot{' (no monitor)' if no_monitor else ''}: from frame 1500 (the first checkpoint "
+              f"at {first}): {describe(landed)}; {seeker.compared} frames compared, the end as recorded")
+        return landed
+    finally:
+        seeker.close()
+        deadline = time.monotonic() + 30
+        while yfm_control.descendants(root, EXE.name) and time.monotonic() < deadline:
+            time.sleep(0.2)
+        left = yfm_control.descendants(root, EXE.name)
+        assert not left and seeker.game.process.poll() is not None, f"{tag}: quit left the game running (pids {sorted(left)})"
+
+
+def edit_h_line(recording: Path, frame: int) -> None:
+    """The H line of `frame` in the play's own recording.txt, its hash's last digit changed, in place and of the same length:
+    the check reads it again when a seek puts its cursor back before it."""
+    data = bytearray(recording.read_bytes())
+    at = 0
+    while True:
+        end = data.index(b"\n", at)
+        words = bytes(data[at:end]).split()
+        if len(words) == 4 and words[0] == b"H" and int(words[2]) == frame:
+            last = end - 1 if data[end - 1] != 0x0D else end - 2
+            data[last] = ord("0") if data[last] != ord("0") else ord("1")
+            break
+        at = end + 1
+    with recording.open("r+b") as out:
+        out.write(data)
+
+
+def a_part_after_a_jump(work: Path, file: Path) -> None:
+    """D7. The high-water mark is the highest frame the play has matched; a part at or below it after a jump is the jump's, a
+    part above it is an ordinary one. Both notices say "after a jump".
+      - Above: the file's H line of frame X is changed beforehand; the play goes to X - 600, jumps back to 1200 and on: it parts
+        at X, past the mark: the log says so, the notice says "after a jump".
+      - At or below: the play goes to frame 3000 as recorded (the mark), then the H line of 2500 is changed in the play's own
+        recording.txt; a jump back to 1200 runs to 2500 and parts there, under the mark: the log names the checkpoint loaded and
+        says the jump caused it, the notice that the jump did not resume it exactly (no code mod is on).
+      - With MEMORIES_REPLAY_CHECK_EVERY=0 a jump works and the log says once that the jumps are not verified."""
+    x = [frame for _, frame, _ in player.hashes_of(file) if frame > 2400][0]
+    altered = player.with_hashes_changed(file, work / "jump-parted.yfmreplay", lambda frame: frame == x)
+    seeker = Seeker(work, "seek-part-above", altered)
+    try:
+        seeker.to_frame(x - 600)
+        seeker.seek(1200)
+        seeker.to_frame(x + 100)
+        log = seeker.log_until(lambda text: "Replay out of step:" in text)
+        assert f"the play parted at frame {x}, past the highest frame it had matched (" in log, log[-800:]
+        assert f"From frame {x} the game no longer matches the recording, after a jump. It keeps playing" in log, log[-800:]
+    finally:
+        seeker.close()
+    seeker = Seeker(work, "seek-part-below", file)
+    try:
+        seeker.to_frame(3000)
+        mark = seeker.frame()
+        recording = seeker.user / "replays/.playing/recording.txt"
+        y = [frame for _, frame, _ in player.hashes_of(file) if frame >= 2500][0]
+        edit_h_line(recording, y)
+        back = seeker.seek(1200)
+        seeker.to_frame(y + 50)
+        log = seeker.log_until(lambda text: "Replay out of step:" in text)
+        info = seeker.game.info()
+        assert info["replay"] == "parted" and info["replay_frame"] == y, info
+        wanted = (f"the play parted at frame {y}, at or below the highest frame it had matched (", "): the jump caused it (it "
+                  f"loaded the checkpoint at frame {back['from']})")
+        assert all(part in log for part in wanted), log[-800:]
+        assert (f"From frame {y} the game no longer matches the recording, after a jump, which did not resume it exactly. Play the "
+                "replay again from its start to see it exactly.") in log, log[-800:]
+    finally:
+        seeker.close()
+    seeker = Seeker(work, "seek-unverified", file, {"MEMORIES_REPLAY_CHECK_EVERY": "0"})
+    try:
+        seeker.to_frame(2000)
+        landed = seeker.game.seek(1200)
+        assert 1200 <= landed["frame"] <= 1205, landed
+        seeker.game.seek(1300)
+        log = seeker.log_until(lambda text: "the jumps are not verified" in text)
+        assert log.count("replay: seek: the jumps are not verified (MEMORIES_REPLAY_CHECK_EVERY=0)") == 1, log[-800:]
+    finally:
+        seeker.close()
+    print(f"replay_seek_test: D7: a part above the mark (frame {x}, the mark under it) and one at or below it (frame {y}, the mark "
+          f"{mark}) say \"after a jump\", the second naming the checkpoint at frame {back['from']}; with the check off a jump says "
+          f"the jumps are not verified")
+
+
+def the_budget_across_a_duel(work: Path, file: Path) -> None:
+    """§3 case 8: MEMORIES_REPLAY_CHECKPOINT_MB=16 over the longest file (the battle file, 20,499 frames): the checkpoints are
+    thinned, the first and the newest are kept, and the seeks back across the battle and forward again still match."""
+    crossed = across_a_duel(work, file, "seek-budget", env={"MEMORIES_REPLAY_CHECKPOINT_MB": "16"})
+    summary = crossed["summary"]
+    assert summary.budget == 16 and summary.thinned > 0, summary.summary
+    assert summary.first == summary.points[0][1] and summary.newest == summary.points[-1][1], \
+        (summary.summary, summary.points[:1], summary.points[-1:])
+    assert summary.unique <= 16 or summary.kept == 2, summary.summary
+    print(f"replay_seek_test: case 8: at 16 MiB, {summary.thinned} of {summary.taken} checkpoints thinned, {summary.kept} kept "
+          f"({summary.unique:.1f} MiB, the play's files counted), the first and the newest among them; {describe(crossed['back'])}; "
+          f"{describe(crossed['forward'])}; the end as recorded")
 
 
 def back_before_a_part(work: Path, file: Path) -> None:
@@ -744,11 +977,19 @@ def main() -> int:
         a_host_action_cuts_a_seek_short(work, boot)
         refusals(work, boot)
         back_before_a_part(work, boot)
+        a_part_after_a_jump(work, boot)
+        # Case 6 from boot: before the first checkpoint, the play restarts (and on Windows, once more with no crash monitor:
+        # the restart is then a new process, which the client owns).
+        restart_before_the_first_checkpoint(work, boot)
+        if os.name == "nt":
+            restart_before_the_first_checkpoint(work, boot, no_monitor=True)
         checkpoints_wait_out_the_movie(work)
         # From here (F8), through a save at the shop.
         here = player.record_at_run_time(work)
         longest = gate(work, "from here", here, False)
         the_budget(work, here, longest)
+        # Case 4: back across that save, the play's files put back.
+        across_a_save(work, here)
         the_deck_slot_list(work)
         # Cases 5 and 6 from here, and back from the end, on the F6 replay; case 5's P lines.
         across_a_deck_slot_line_and_back_from_the_end(work, work / "decks.yfmreplay")
@@ -758,6 +999,7 @@ def main() -> int:
                                               frames=BATTLE_FRAMES)
         crossed = across_a_duel(work, battle, "seek-battle")
         summary = crossed["summary"]
+        the_budget_across_a_duel(work, battle)
         print(f"replay_seek_test: across a duel: {describe(crossed['back'])}; {describe(crossed['forward'])}; the end as recorded")
         print(f"replay_seek_test: measured: back {measured['back']['frame']} from 2500 in {measured['back']['ms']:.0f} ms (the load: "
               f"assembled {measured['back']['assemble_ms']:.2f} ms, checks {measured['back']['checks_ms']:.2f} ms, applied "
@@ -788,8 +1030,8 @@ def main() -> int:
             options = {key: value for key, value in mod_settings(fixture).items() if key.count(".") > 1}
             for key, value in options.items():
                 assert f"{key}={value}" in played.get("mod-settings", "").split(), f"{fixture.name}: {key} did not reach the play: {played}"
-        # Report only: the same seeks on each mod's set (a preview of §3 case 9, S2c's).
-        mod_previews(work, mod_files)
+        # §3 case 9, a gate: the same seeks on each mod's set.
+        each_code_mod(work, mod_files)
     except BaseException:
         print(f"replay_seek_test: kept {str(work).encode('ascii', 'backslashreplace').decode()}")   # the console may not take the path
         raise

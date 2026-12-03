@@ -40,6 +40,8 @@ typedef struct {
     char facts[MONITOR_FACTS_SIZE];   /* "key: value" lines: the build, the system, the settings */
     volatile uint32_t tail_head;      /* the log's last lines (log.c), a ring */
     char tail[MONITOR_TAIL_LINES][MONITOR_LINE_SIZE];
+    volatile uint32_t restart_keeps_control; /* a restart keeps MEMORIES_CONTROL (a replay's jump: its client follows);
+                                              * last, so the fields before it stay where mods built against them */
 } MonitorShared;
 
 /* First thing in main. Returns 0 to go on as the game (monitored or not);

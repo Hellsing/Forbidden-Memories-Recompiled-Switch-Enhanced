@@ -333,7 +333,7 @@ build with the old combination; the eight smoke cases unchanged.
   - `checkpoints`: `ok checkpoints N unique U every E newest F vblank V`: a player's replay in
     play keeps a save state in memory every E VBlanks (`MEMORIES_REPLAY_CHECKPOINT_EVERY`: 600 by
     default on Windows and Linux, 0 elsewhere; 0 is off; notes/replays.md, "Jumping in a replay"): N are kept, U is the bytes of
-    their pages (what `MEMORIES_REPLAY_CHECKPOINT_MB` counts) and `newest F vblank V` is the
+    their pages and of the play's files they keep (what `MEMORIES_REPLAY_CHECKPOINT_MB` counts) and `newest F vblank V` is the
     frame (in the replay's own numbering) and VBlank of the newest, which is left out when none
     is kept (`ok checkpoints 0 unique 0 every 0`). It is also what the game says when the play
     stops (one `replay: checkpoints: ...` line, only when they are on) and, with
@@ -346,15 +346,45 @@ build with the old combination; the eight smoke cases unchanged.
     after F, F and V in the replay's numbering (the `H` line's frame and VBlank), not the process's counts that
     `step` and `info` give, which go on from where they were (a client that steps after a jump takes
     `info`'s frame minus the landed frame as the offset). Nothing is read until it lands, as during a
-    `step`. Refused (`err ...`, with why): no player's replay playing; the play also recorded
-    (`MEMORIES_RECORD`, `replay.py --update`); a host action stopped it (a `poke`, a `load`, a jump); the
-    checkpoints off; the play not begun; and, from boot, a target before the first checkpoint (the
-    restart that reaches it is not in yet: the reason names the earliest frame a jump reaches). A seek
-    while the clock is paused (rate 0) lands paused; from the end (`MEMORIES_REPLAY_END_PAUSE=1` holds the
-    end for a client, as a window's end is held) it plays again. A host action in the window while it
-    runs (F7's load, a menu row that ends replays, the mods window) ends the play and the jump
-    with it: the answer is `err the jump to frame F was cut short at frame G: ... ended the replay`, the
-    clock back at its rate. `yfm_control.Game.seek(F)` gives `{"frame", "vblank"}`.
+    `step`. A load puts the play's own progress and mod-data files back as the checkpoint had them
+    (notes/replays.md); a file it cannot put back (Windows refuses to remove one a mod holds open) is left,
+    the jump goes on, and the answer ends ` files_not_put_back N`. Refused (`err ...`, with why): no player's
+    replay playing; the play also recorded (`MEMORIES_RECORD`, `replay.py --update`); a host action stopped
+    it (a `poke`, a `load`, a jump); the checkpoints off; the play not begun; and, from here, a target before
+    the start state when it could not be kept. A seek while the clock is paused (rate 0) lands paused; from
+    the end (`MEMORIES_REPLAY_END_PAUSE=1` holds the end for a client, as a window's end is held) it plays
+    again. A host action in the window while it runs (F7's load, a menu row that ends replays, the mods
+    window) ends the play and the jump with it: the answer is `err the jump to frame F was cut short at
+    frame G: ... ended the replay`, the clock back at its rate. `yfm_control.Game.seek(F)` gives
+    `{"frame", "vblank"}` (and `"files_not_put_back"` when the load left some).
+
+    **A target before the first checkpoint of a play from boot restarts the play** (there is no state to
+    load before it), and the client follows the restart:
+    1. The game stops listening, answers `ok restart frame F` (F the target, clamped to the end), lets the
+       client go once the client has closed its end (the client closes first: the port's TIME_WAIT is then
+       the client's, and the new game binds the port at once), and restarts as File > Play replay... does,
+       with replays/next.txt naming the file and a third line `seek F`. Unlike any other restart this one
+       keeps `MEMORIES_CONTROL` (`Platform_RestartKeepsControl`; under the Windows crash monitor the
+       monitor keeps it too), and the rest of the environment is the old game's: `MEMORIES_PLAY`, when it
+       names the same file as next.txt, plays it with the jump (it names another: `MEMORIES_PLAY` wins and
+       the marker is dropped, as before).
+    2. The new game plays from boot and runs uncapped to F. It listens on the same port, and at its first
+       frame waits for a client as any game with `MEMORIES_CONTROL_WAIT` does (yfm_control's -1: as long as
+       it takes, so the jump has not run yet when the client arrives).
+    3. The client connects again (refused until the new game listens) and sends `seek F` once more: that is
+       the jump the restart began, and the answer is where it lands, `ok frame F' vblank V`, as for any seek.
+       A client that comes after the landing (a game with a shorter wait, which ran on) gets the same
+       landing; one that asks another frame meanwhile is told a jump is running.
+    The PID: on Linux the restart execs the same process; on Windows under the crash monitor the process
+    the client started is the monitor, which starts the new game; with `MEMORIES_NO_MONITOR=1` the new game
+    is a new process, which `yfm_control.Game` finds by its parent (yfm_control.descendants) and owns from
+    then on, so `quit` and `close` end it. `Game.seek(F)` does all three steps and returns the landing with
+    `"restarted": 1`. A restart that fails without the crash monitor (`execv` or `CreateProcessW` refused;
+    the marker is taken back) listens again on the same port and lets the client go: it connects again and
+    finds the same game, but `Recorder_BeforeRestart` has run, so the play goes on unchecked and with no
+    checkpoints (play it again to jump in it). Under the Windows monitor the game has ended before the
+    restart is tried, and the monitor takes the marker back. "To the start" (S3's
+    key) is this restart with no `seek` line (`Recorder_SeekRestart(-1, ...)`).
   - `info`: `ok frame F vblank V mode M build B jumps J clock C replay R` (M the raw
     mode byte `D_8009B26C`, B the build id in hex, J the jumps taken so far,
     step 6, C `virtual` or `real`, the clock running, and R, last, `none`, `playing`

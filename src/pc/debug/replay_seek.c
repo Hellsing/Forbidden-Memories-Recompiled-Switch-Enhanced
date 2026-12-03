@@ -130,10 +130,11 @@ size_t ReplaySeek_Thin(unsigned char *alive, size_t total, size_t budget, const 
     return dropped;
 }
 
+/* What the budget counts: the pages, and the bytes of the play's files the checkpoints keep (each file once). */
 static size_t store_unique(void *context)
 {
     (void)context;
-    return store ? StatePages_UniqueBytes(store) : 0;
+    return (store ? StatePages_UniqueBytes(store) : 0) + ReplayFolders_Bytes();
 }
 
 static void store_drop(void *context, size_t slot)
@@ -141,6 +142,8 @@ static void store_drop(void *context, size_t slot)
     (void)context;
     StatePages_Release(store, list[slot].image);
     list[slot].image = NULL;
+    ReplayFolders_Release(list[slot].files);
+    list[slot].files = NULL;
 }
 
 /* Thin the kept checkpoints to `limit` unique bytes, and close the gaps in the list. How many were dropped: 0 when
@@ -205,7 +208,8 @@ void ReplaySeek_LeftOut(const ReplayCheckpointInfo *info, const char *why)
             info->index, info->frame, why, (unsigned long long)count, (unsigned long long)ReplaySeek_UniqueBytes());
 }
 
-int ReplaySeek_Add(const uint8_t *data, size_t size, const ReplayCheckpointInfo *info, const ReplayCursors *cursors)
+int ReplaySeek_Add(const uint8_t *data, size_t size, const ReplayCheckpointInfo *info, const ReplayCursors *cursors,
+                   ReplayFolders *files)
 {
     StateImage *image = NULL;
     const unsigned long long began = microseconds();
@@ -213,13 +217,14 @@ int ReplaySeek_Add(const uint8_t *data, size_t size, const ReplayCheckpointInfo 
     last_index = info->index;
     if (!store) store = StatePages_Create();
     /* Room in the list first: when it cannot grow, thinning to half makes some, as it does for the pages below. */
-    if (store && (grow_list() || thin_store(StatePages_UniqueBytes(store) / 2))) {
+    if (store && (grow_list() || thin_store(store_unique(NULL) / 2))) {
         image = StatePages_Add(store, data, size, count ? list[count - 1].image : NULL);
-        if (!image && thin_store(StatePages_UniqueBytes(store) / 2)) {
+        if (!image && thin_store(store_unique(NULL) / 2)) {
             image = StatePages_Add(store, data, size, count ? list[count - 1].image : NULL);
         }
     }
     if (!image) {
+        ReplayFolders_Release(files);
         ReplaySeek_LeftOut(info, "out of memory");
         return -1;
     }
@@ -227,14 +232,15 @@ int ReplaySeek_Add(const uint8_t *data, size_t size, const ReplayCheckpointInfo 
     list[count].image = image;
     list[count].bad = 0;
     list[count].cursors = *cursors;
+    list[count].files = files;
     count++;
     taken++;
-    if (StatePages_UniqueBytes(store) > ReplaySeek_Budget()) {
+    if (ReplaySeek_UniqueBytes() > ReplaySeek_Budget()) {
         thin_store(ReplaySeek_Budget());
-        if (StatePages_UniqueBytes(store) > ReplaySeek_Budget() && !over_told) {
+        if (ReplaySeek_UniqueBytes() > ReplaySeek_Budget() && !over_told) {
             over_told = 1;
             fprintf(stderr, "memories-pc: replay: the checkpoints hold %llu bytes, over their budget of %llu: %s\n",
-                    (unsigned long long)StatePages_UniqueBytes(store), (unsigned long long)ReplaySeek_Budget(),
+                    (unsigned long long)ReplaySeek_UniqueBytes(), (unsigned long long)ReplaySeek_Budget(),
                     count < 2 ? "the only one is kept" : "the first and the newest are kept");
         }
     }
@@ -243,7 +249,7 @@ int ReplaySeek_Add(const uint8_t *data, size_t size, const ReplayCheckpointInfo 
     return 0;
 }
 
-int ReplaySeek_AddStart(const char *path, const ReplayCheckpointInfo *info, const ReplayCursors *cursors)
+int ReplaySeek_AddStart(const char *path, const ReplayCheckpointInfo *info, const ReplayCursors *cursors, ReplayFolders *files)
 {
     FILE *file = path && *path ? fopen(path, "rb") : NULL;
     uint8_t *data = NULL;
@@ -253,8 +259,9 @@ int ReplaySeek_AddStart(const char *path, const ReplayCheckpointInfo *info, cons
     if (file && !fseek(file, 0, SEEK_END) && (length = ftell(file)) >= 16 && !fseek(file, 0, SEEK_SET) &&
         (data = malloc((size_t)length)) != NULL && fread(data, 1, (size_t)length, file) == (size_t)length) {
         start.start = 1;
-        result = ReplaySeek_Add(data, (size_t)length, &start, cursors);
+        result = ReplaySeek_Add(data, (size_t)length, &start, cursors, files);
     } else {
+        ReplayFolders_Release(files);
         fprintf(stderr, "memories-pc: replay: the start state %s could not be read for the checkpoints: a jump back before the "
                         "first checkpoint is refused\n", path ? path : "(none)");
     }
@@ -321,7 +328,7 @@ int ReplaySeek_Image(size_t slot, const uint8_t **data, size_t *size, unsigned *
 }
 
 size_t ReplaySeek_Count(void) { return count; }
-size_t ReplaySeek_UniqueBytes(void) { return store ? StatePages_UniqueBytes(store) : 0; }
+size_t ReplaySeek_UniqueBytes(void) { return store_unique(NULL); }
 
 int ReplaySeek_Newest(unsigned *frame, unsigned *index)
 {
@@ -366,7 +373,10 @@ void ReplaySeek_Report(void)
 void ReplaySeek_Free(void)
 {
     size_t slot;
-    for (slot = 0; slot < count; slot++) StatePages_Release(store, list[slot].image);
+    for (slot = 0; slot < count; slot++) {
+        StatePages_Release(store, list[slot].image);
+        ReplayFolders_Release(list[slot].files);
+    }
     StatePages_Destroy(store);
     free(list);
     free(alive);

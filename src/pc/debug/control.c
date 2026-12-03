@@ -28,6 +28,7 @@
 #define WAIT_MS 10            /* how long a blocked wait sleeps before it pumps the window again */
 
 static enum { UNREAD, OFF, ON } channel;
+static unsigned listen_port; /* the port it listens on (start): a restart for a jump that fails listens there again */
 static int attached;      /* a client is connected */
 static int running;       /* a `step` is being run */
 static unsigned target;   /* the VBlank count it runs to */
@@ -109,13 +110,15 @@ static void send_stopped(void)
 /* A seek's "ok frame F vblank V": where it landed, in the replay's own numbering (the H lines'). */
 static void send_landed(void)
 {
-    unsigned frame = 0, vblank = 0;
+    unsigned frame = 0, vblank = 0, files_failed = 0;
     char why[300];
-    if (Recorder_SeekLanded(&frame, &vblank, why, sizeof(why)) < 0) {
+    if (Recorder_SeekLanded(&frame, &vblank, &files_failed, why, sizeof(why)) < 0) {
         send_error(why);
         return;
     }
     snprintf(reply, sizeof(reply), "ok frame %u vblank %u", frame, vblank);
+    /* D4: the play's files its load could not put back (left as they were; the log names the first). */
+    if (files_failed) snprintf(reply + strlen(reply), sizeof(reply) - strlen(reply), " files_not_put_back %u", files_failed);
     send_line(reply);
 }
 
@@ -220,6 +223,7 @@ static void start(void)
         return;
     }
     if (ControlNet_Listen((unsigned)number, &bound)) return;
+    listen_port = bound;
     channel = ON;
     fprintf(stderr, "memories-pc: control: listening on 127.0.0.1:%u\n", bound);
     wait_first(bound);
@@ -556,6 +560,33 @@ static int handle(char *text)
             seeking = 0;
             send_landed();
             return 0;
+        case 2:
+            /* Before the first checkpoint of a play from boot: the play restarts (D6). A restart that works never returns, so
+             * the reply goes out first, `ok restart frame F`, and this client is let go (its end of the socket sees the close
+             * after the line). The new game keeps MEMORIES_CONTROL (Recorder_SeekRestart), listens on the same port and, with
+             * MEMORIES_CONTROL_WAIT, waits there for the client, which connects again and asks `seek F` once more: the answer
+             * is where the jump the restart began lands (notes/agent-control.md). A restart that fails (the marker taken back)
+             * listens again on the same port: the client, let go as record_boot's is, connects again and finds this game. */
+            Platform_ControlHold(1);
+            seeking = 0;
+            {
+                const unsigned frame = Recorder_SeekRestartFrame();
+                unsigned bound;
+                /* This game listens no more before it answers: a client that connects again after the line reaches the new
+                 * game, never this one. The client closes first (ControlNet_Drop waits for it), so the port's TIME_WAIT is
+                 * the client's and the new game binds it at once (Windows' SO_EXCLUSIVEADDRUSE refuses a port a TIME_WAIT
+                 * of its own holds). */
+                ControlNet_StopListening();
+                snprintf(reply, sizeof(reply), "ok restart frame %u", frame);
+                send_line(reply);
+                detach("the play restarts for a jump");
+                if (Recorder_SeekRestart((long long)frame, 1, error, sizeof(error))) {
+                    fprintf(stderr, "memories-pc: control: seek: %s\n", error);
+                    if (ControlNet_Listen(listen_port, &bound)) channel = OFF;   /* the client connects to this game again */
+                    return 1;   /* as quit: the client is gone, so the game runs on */
+                }
+            }
+            return 1;
         default:
             Platform_ControlHold(1);
             seeking = 0;

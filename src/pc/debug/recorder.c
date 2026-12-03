@@ -10,6 +10,7 @@
 #include "pc/debug/monitor.h"
 #include "pc/guest/state.h"
 #include "pc/mods/import.h"
+#include "pc/mods/events.h"   /* Mods_VisitState: the code mods a load gives back nothing of (D5) */
 #include "pc/mods/mods.h"
 #include "pc/platform/paths.h"
 #include "pc/platform/platform.h"
@@ -76,6 +77,7 @@ static size_t command_count, command_at;
 static int prepared;
 static int boot_taken = REPLAY_MARKER_NONE, next_taken = REPLAY_MARKER_NONE;
 static char boot_file[1024], next_file[1024];
+static long long next_seek = -1;    /* next.txt's `seek <frame>`: the play restarted for a jump before its first checkpoint */
 static char *plain_play;
 static char replay_progress[1200];  /* a player's replay's scratch progress: made the game's by Recorder_Init */
 static char play_recording[1200];   /* ...and its recording.txt, which the out-of-step check reads a second time */
@@ -1260,10 +1262,18 @@ void Recorder_Prepare(void)
      * in the game's own process (main.c calls this after the Windows
      * monitor's process has returned: the monitor never takes one). */
     boot_taken = ReplayFile_TakeNextRecord(boot_file, sizeof(boot_file));
-    next_taken = ReplayFile_TakeNext(next_file, sizeof(next_file));
+    next_taken = ReplayFile_TakeNext(next_file, sizeof(next_file), &next_seek);
     if (next_taken == 0) {
-        if (play && *play) fprintf(stderr, "memories-pc: replay: MEMORIES_PLAY is set: replays/next.txt is not played\n");
-        else play = next_file;
+        /* MEMORIES_PLAY wins. A restart for a jump (or to the start) of the play it names writes that very name, which
+         * the restarted game still has in its environment: the jump is this play's. */
+        if (play && *play && strcmp(play, next_file)) {
+            fprintf(stderr, "memories-pc: replay: MEMORIES_PLAY is set: replays/next.txt is not played\n");
+            next_seek = -1;
+        } else {
+            play = next_file;
+        }
+        if (next_seek >= 0)
+            fprintf(stderr, "memories-pc: replay: replays/next.txt asks for frame %lld of the replay: a jump from boot\n", next_seek);
     } else if (next_taken == REPLAY_MARKER_DROPPED) {
         notify("Replay not played",
                "The request to play a replay (replays/next.txt) was too old to be honoured, or could not be removed. "
@@ -1404,6 +1414,21 @@ static unsigned parted_frame;
 static double hash_ms;
 static unsigned hash_count;
 
+/* D7, what a jump is checked against (notes/replays.md, "Jumping in a replay"). Statics: a load does not roll them back.
+ *  - The high-water mark: the highest frame the play has matched. Every frame at or below it was reached once and was as
+ *    recorded, so a part there after a jump is the jump's (what the load did not restore: a code mod's state, D5).
+ *  - Above it the play is on ground it never matched: an ordinary part, which the notice says came after a jump. */
+static int mark_valid;
+static unsigned mark_frame;
+static int jumped;                  /* a seek moved this play: a load, a run, or the restart this process is */
+static int jump_loaded;             /* ...the last one loaded the checkpoint at jump_from (the start state: jump_start) */
+static unsigned jump_from;
+static int jump_start;
+/* Why the jumps of this play cannot be verified (the check is off: MEMORIES_REPLAY_CHECK_EVERY=0, pictures that are not the
+ * recording's, unordered or no H lines): said once, at the first jump. */
+static char unverified[160];
+static int unverified_told;
+
 /* VRAM's hash with what it cost: a recording pays it at every point, so does a play that is checked (the
  * settle of the deferred raster is in it). Made once for a point that is recorded and checked both. */
 static unsigned long long timed_hash(void)
@@ -1467,6 +1492,7 @@ static int read_expected(void)
                     last_index, last_frame);
             check_unordered = 1;
             check_on = 0;
+            snprintf(unverified, sizeof(unverified), "the recording's H lines are not in order");
             return 0;
         }
         check_have_last = 1;
@@ -1500,12 +1526,14 @@ static void check_begin(void)
     }
     if (!check_every) {
         fprintf(stderr, "memories-pc: replay: the frame hashes are not compared (MEMORIES_REPLAY_CHECK_EVERY=0)\n");
+        snprintf(unverified, sizeof(unverified), "MEMORIES_REPLAY_CHECK_EVERY=0");
         return;
     }
     if (Mods_ReplayPicturesDiffer(pictures, sizeof(pictures))) {
         fprintf(stderr, "memories-pc: replay: the frame hashes are not compared: this game's texture packs or images are not the "
                         "recording's (%s), which moves the hash of every frame they paint over, as told above; the replay holds "
                         "no RAM checkpoints to compare instead\n", pictures);
+        snprintf(unverified, sizeof(unverified), "this game's texture packs or images are not the recording's");
         return;
     }
     /* Binary: a checkpoint keeps this cursor's ftell for a seek to come back to, and the Windows C runtime's ftell on a
@@ -1514,9 +1542,10 @@ static void check_begin(void)
     check_file = fopen(play_recording, "rb");
     if (!check_file) {
         fprintf(stderr, "memories-pc: replay: the frame hashes are not compared: %s could not be read again\n", play_recording);
+        snprintf(unverified, sizeof(unverified), "the recording could not be read again");
         return;
     }
-    read_expected();
+    if (!read_expected() && !check_unordered) snprintf(unverified, sizeof(unverified), "the recording has no H line");
     check_on = check_ran = check_wanted = 1;
     fprintf(stderr, "memories-pc: replay: the frame hashes are compared with the recording's");
     if (check_every > 1) fprintf(stderr, " (every %u-th frame: MEMORIES_REPLAY_CHECK_EVERY)", check_every);
@@ -1533,6 +1562,51 @@ static void add_reason(char *reasons, size_t size, const char *whole, const char
     else if (used + strlen(join) + strlen(shorter) < size) snprintf(reasons + used, size - used, "%s%s", join, shorter);
 }
 
+static unsigned char mod_has_state[256];   /* MODS_MAX */
+static void note_mod_state(int owner, void *data, size_t size, unsigned version, void *context)
+{
+    (void)data, (void)size, (void)version, (void)context;
+    if (owner >= 0 && owner < (int)sizeof(mod_has_state)) mod_has_state[owner] = 1;
+}
+
+/* D5's reason: the ids of the active code mods that registered no state (register_state), which a load gives back nothing
+ * of, in `out` ("a, b"; what does not fit is left out with "..."). How many. */
+static int stateless_code_mods(char *out, size_t size)
+{
+    int i, count = 0;
+    size_t used = 0;
+    out[0] = '\0';
+    memset(mod_has_state, 0, sizeof(mod_has_state));
+    Mods_VisitState(note_mod_state, NULL);
+    for (i = 0; i < Mods_Count(); i++) {
+        const char *id = Mods_Id(i);
+        if (!Mods_Active(i) || !Mods_HasCode(i) || (i < (int)sizeof(mod_has_state) && mod_has_state[i]) || !id) continue;
+        if (used + strlen(id) + 7 < size) used += (size_t)snprintf(out + used, size - used, "%s%s", count ? ", " : "", id);
+        else if (used + 5 < size && !strstr(out, "...")) used += (size_t)snprintf(out + used, size - used, ", ...");
+        count++;
+    }
+    return count;
+}
+
+/* A part after a jump, in the log: at or below the mark the jump caused it, and the log names the checkpoint loaded. */
+static void part_after_jump(unsigned frame)
+{
+    char mods[200], from[64];
+    if (!jumped) return;
+    if (jump_start) snprintf(from, sizeof(from), "the start state");
+    else if (jump_loaded) snprintf(from, sizeof(from), "the checkpoint at frame %u", jump_from);
+    else snprintf(from, sizeof(from), "no checkpoint (a run, or the restart)");
+    if (mark_valid && frame <= mark_frame) {
+        fprintf(stderr, "memories-pc: replay: seek: the play parted at frame %u, at or below the highest frame it had matched (%u): "
+                        "the jump caused it (it loaded %s)", frame, mark_frame, from);
+        if (stateless_code_mods(mods, sizeof(mods))) fprintf(stderr, "; code mods with no state a load gives back: %s", mods);
+        fprintf(stderr, "\n");
+    } else {
+        fprintf(stderr, "memories-pc: replay: seek: the play parted at frame %u, past the highest frame it had matched (%s%u), "
+                        "after a jump (it loaded %s)\n", frame, mark_valid ? "" : "none: ", mark_valid ? mark_frame : 0u, from);
+    }
+}
+
 static void tell_parted(unsigned frame)
 {
     /* The notice is at most 700 bytes (notice_queue.h): its two sentences take 115 of them. */
@@ -1540,9 +1614,23 @@ static void tell_parted(unsigned frame)
     static int told;
     /* Once per process: a seek back before the part clears it and checks again (Recorder_Seek), and a play that parts
      * there again is the same play, already told. The log says each part. */
+    part_after_jump(frame);
     if (told) return;
     told = 1;
+    if (jumped && mark_valid && frame <= mark_frame) {
+        /* D5: a part the jump caused. The reason is the code mods a load cannot restore, when there are some. */
+        char mods[200];
+        if (stateless_code_mods(mods, sizeof(mods)))
+            snprintf(text, sizeof(text), "From frame %u the game no longer matches the recording, after a jump: a mod (%s) keeps "
+                     "something a jump cannot restore. Play the replay again from its start to see it exactly.", frame, mods);
+        else
+            snprintf(text, sizeof(text), "From frame %u the game no longer matches the recording, after a jump, which did not "
+                     "resume it exactly. Play the replay again from its start to see it exactly.", frame);
+        notify("Replay out of step", "%s", text, NULL);
+        return;
+    }
     reasons[0] = '\0';
+    if (jumped) add_reason(reasons, sizeof(reasons), "after a jump", "after a jump");
     if (replay_build && replay_build != (unsigned)Memories_StateBuildId())
         add_reason(reasons, sizeof(reasons), "made with another version of the game", "made with another version of the game");
     if (differs_raw[0]) {
@@ -1600,6 +1688,10 @@ static void check_point(unsigned index, unsigned frame, unsigned long long *hash
         tell_parted(frame);
         return;
     }
+    if (!mark_valid || frame > mark_frame) {
+        mark_valid = 1;
+        mark_frame = frame;
+    }
     read_expected();
 }
 
@@ -1653,6 +1745,29 @@ static int checkpoint_failures;               /* saves that failed in a row */
 static int checkpoints_exit_hooked;
 static int settings_told;
 static int start_tried;                       /* a play from here: its start state was read into the store (checkpoint_start) */
+/* The play's files (D4, replay_folders.h): its progress and its mods' data, listed at each checkpoint and put back by a seek
+ * that loads one. Listings are replay_folders.c's blocks, pointed at from statics only (the arm64 heap rule). */
+static ReplayFolders *start_files;            /* a play from here: its folders as the play began, before the game wrote any */
+static ReplayFolders *seek_files_before;      /* the folders as a seek found them: put back when its load is refused */
+
+/* The play's own folders, never the viewer's: the progress Recorder_Init made the game's (replays/.playing/progress) and the
+ * mods' data under the replay's folder (Paths_ModDataDir/mod-data). NULL for one the play has not. */
+static void play_roots(const char *roots[REPLAY_FOLDERS_ROOTS])
+{
+    static char data[1300];
+    const char *where = Paths_ModDataDir();
+    roots[0] = player_play && replay_progress[0] ? replay_progress : NULL;
+    roots[1] = player_play && where && snprintf(data, sizeof(data), "%s/mod-data", where) < (int)sizeof(data) ? data : NULL;
+}
+
+/* The play's folders now: a new listing, or the newest checkpoint's when nothing changed. `us` gets what it took. */
+static ReplayFolders *list_play_files(unsigned *us)
+{
+    const char *roots[REPLAY_FOLDERS_ROOTS];
+    const ReplayCheckpoint *newest = ReplaySeek_Count() ? ReplaySeek_At(ReplaySeek_Count() - 1) : NULL;
+    play_roots(roots);
+    return ReplayFolders_Take(roots, newest ? newest->files : NULL, us);
+}
 
 static unsigned elapsed_us(const struct timespec *from, const struct timespec *to)
 {
@@ -1703,6 +1818,7 @@ static void fill_cursors(ReplayCursors *cursors)
     cursors->check_skipped = check_skipped;
     cursors->parted = parted;
     cursors->parted_frame = parted_frame;
+    cursors->memcard_announced = LibMcrd_Announced();
 }
 
 /* The end of a point of a player's play (Recorder_Point): a checkpoint when one is due and the game is where one
@@ -1720,8 +1836,10 @@ static void take_checkpoint(unsigned index, unsigned frame)
 {
     ReplayCheckpointInfo info;
     ReplayCursors cursors;
+    ReplayFolders *files;
     struct timespec began, serialized;
     size_t unique_before;
+    unsigned files_us = 0;
     int result, error;
     if (checkpoints_cannot || !ReplaySeek_Due(index) || LibDs_MovieStreaming() || DeckMenu_HoldsPads() || DeckMenu_Pending()) return;
     if (!checkpoints_from_state && !checkpoint_mode_seen) {
@@ -1758,10 +1876,14 @@ static void take_checkpoint(unsigned index, unsigned frame)
     checkpoint_failures = 0;
     fill_cursors(&cursors);
     unique_before = ReplaySeek_UniqueBytes();
-    if (ReplaySeek_Add(checkpoint_state.data, checkpoint_state.size, &info, &cursors)) return;
-    LOG(LOG_STATE, "replay checkpoint %llu: VBlank %u frame %u mode %02x, %llu bytes unique in all (%+lld), %u us on the game's thread",
-        (unsigned long long)ReplaySeek_Count(), index, frame, info.mode, (unsigned long long)ReplaySeek_UniqueBytes(),
-        (long long)ReplaySeek_UniqueBytes() - (long long)unique_before, ReplaySeek_At(ReplaySeek_Count() - 1)->info.time_us);
+    files = list_play_files(&files_us);
+    info.time_us += files_us;
+    if (ReplaySeek_Add(checkpoint_state.data, checkpoint_state.size, &info, &cursors, files)) return;
+    LOG(LOG_STATE, "replay checkpoint %llu: VBlank %u frame %u mode %02x, %llu bytes unique in all (%+lld), %u us on the game's thread "
+        "(the play's files: %u, %llu bytes, listed in %u us)", (unsigned long long)ReplaySeek_Count(), index, frame, info.mode,
+        (unsigned long long)ReplaySeek_UniqueBytes(), (long long)ReplaySeek_UniqueBytes() - (long long)unique_before,
+        ReplaySeek_At(ReplaySeek_Count() - 1)->info.time_us, ReplayFolders_Files(files),
+        (unsigned long long)ReplayFolders_Size(files), files_us);
 }
 
 /* The play stops: what the checkpoints came to is said once, and `release` frees them with the buffer they were
@@ -1772,6 +1894,9 @@ static void checkpoints_stop(int release)
     ReplaySeek_Report();
     if (!release) return;
     ReplaySeek_Free();
+    ReplayFolders_Release(start_files);
+    ReplayFolders_Release(seek_files_before);
+    start_files = seek_files_before = NULL;
     Memories_StateImageFree(&checkpoint_state);
     checkpoint_mode_seen = checkpoints_cannot = checkpoint_failures = start_tried = 0;
 }
@@ -1783,6 +1908,7 @@ static void checkpoint_start(void)
 {
     ReplayCheckpointInfo info;
     ReplayCursors cursors;
+    ReplayFolders *files;
     size_t unique_before;
     if (start_tried || !checkpoints_from_state || !play_state[0] || !ReplaySeek_Every()) return;
     start_tried = 1;
@@ -1791,11 +1917,14 @@ static void checkpoint_start(void)
     info.mode = D_8009B26C;
     fill_cursors(&cursors);
     unique_before = ReplaySeek_UniqueBytes();
-    if (ReplaySeek_AddStart(play_state, &info, &cursors)) return;
+    /* Its files are the folders as the play began (Recorder_Init), before the game could write any. */
+    files = start_files;
+    start_files = NULL;
+    if (ReplaySeek_AddStart(play_state, &info, &cursors, files)) return;
     LOG(LOG_STATE, "replay checkpoint %llu: VBlank %u frame %u mode %02x, %llu bytes unique in all (%+lld), %u us on the game's "
-        "thread (the start state)", (unsigned long long)ReplaySeek_Count(), 0u, 0u, info.mode,
+        "thread (the start state; the play's files: %u, %llu bytes)", (unsigned long long)ReplaySeek_Count(), 0u, 0u, info.mode,
         (unsigned long long)ReplaySeek_UniqueBytes(), (long long)ReplaySeek_UniqueBytes() - (long long)unique_before,
-        ReplaySeek_At(ReplaySeek_Count() - 1)->info.time_us);
+        ReplaySeek_At(ReplaySeek_Count() - 1)->info.time_us, ReplayFolders_Files(files), (unsigned long long)ReplayFolders_Size(files));
 }
 
 /* The seek (recorder.h, Recorder_Seek; notes/replays.md, "Jumping in a replay"). Everything it keeps is in statics: the
@@ -1811,9 +1940,63 @@ static struct {
     unsigned assemble_us;           /* what putting the checkpoint's pages together took */
     struct timespec began;
     unsigned landed_frame, landed_index;
+    int restarted;                  /* this process was restarted for it (a target before the first checkpoint, D6) */
+    unsigned files_failed;          /* the play's files a load could not put back (D4): said in the landing's reply */
 } seek;
+static unsigned restart_target;     /* a jump before the first checkpoint of a play from boot: the frame the restart is for */
 static ReplayCheckpoint seek_from;  /* the checkpoint loaded, copied: the store's list moves once the game runs on (Add) */
 static ReplayCursors seek_undo;     /* the recorder as it was when asked, for a load that is refused */
+
+static void put_files_said(const char *what, const ReplayFoldersPut *put)
+{
+    fprintf(stderr, "memories-pc: replay: seek: the play's files are put back %s: %u written, %u removed", what, put->written,
+            put->removed);
+    if (put->failed)
+        fprintf(stderr, ", %u could not be (%s): the jump goes on, and the play may part where the game reads one", put->failed,
+                put->first_failure);
+    fprintf(stderr, " (%.2f ms)\n", put->us / 1000.0);
+}
+
+/* D4: the play's files as the checkpoint `seek_from` had them, put back before its load (which does not return, and the game
+ * runs between its resume and the next point), with what libmcrd keeps of the cards then. What they are now is listed first,
+ * for a load that is refused (seek_files_undo). A file that cannot be put back is left as it is: the jump goes on, and the log
+ * and the landing's reply say how many. */
+static void seek_put_files(void)
+{
+    const char *roots[REPLAY_FOLDERS_ROOTS];
+    ReplayFoldersPut put;
+    char what[64];
+    seek.files_failed = 0;
+    ReplayFolders_Release(seek_files_before);
+    seek_files_before = NULL;
+    if (!seek_from.files) {
+        fprintf(stderr, "memories-pc: replay: seek: the checkpoint at frame %u has no listing of the play's files (it could not be "
+                        "made): they are left as they are\n", seek_from.info.frame);
+        return;
+    }
+    play_roots(roots);
+    seek_files_before = list_play_files(NULL);
+    ReplayFolders_Restore(seek_from.files, roots, &put);
+    LibMcrd_ProgressChanged(seek_from.cursors.memcard_announced);
+    seek.files_failed = put.failed;
+    snprintf(what, sizeof(what), "as the checkpoint at frame %u had them", seek_from.info.frame);
+    put_files_said(what, &put);
+}
+
+/* A load that was refused: the files as the seek found them, and the cards' acknowledgment. */
+static void seek_files_undo(void)
+{
+    const char *roots[REPLAY_FOLDERS_ROOTS];
+    ReplayFoldersPut put;
+    if (!seek_files_before) return;
+    play_roots(roots);
+    ReplayFolders_Restore(seek_files_before, roots, &put);
+    LibMcrd_ProgressChanged(seek_undo.memcard_announced);
+    put_files_said("as they were before the jump, whose load was refused", &put);
+    ReplayFolders_Release(seek_files_before);
+    seek_files_before = NULL;
+    seek.files_failed = 0;
+}
 
 /* The settings the replay lays over the viewer's, as a record has them: the ones it does not hold go back to the
  * viewer's (all are dropped and the record's laid again), the others take its values, through Settings_Override, which
@@ -1920,7 +2103,13 @@ static void seek_land(unsigned index, unsigned frame)
     seek.landed_index = index;
     Platform_SetClockRate(seek.rate);
     Platform_SetFastForward(0);
-    if (seek.loaded) {
+    ReplayFolders_Release(seek_files_before);   /* the load is in: the files as they were before it are not wanted */
+    seek_files_before = NULL;
+    if (seek.restarted) {
+        fprintf(stderr, "memories-pc: replay: seek: landed at frame %u VBlank %u in %.1f ms: the play restarted from boot for it, "
+                        "then ran %u frames%s%s\n", frame, index, ms_since(&seek.began), frame,
+                paused ? "; paused, as it was" : "", playing ? "" : "; the replay is at its end");
+    } else if (seek.loaded) {
         unsigned checks_us = 0, apply_us = 0;
         Memories_StateLastTimes(NULL, &checks_us, &apply_us);
         fprintf(stderr, "memories-pc: replay: seek: landed at frame %u VBlank %u in %.1f ms: loaded the checkpoint at frame %u%s "
@@ -1947,6 +2136,8 @@ static void seek_cut(const char *what)
     snprintf(seek.cut_by, sizeof(seek.cut_by), "%s", what);
     Platform_SetClockRate(seek.rate);
     Platform_SetFastForward(0);
+    ReplayFolders_Release(seek_files_before);
+    seek_files_before = NULL;
     fprintf(stderr, "memories-pc: replay: seek to frame %u cut short at frame %u VBlank %u: %s ended the replay\n", seek.target,
             point_frame, point_index, what);
 }
@@ -1959,7 +2150,8 @@ static int seek_load(size_t slot, char *why, size_t why_size)
     const uint8_t *data = NULL;
     MemoriesStateImage image;
     const int was_playing = playing, was_ended = play_ended, was_phase = (int)phase;
-    const unsigned was_start_frame = start_frame;
+    const int was_jumped = jumped, was_loaded = jump_loaded, was_start = jump_start;
+    const unsigned was_start_frame = start_frame, was_from = jump_from;
     int result;
     seek_from = *checkpoint;
     memset(&image, 0, sizeof(image));
@@ -1992,7 +2184,11 @@ static int seek_load(size_t slot, char *why, size_t why_size)
     fill_cursors(&seek_undo);
     fprintf(stderr, "memories-pc: replay: seek to frame %u from frame %u: loads the checkpoint at frame %u VBlank %u%s\n", seek.target,
             seek.from_frame, seek_from.info.frame, seek_from.info.index, seek_from.info.start ? " (the start state)" : "");
+    seek_put_files();
     seek.loaded = 1;
+    jumped = jump_loaded = 1;
+    jump_from = seek_from.info.frame;
+    jump_start = seek_from.info.start;
     seek_run();
     playing = 1;
     if (play_ended) Mods_ReplayPlaysAgain();
@@ -2010,11 +2206,16 @@ static int seek_load(size_t slot, char *why, size_t why_size)
     seek.active = seek.loaded = 0;
     Platform_SetClockRate(seek.rate);
     Platform_SetFastForward(0);
+    seek_files_undo();
     restore_cursors(&seek_undo);
     playing = was_playing;
     play_ended = was_ended;
     phase = was_phase ? RUNNING : WAITING;
     start_frame = was_start_frame;
+    jumped = was_jumped;
+    jump_loaded = was_loaded;
+    jump_start = was_start;
+    jump_from = was_from;
     if (!playing) {
         /* The end had laid the settings off and closed the check: so they stay. */
         if (Settings_DropOverrides()) Platform_ApplyDisplaySettings();
@@ -2026,6 +2227,32 @@ static int seek_load(size_t slot, char *why, size_t why_size)
 }
 
 static void checkpoints_at_exit(void) { checkpoints_stop(1); }
+
+/* The first jump's reason, said once (D7). */
+static void tell_unverified(void)
+{
+    if (!unverified[0] || unverified_told) return;
+    unverified_told = 1;
+    fprintf(stderr, "memories-pc: replay: seek: the jumps are not verified (%s)\n", unverified);
+}
+
+/* This process is the restart of a jump before the first checkpoint of a play from boot (D6, next.txt's `seek` line): the
+ * play runs uncapped from its first frame to the target and lands there as any jump does. A client that followed the
+ * restart (notes/agent-control.md, `seek`) asks the same `seek F` again and is answered where it lands. */
+static void seek_after_restart(unsigned target)
+{
+    memset(&seek, 0, sizeof(seek));
+    clock_gettime(CLOCK_MONOTONIC, &seek.began);
+    seek.target = target;
+    seek.from_frame = 0;
+    seek.rate = Platform_ClockRate();
+    seek.restarted = 1;
+    jumped = 1;
+    fprintf(stderr, "memories-pc: replay: seek to frame %u: the play restarted from boot for it (before its first checkpoint), "
+                    "runs on\n", target);
+    tell_unverified();
+    seek_run();
+}
 
 void Recorder_Init(void)
 {
@@ -2072,6 +2299,9 @@ void Recorder_Init(void)
             checkpoints_exit_hooked = 1;
             atexit(checkpoints_at_exit);
         }
+        /* D4: a play from here keeps its folders as it begins, before the game can write any, for its start state's
+         * checkpoint (checkpoint_start). The mods' data is unpacked by now (each as its mod's code started). */
+        if (ReplaySeek_Every() && checkpoints_from_state && !start_files) start_files = list_play_files(NULL);
     }
     if (record && *record) {
         snprintf(out_path, sizeof(out_path), "%s", record);
@@ -2099,7 +2329,11 @@ void Recorder_Init(void)
         ReplayFile_DropModDataSnapshots();
     }
     states_every = every ? (unsigned)strtoul(every, NULL, 10) : 0;
-    if (!recording && !playing) return;
+    if (!recording && !playing) {
+        if (next_seek >= 0) fprintf(stderr, "memories-pc: replay: the jump replays/next.txt asked for is not taken: nothing plays\n");
+        next_seek = -1;
+        return;
+    }
     /* Only the virtual clock replays, with the sound mixed as it steps. */
     Platform_SetVirtualClock(1);
     Platform_SetSteppedAudio(1);
@@ -2107,6 +2341,12 @@ void Recorder_Init(void)
      * once the state is in (Recorder_Point). */
     if (state && *state) phase = WAITING;
     else begin();
+    if (next_seek >= 0) {
+        if (player_play && playing && !recording && !(state && *state)) seek_after_restart((unsigned)next_seek);
+        else fprintf(stderr, "memories-pc: replay: the jump replays/next.txt asked for is not taken: it is for a player's replay "
+                             "from boot, played and not recorded\n");
+        next_seek = -1;
+    }
 }
 
 void Recorder_Pads(uint16_t bits[2], uint16_t fixed[2], int *pad2_connected)
@@ -2374,26 +2614,43 @@ int Recorder_Seek(unsigned target, char *why, size_t why_size)
         snprintf(why, why_size, "the replay has not begun yet (its start state is not in): step and try again");
         return -1;
     }
+    if (play_has_end && target > play_end_frame) target = play_end_frame;
+    if (target == UINT_MAX) target = UINT_MAX - 1u;   /* a file with no end line: `target + 1` below must not wrap to 0 */
+    /* The restart for a jump (seek_after_restart): the client that followed it asks the same target again, and is answered
+     * where it lands; when it has landed already (no client held the game), there. */
+    if (seek.restarted && target == seek.target && (seek.active || seek.landed > 0)) {
+        fprintf(stderr, "memories-pc: replay: seek to frame %u: the jump the restart began%s\n", target,
+                seek.active ? ", running" : ", landed");
+        return seek.active ? 1 : 0;
+    }
     if (seek.active) {
         snprintf(why, why_size, "a jump is already running");
         return -1;
     }
-    if (play_has_end && target > play_end_frame) target = play_end_frame;
-    if (target == UINT_MAX) target = UINT_MAX - 1u;   /* a file with no end line: `target + 1` below must not wrap to 0 */
     /* At the end the game is the viewer's and may have run on past the last point: nothing is "here", every target loads. */
     source = ReplaySeek_Source(target, playing ? point_frame : target + 1, point_index, &slot);
     if (source == REPLAY_SEEK_NONE) {
         const ReplayCheckpoint *first = ReplaySeek_At(0);
+        if (!checkpoints_from_state) {
+            /* D6: before the first checkpoint of a play from boot, the play restarts and runs there from its first frame
+             * (Recorder_SeekRestart, once the caller has said so). */
+            restart_target = target;
+            fprintf(stderr, "memories-pc: replay: seek to frame %u from frame %u: before the first checkpoint (%s): the play "
+                            "restarts from boot\n", target, point_frame, first ? "kept" : "none kept yet");
+            tell_unverified();
+            return 2;
+        }
         if (first) {
-            snprintf(why, why_size, "frame %u is before the first checkpoint (frame %u), where a jump restarts the game, which is not "
-                                    "in yet: the earliest frame a jump reaches is %u", target, first->info.frame, first->info.frame + 1);
+            snprintf(why, why_size, "frame %u is before the first checkpoint (frame %u): the earliest frame a jump reaches is %u",
+                     target, first->info.frame, first->info.frame + 1);
         } else {
-            snprintf(why, why_size, "no checkpoint is kept yet (the first comes once the game is past its logos and movie): a jump back "
-                                    "restarts the game, which is not in yet");
+            snprintf(why, why_size, "the start state is not kept as a checkpoint (it could not be read): a jump back cannot reach "
+                                    "before the first one");
         }
         fprintf(stderr, "memories-pc: replay: seek to frame %u refused: %s\n", target, why);
         return -1;
     }
+    tell_unverified();
     memset(&seek, 0, sizeof(seek));
     clock_gettime(CLOCK_MONOTONIC, &seek.began);
     seek.target = target;
@@ -2408,19 +2665,50 @@ int Recorder_Seek(unsigned target, char *why, size_t why_size)
     }
     if (source == REPLAY_SEEK_LOAD) return seek_load(slot, why, why_size);   /* does not return when it loads */
     fprintf(stderr, "memories-pc: replay: seek to frame %u from frame %u: runs on, no load\n", target, point_frame);
+    jumped = 1;
+    jump_loaded = jump_start = 0;
     seek_run();
     return 1;
 }
 
+unsigned Recorder_SeekRestartFrame(void) { return restart_target; }
+
+int Recorder_SeekRestart(long long frame, int keep_control, char *why, size_t why_size)
+{
+#ifdef __ANDROID__
+    (void)frame;
+    (void)keep_control;
+    snprintf(why, why_size, "Replays are not on Android yet.");
+    return -1;
+#else
+    if (!player_play || !play_zip[0]) {
+        snprintf(why, why_size, "no player's replay is playing: there is nothing to restart");
+        return -1;
+    }
+    if (frame >= 0 ? ReplayFile_SetNextSeek(play_zip, (unsigned)frame) : ReplayFile_SetNext(play_zip)) {
+        snprintf(why, why_size, "The replay could not be named for the restart in %s.", Paths_UserDir());
+        return -1;
+    }
+    if (keep_control) Platform_RestartKeepsControl();
+    fprintf(stderr, "memories-pc: replay: the play restarts from boot%s\n", frame >= 0 ? " for a jump" : "");
+    /* Does not return when the game restarts: the next start takes the marker (Recorder_Prepare). */
+    if (Platform_RestartGame() >= 0) return 0;
+    ReplayFile_DropNext();   /* taken back: no later start may play from it */
+    snprintf(why, why_size, "The game could not restart itself.");
+    return -1;
+#endif
+}
+
 int Recorder_SeekRunning(void) { return seek.active; }
 
-int Recorder_SeekLanded(unsigned *frame, unsigned *vblank, char *why, size_t why_size)
+int Recorder_SeekLanded(unsigned *frame, unsigned *vblank, unsigned *files_failed, char *why, size_t why_size)
 {
     const int landed = seek.landed;
     if (!landed) return 0;
     seek.landed = 0;
     if (frame) *frame = seek.landed_frame;
     if (vblank) *vblank = seek.landed_index;
+    if (files_failed) *files_failed = seek.files_failed;
     if (landed < 0 && why && why_size) {
         snprintf(why, why_size, "the jump to frame %u was cut short at frame %u: %s ended the replay", seek.target,
                  seek.landed_frame, seek.cut_by);

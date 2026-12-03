@@ -217,3 +217,8 @@ accept v0.3.0 record ControlsDeviceProfile holds the larger ControlsProfile
 accept v0.3.0 record ControlsConfig holds the larger ControlsProfile
 accept v0.2.0 variable Controls_HostActions grew by the Record replay row at its end
 accept v0.3.0 variable Controls_HostActions grew by the Record replay row at its end
+# A replay's jump before its first checkpoint restarts the game keeping the control channel (PR S2c of #523): the
+# monitor's shared block grew by restart_keeps_control at its end, the game's and the monitor's own (the same exe).
+accept v0.1.2 record MonitorShared grew by restart_keeps_control at its end
+accept v0.2.0 record MonitorShared grew by restart_keeps_control at its end
+accept v0.3.0 record MonitorShared grew by restart_keeps_control at its end

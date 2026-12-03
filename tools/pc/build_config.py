@@ -172,7 +172,14 @@ NOT_LENT_TO_MODS = {"SoftGpu_VramRaw", "SoftGpu_SettleObserver", "SoftGpu_SetDef
                     "ReplaySeek_Configure", "ReplaySeek_Every", "ReplaySeek_Budget", "ReplaySeek_Due", "ReplaySeek_Add",
                     "ReplaySeek_Count", "ReplaySeek_UniqueBytes", "ReplaySeek_Newest", "ReplaySeek_At",
                     "ReplaySeek_Counts", "ReplaySeek_Report", "ReplaySeek_Free", "ReplaySeek_ThinPass", "ReplaySeek_Thin",
-                    "ReplaySeek_LeftOut", "LibDs_MovieStreaming", "DeckMenu_Pending"}
+                    "ReplaySeek_LeftOut", "LibDs_MovieStreaming", "DeckMenu_Pending",
+                    # The play's files as a checkpoint had them (replay_folders.h), the card's acknowledgment a seek puts
+                    # back (libmcrd.c), the restart of a seek before the first checkpoint (replay_file.h, platform.h).
+                    "ReplayFolders_Each", "ReplayFolders_Take", "ReplayFolders_Keep", "ReplayFolders_Release",
+                    "ReplayFolders_Restore", "ReplayFolders_Files", "ReplayFolders_Size", "ReplayFolders_Bytes",
+                    "LibMcrd_Announced", "LibMcrd_ProgressChanged", "ReplayFile_SetNextSeek",
+                    "Platform_RestartKeepsControl", "Recorder_SeekRestart", "Recorder_SeekRestartFrame",
+                    "ControlNet_StopListening"}
 MODULE_CONFIG = {"overworld": "overworld_before_coup"}
 GATED_MODULES = {"duel_effects", "credits"} | {name for name, _, _, _ in MODEL_MODULES}
 # The modules that have no retail ELF or function list in config/slus_01411.

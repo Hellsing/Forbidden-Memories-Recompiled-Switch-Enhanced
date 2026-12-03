@@ -1472,6 +1472,71 @@ static int exit_case(void)
     return failures ? 1 : 0;
 }
 
+/* replays/next.txt (ReplayFile_SetNext, ReplayFile_TakeNext): two lines, or three where the third is exactly `seek <decimal>`
+ * (a jump before the first checkpoint restarts the play); anything else is dropped and removed, as a stale one is. */
+static void write_marker(const char *text)
+{
+    char path[1200];
+    snprintf(path, sizeof(path), "%s/user/replays", root);
+    CHECK(!Paths_MakeDirs(path));
+    snprintf(path, sizeof(path), "%s/user/replays/next.txt", root);
+    write_file(path, text, strlen(text));
+}
+
+static void markers_take_a_seek_line(void)
+{
+    char file[600], text[700], path[1200];
+    long long seek = 7;
+    const long long now = (long long)time(NULL);
+    static const char *const bad[] = {"seek", "seek ", "seek -5", "seek 12x", "seek 4294967295", "seek  5", "Seek 5",
+                                      "seek 5 6", "jump 5", "seek 99999999999"};
+    size_t i;
+    snprintf(path, sizeof(path), "%s/user/replays/next.txt", root);
+    /* Two lines: no seek. */
+    CHECK(ReplayFile_SetNext("D:/plays/one.yfmreplay") == 0);
+    CHECK(ReplayFile_TakeNext(file, sizeof(file), &seek) == 0 && !strcmp(file, "D:/plays/one.yfmreplay") && seek == -1);
+    CHECK(!exists(path));
+    CHECK(ReplayFile_TakeNext(file, sizeof(file), &seek) == REPLAY_MARKER_NONE);
+    /* Three: the seek line, as SetNextSeek writes it (in text mode: CRLF on Windows) and as a file of LF lines has it. */
+    CHECK(ReplayFile_SetNextSeek("D:/plays/two \xc3\xa9.yfmreplay", 1234) == 0);
+    CHECK(ReplayFile_TakeNext(file, sizeof(file), &seek) == 0 && !strcmp(file, "D:/plays/two \xc3\xa9.yfmreplay") && seek == 1234);
+    CHECK(!exists(path));
+    snprintf(text, sizeof(text), "%lld\nx.yfmreplay\nseek 0\n", now);
+    write_marker(text);
+    CHECK(ReplayFile_TakeNext(file, sizeof(file), &seek) == 0 && seek == 0);
+    snprintf(text, sizeof(text), "%lld\nx.yfmreplay\nseek 4294967294\n", now);
+    write_marker(text);
+    CHECK(ReplayFile_TakeNext(file, sizeof(file), &seek) == 0 && seek == 4294967294ll && !strcmp(file, "x.yfmreplay"));
+    snprintf(text, sizeof(text), "%lld\nx.yfmreplay\nseek 600", now);   /* no end of line at the end of the file */
+    write_marker(text);
+    CHECK(ReplayFile_TakeNext(file, sizeof(file), &seek) == 0 && seek == 600);
+    /* A bad third line, or a fourth: dropped, and removed. */
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        snprintf(text, sizeof(text), "%lld\nx.yfmreplay\n%s\n", now, bad[i]);
+        write_marker(text);
+        seek = 7;
+        CHECK(ReplayFile_TakeNext(file, sizeof(file), &seek) == REPLAY_MARKER_DROPPED);
+        CHECK(!exists(path));
+    }
+    snprintf(text, sizeof(text), "%lld\nx.yfmreplay\nseek 5\nseek 6\n", now);
+    write_marker(text);
+    CHECK(ReplayFile_TakeNext(file, sizeof(file), &seek) == REPLAY_MARKER_DROPPED && !exists(path));
+    snprintf(text, sizeof(text), "%lld\nx.yfmreplay\nseek 5\n\n", now);
+    write_marker(text);
+    CHECK(ReplayFile_TakeNext(file, sizeof(file), &seek) == REPLAY_MARKER_DROPPED && !exists(path));
+    /* The freshness rule is the same with a seek line: a stale one is dropped. */
+    snprintf(text, sizeof(text), "%lld\nx.yfmreplay\nseek 5\n", now - 1000);
+    write_marker(text);
+    CHECK(ReplayFile_TakeNext(file, sizeof(file), &seek) == REPLAY_MARKER_DROPPED && !exists(path));
+    /* next-record.txt takes no seek line. */
+    snprintf(path, sizeof(path), "%s/user/replays/next-record.txt", root);
+    snprintf(text, sizeof(text), "%lld\nx.yfmreplay\nseek 5\n", now);
+    write_file(path, text, strlen(text));
+    CHECK(ReplayFile_TakeNextRecord(file, sizeof(file)) == REPLAY_MARKER_DROPPED && !exists(path));
+    CHECK(ReplayFile_SetNextRecord("y.yfmreplay") == 0);
+    CHECK(ReplayFile_TakeNextRecord(file, sizeof(file)) == 0 && !strcmp(file, "y.yfmreplay"));
+}
+
 int main(int argc, char **argv)
 {
     char progress[1200], user[1100];
@@ -1502,6 +1567,7 @@ int main(int argc, char **argv)
     other_spellings_of_a_file();
     leftovers_go_and_nothing_else();
     notices_queue_and_failures_stay();
+    markers_take_a_seek_line();
     if (failures) {
         fprintf(stderr, "replay_pack_test: %d checks failed\n", failures);
         return 1;

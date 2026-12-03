@@ -2781,7 +2781,10 @@ where an extra pass can draw over the finished picture), `applied` (the
 player applied or removed the mod), `reset` (a save state was loaded, so
 anything cached from the old game is stale; a jump in a replay is a state load
 too, so it gets `reset`, its `register_state` buffer back and the `LOAD/AFTER`
-event, [replays.md](replays.md#jumping-in-a-replay)) and `shutdown`.
+event, [replays.md](replays.md#jumping-in-a-replay); and before that load the
+mod's own `open_data` folder of the play is put back as it was at the checkpoint:
+a file it wrote since is written back or removed, so a mod that reads its file
+again after `reset` reads what it read then) and `shutdown`.
 
 The host table is what a mod is given: `log`/`log_enabled`, `open_asset` (a
 file the mod ships), `open_data` (the mod's own file in the user directory,

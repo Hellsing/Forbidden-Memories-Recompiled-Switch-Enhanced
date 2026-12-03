@@ -59,17 +59,27 @@ static void restart_environment(void)
     free(copy);
 }
 
+/* The next restart keeps MEMORIES_CONTROL (Platform_RestartKeepsControl): a replay's jump before its first checkpoint,
+ * whose client follows the restart (notes/agent-control.md, `seek`). Taken by the restart that comes, or given up when it
+ * fails. */
+static int restart_keeps_control;
+void Platform_RestartKeepsControl(void) { restart_keeps_control = 1; }
+
 #ifdef _WIN32
 #include "pc/platform/win32.h"
 #include <fcntl.h>
 
 int Platform_RestartGame(void)
 {
+    const int keep = restart_keeps_control;
+    int result;
+    restart_keeps_control = 0;
     Recorder_BeforeRestart(); /* TerminateProcess skips atexit: the recording's E line and its file */
     ModsWindow_StopJobs(); /* TerminateProcess skips atexit: no cut-off export is left behind */
-    unsetenv("MEMORIES_CONTROL"); /* no client follows a restart (MEMORIES_RESTART_ENV may name one) */
+    if (!keep) unsetenv("MEMORIES_CONTROL"); /* no client follows a restart (MEMORIES_RESTART_ENV may name one) */
     restart_environment();
-    return Win32_Restart();
+    result = Win32_Restart(keep);
+    return result;
 }
 #else
 #include <signal.h>
@@ -102,7 +112,8 @@ int Platform_RestartGame(void)
     sigemptyset(&ignored.sa_mask);
     sigaction(SIGALRM, &ignored, &old_action);
     setitimer(ITIMER_REAL, &stopped, &previous);
-    unsetenv("MEMORIES_CONTROL"); /* no client follows a restart (MEMORIES_RESTART_ENV may name one) */
+    if (!restart_keeps_control) unsetenv("MEMORIES_CONTROL"); /* no client follows a restart (MEMORIES_RESTART_ENV may name one) */
+    restart_keeps_control = 0;
     restart_environment();
     /* A restart must boot the game, not auto-load an old launch state. */
     unsetenv("MEMORIES_LOAD_STATE");

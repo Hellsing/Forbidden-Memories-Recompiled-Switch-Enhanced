@@ -168,6 +168,11 @@ void LibGpu_State(MemoriesState *state);
 void LibGte_State(MemoriesState *state);
 void LibPress_State(MemoriesState *state);
 void LibMcrd_State(MemoriesState *state);
+/* What libmcrd keeps of the cards outside a state: which card's "new card" was acknowledged (a bit per card; the image
+ * itself is read from its file at every access). A replay's checkpoint keeps it, and a seek that put the play's progress
+ * files back as a checkpoint had them gives it back (LibMcrd_ProgressChanged), as it was then. */
+unsigned LibMcrd_Announced(void);
+void LibMcrd_ProgressChanged(unsigned announced);
 void SaveMenu_State(MemoriesState *state);
 void DeckMenu_ShopState(MemoriesState *state);
 void TitleJump_State(MemoriesState *state);

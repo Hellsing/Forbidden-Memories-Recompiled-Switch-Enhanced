@@ -3,6 +3,7 @@
 #define _DEFAULT_SOURCE   /* realpath, under -std=c11 on glibc (mods.c asks the same) */
 #include "pc/compat/fs.h"
 #include "replay_file.h"
+#include "replay_folders.h"
 #include "pc/mods/import.h"
 #include "pc/mods/json.h"
 #include "pc/platform/paths.h"
@@ -958,23 +959,12 @@ static int add_one(const char *path, const char *name, void *context)
     return Mods_ZipAddFile(add->zip, entry, path, add->why, add->why_size) ? 0 : -1;
 }
 
-/* Like each_file, and a hidden file is a file (a mod's own folder keeps what it likes: plain_name). */
+/* Like each_file, and a hidden file is a file (a mod's own folder keeps what it likes: plain_name). The walker is
+ * replay_folders.c's, which a seek's listing of the play's folders walks too. */
 static int each_data_file(const char *directory, int (*each)(const char *path, const char *name, void *context),
                           void *context)
 {
-    DIR *listing = opendir(directory);
-    struct dirent *entry;
-    int failed = 0;
-    if (!listing) return 0;
-    while (!failed && (entry = readdir(listing))) {
-        char path[1500];
-        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
-        if (snprintf(path, sizeof(path), "%s/%s", directory, entry->d_name) >= (int)sizeof(path)) continue;
-        if (Mods_ImportIsLink(path) || !is_file(path)) continue;
-        failed = each(path, entry->d_name, context);
-    }
-    closedir(listing);
-    return failed;
+    return ReplayFolders_Each(directory, each, NULL, context);
 }
 
 /* The mods' folders in the working folder, as the entries "mod-data/<id>/<name>". */
@@ -1621,15 +1611,30 @@ int ReplayFile_NewName(char *path, size_t size)
 
 /* The name a restart leaves for the next start, in replays/`marker`: its
  * first line is the time it was made (seconds since the epoch), the second
- * the file. */
-static int set_marker(const char *marker, const char *file)
+ * the file, and for a jump the third `seek <frame>` (`seek` < 0: none). */
+static int set_marker(const char *marker, const char *file, long long seek)
 {
     char relative[64], path[1100];
     FILE *out;
     snprintf(relative, sizeof(relative), "replays/%s", marker);
     if (Paths_User(path, sizeof(path), relative) || !(out = fopen(path, "w"))) return -1;
     fprintf(out, "%lld\n%s\n", (long long)time(NULL), file);
+    if (seek >= 0) fprintf(out, "seek %lld\n", seek);
     return fclose(out) ? -1 : 0;
+}
+
+/* The third line of a marker: exactly `seek <decimal>`, the frame under UINT_MAX, its end of line dropped. */
+static int seek_line(const char *line, long long *frame)
+{
+    const char *digits = line + 5;
+    size_t count = strspn(digits, "0123456789");
+    unsigned long long value = 0;
+    size_t i;
+    if (strncmp(line, "seek ", 5) || !count || count > 10 || digits[count]) return -1;
+    for (i = 0; i < count; i++) value = value * 10u + (unsigned)(digits[i] - '0');
+    if (value >= UINT_MAX) return -1;
+    *frame = (long long)value;
+    return 0;
 }
 
 /* A restart starts the game within seconds, a slow disk or an antivirus scan
@@ -1646,20 +1651,27 @@ static int set_marker(const char *marker, const char *file)
  * is fresh and removed. A stale one, one of the older format (no time line)
  * and one that cannot be removed (an antivirus holds it, a read-only folder:
  * it would be honoured at every start) are dropped, said on stderr, and never
- * honoured. 0 with `file`; REPLAY_MARKER_NONE (no marker); REPLAY_MARKER_DROPPED
- * (one was there and was not honoured: the caller tells the player). */
-static int take_marker(const char *marker, char *file, size_t size)
+ * honoured. A marker is two lines, or three where the third is exactly
+ * `seek <decimal>` (a jump before the first checkpoint, `seek` not NULL):
+ * anything else is dropped as well. 0 with `file` (and *seek, -1 for none);
+ * REPLAY_MARKER_NONE (no marker); REPLAY_MARKER_DROPPED (one was there and
+ * was not honoured: the caller tells the player). */
+static int take_marker(const char *marker, char *file, size_t size, long long *seek)
 {
-    char path[1100], stamp[40];
+    char path[1100], stamp[40], third[64], fourth[8];
     FILE *in;
     char *end;
-    long long made, now;
+    long long made, now, frame = -1;
+    int has_third, has_fourth;
+    if (seek) *seek = -1;
     /* Asked at every start: no folder is made for it (Paths_User would). */
     if (snprintf(path, sizeof(path), "%s/replays/%s", Paths_UserDir(), marker) >= (int)sizeof(path) ||
         !(in = fopen(path, "r")))
         return REPLAY_MARKER_NONE;
     if (!fgets(stamp, (int)sizeof(stamp), in)) stamp[0] = '\0';
     if (!fgets(file, (int)size, in)) file[0] = '\0';
+    has_third = fgets(third, (int)sizeof(third), in) != NULL;
+    has_fourth = has_third && fgets(fourth, (int)sizeof(fourth), in) != NULL;
     fclose(in);
     file[strcspn(file, "\r\n")] = '\0';
     /* Taken once: a replay that crashes the game does not come back at every start. */
@@ -1674,6 +1686,16 @@ static int take_marker(const char *marker, char *file, size_t size)
                 end == stamp ? 0LL : made, now);
         return REPLAY_MARKER_DROPPED;
     }
+    if (has_third) {
+        int whole = strchr(third, '\n') != NULL || !has_fourth;   /* not a line cut by the buffer */
+        third[strcspn(third, "\r\n")] = '\0';
+        if (!seek || !whole || has_fourth || seek_line(third, &frame)) {
+            fprintf(stderr, "memories-pc: replay: %s has a line after the file that is not `seek <frame>`%s, dropped\n", path,
+                    has_fourth ? " (or more lines)" : "");
+            return REPLAY_MARKER_DROPPED;
+        }
+        *seek = frame;
+    }
     return file[0] ? 0 : REPLAY_MARKER_DROPPED;
 }
 
@@ -1686,9 +1708,10 @@ static void drop_marker(const char *marker)
         fprintf(stderr, "memories-pc: replay: %s cannot be removed\n", path);
 }
 
-int ReplayFile_SetNext(const char *file) { return set_marker("next.txt", file); }
-int ReplayFile_TakeNext(char *file, size_t size) { return take_marker("next.txt", file, size); }
-int ReplayFile_SetNextRecord(const char *file) { return set_marker("next-record.txt", file); }
-int ReplayFile_TakeNextRecord(char *file, size_t size) { return take_marker("next-record.txt", file, size); }
+int ReplayFile_SetNext(const char *file) { return set_marker("next.txt", file, -1); }
+int ReplayFile_SetNextSeek(const char *file, unsigned frame) { return set_marker("next.txt", file, (long long)frame); }
+int ReplayFile_TakeNext(char *file, size_t size, long long *seek) { return take_marker("next.txt", file, size, seek); }
+int ReplayFile_SetNextRecord(const char *file) { return set_marker("next-record.txt", file, -1); }
+int ReplayFile_TakeNextRecord(char *file, size_t size) { return take_marker("next-record.txt", file, size, NULL); }
 void ReplayFile_DropNext(void) { drop_marker("next.txt"); }
 void ReplayFile_DropNextRecord(void) { drop_marker("next-record.txt"); }

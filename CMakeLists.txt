@@ -219,7 +219,8 @@ if(BUILD_TESTING)
     # A replay's checkpoints in play: the budget, the thinning and the way out of a store that runs out of memory.
     # (clock_gettime is in winpthreads under MinGW.)
     find_package(Threads REQUIRED)
-    add_executable(memories_replay_seek_test tests/pc/replay_seek_test.c src/pc/debug/replay_seek.c src/pc/guest/state_pages.c)
+    add_executable(memories_replay_seek_test tests/pc/replay_seek_test.c src/pc/debug/replay_seek.c src/pc/debug/replay_folders.c
+        src/pc/guest/state_pages.c)
     target_link_libraries(memories_replay_seek_test PRIVATE Threads::Threads)
     if(WIN32)
         target_link_libraries(memories_replay_seek_test PRIVATE memories_pc_fs)   # the start state's path is UTF-8
@@ -1184,7 +1185,8 @@ if(BUILD_TESTING)
     # notes/replays.md "Packing"): whole and at once, nothing left on a failure, the folder
     # not touched while it runs, several at once, bounded waits.
     find_package(Threads REQUIRED)
-    add_executable(memories_replay_pack_test tests/pc/replay_pack_test.c src/pc/debug/replay_file.c src/pc/mods/import.c
+    add_executable(memories_replay_pack_test tests/pc/replay_pack_test.c src/pc/debug/replay_file.c src/pc/debug/replay_folders.c
+        src/pc/mods/import.c
         src/pc/mods/json.c src/pc/platform/paths.c)
     target_include_directories(memories_replay_pack_test PRIVATE src tests/pc)
     target_link_libraries(memories_replay_pack_test PRIVATE ZLIB::ZLIB Threads::Threads)

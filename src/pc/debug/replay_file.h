@@ -187,7 +187,12 @@ int ReplayFile_NewName(char *path, size_t size);
 #define REPLAY_MARKER_NONE (-1)
 #define REPLAY_MARKER_DROPPED 1
 int ReplayFile_SetNext(const char *file);
-int ReplayFile_TakeNext(char *file, size_t size);
+/* A jump to `frame` before the first checkpoint of a play from boot restarts the play (notes/replays.md, "Jumping in a
+ * replay"): the marker gets a third line, `seek <frame>`. TakeNext gives it in *seek (-1 when the marker has two lines);
+ * a third line that is not exactly `seek <decimal>` (under UINT_MAX), or a fourth, drops the marker as a stale one is.
+ * next-record.txt has no third line: one there drops it. */
+int ReplayFile_SetNextSeek(const char *file, unsigned frame);
+int ReplayFile_TakeNext(char *file, size_t size, long long *seek);
 /* Game > Record replay from boot...: the same, for the file the next start
  * records to from its first frame (replays/next-record.txt). */
 int ReplayFile_SetNextRecord(const char *file);
