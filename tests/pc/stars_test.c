@@ -129,6 +129,10 @@ int main(void)
     assert(Duel_CalcGuardianStarMatchup(8, 9) == 0 && Duel_CalcGuardianStarMatchup(9, 8) == -1000);
     assert(Duel_CalcGuardianStarMatchup(8, 1) == -250 && Duel_CalcGuardianStarMatchup(1, 8) == 0);
     assert(Duel_CalcGuardianStarMatchup(0, 1) == 500);      /* no star: the disc's, untouched */
+    {
+        int enemy[1] = {2};
+        assert(Stars_NetScore(1, enemy, 1) == 2500);   /* 1500 attacking, -(-1000) attacked */
+    }
     Json_Free(document);
 
     document = load("new_stars.json");
@@ -227,6 +231,16 @@ int main(void)
         assert(Stars_SummonChoice(2, 4, enemy, 2) == 0);
         assert(Stars_SummonChoice(1, 7, enemy, 2) == 0);   /* a tie: the first */
         assert(Stars_SummonChoice(4, 2, enemy, 0) == 0);   /* no one to face */
+        /* The net score on its own, which is what the helper colours by. */
+        assert(Stars_NetScore(2, enemy, 2) == 2000);
+        assert(Stars_NetScore(4, enemy, 2) == -2000);
+        assert(Stars_NetScore(1, enemy, 2) == 0);
+        assert(Stars_NetScore(2, enemy, 0) == 0);
+        /* The better of the two, in either order; 0 when they are even. */
+        assert(Stars_BetterStar(2, 4, enemy, 2) == 2 && Stars_BetterStar(4, 2, enemy, 2) == 2);
+        assert(Stars_BetterStar(1, 4, enemy, 2) == 1);
+        assert(Stars_BetterStar(1, 3, enemy, 2) == 0);
+        assert(Stars_BetterStar(2, 4, enemy, 0) == 0);
         Json_Free(document);
         document = Json_Parse("{\"guardian_stars\": {\"choice\": \"sometimes\"}}", NULL, 0);
         Stars_Clear();

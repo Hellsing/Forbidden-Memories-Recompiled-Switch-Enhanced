@@ -44,6 +44,9 @@ static const SettingInfo info[SET_COUNT] = {
     /* 1: the Build Deck's chest has one row for a card and its variants, L3 and R3 stepping through them
      * (build_deck_fold.h). Nothing differs while no mod adds a variant. */
     [SET_BUILD_DECK_FOLD_VARIANTS] = {"build_deck_fold_variants", NULL, "MEMORIES_BUILD_DECK_FOLD_VARIANTS", NULL, 1, 0, 1},
+    /* View > Guardian star helper: in the SELECT A GUARDIAN STAR box the better of the card's two stars
+     * against the opponent's played monsters is green and the worse red (card_text_colors.c, stars_duel.c). */
+    [SET_GUARDIAN_STAR_HELPER] = {"guardian_star_helper", NULL, "MEMORIES_GUARDIAN_STAR_HELPER", NULL, 0, 0, 1},
     /* Help > updates (update_check.h): look for a newer release at start
      * (on unless the player turns it off: it only tells, never installs)
      * and count pre-releases as newer. */

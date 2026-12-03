@@ -16,23 +16,59 @@ static void stars_of(int card_id, int *first, int *second)
     *second = (int)((stats >> CARD_STAT_GUARDIAN_STAR_2_SHIFT) & CARD_STAT_GUARDIAN_STAR_MASK);
 }
 
-int Stars_PickForCard(int card_id)
+/* The opponent's played monsters, each with the star it showed. The card
+ * records are laid out by row (notes/duel-card-record.md, "Which row the
+ * two object collectors read"): 0-4 the hand, 5-9 the monsters, 10-14 the
+ * spells and traps, so the monster row starts at DUEL_FIELD_ROW_SIZE. A
+ * monster set face down still has its star in the record, and the helper
+ * counts it: the choice is made against what the opponent has played. */
+static int enemy_stars(int *enemy)
 {
-    int enemy[DUEL_FIELD_ROW_SIZE], count = 0, slot, first, second;
+    int slot, count = 0;
     int side = (D_8009B1D5 & 1) ^ 1;
-    stars_of(card_id, &first, &second);
-    if (Stars_Single(first, second)) return 0;
-    if (Stars_ChoiceMode() == STARS_CHOICE_ASK) return -1;
-    /* What the player can see: the opponent's face-up monsters, each with
-     * the star it chose. */
     for (slot = 0; slot < DUEL_FIELD_ROW_SIZE; slot++) {
-        const DuelCardRecord *record = &D_801A7AD8[side * DUEL_CARD_SIDE_RECORD_COUNT + slot];
+        const DuelCardRecord *record =
+            &D_801A7AD8[side * DUEL_CARD_SIDE_RECORD_COUNT + DUEL_FIELD_ROW_SIZE + slot];
+        unsigned stats;
         int a, b;
-        if (!(record->flags & DUEL_CARD_FLAG_OCCUPIED) || (record->flags & DUEL_CARD_FLAG_FACE_DOWN)) continue;
+        if (!(record->flags & DUEL_CARD_FLAG_OCCUPIED)) continue;
+        if (record->card_id < 1 || record->card_id > gCard_nCount) continue;
+        stats = (unsigned)gDuel_adwCardStats[record->card_id - 1];
+        /* A spell or trap is not a monster to face. */
+        if (((stats >> CARD_STAT_TYPE_SHIFT) & CARD_STAT_TYPE_MASK) >= CARD_TYPE_MAGIC) continue;
         stars_of(record->card_id, &a, &b);
         enemy[count++] = (record->flags & DUEL_CARD_FLAG_USE_GUARDIAN_STAR_2) ? b : a;
     }
+    return count;
+}
+
+int Stars_PickForCard(int card_id)
+{
+    int enemy[DUEL_FIELD_ROW_SIZE], count, first, second;
+    stars_of(card_id, &first, &second);
+    if (Stars_Single(first, second)) return 0;
+    if (Stars_ChoiceMode() == STARS_CHOICE_ASK) return -1;
+    count = enemy_stars(enemy);
     return Stars_SummonChoice(first, second, enemy, count);
+}
+
+int Stars_FieldScore(int star)
+{
+    int enemy[DUEL_FIELD_ROW_SIZE], count;
+    count = enemy_stars(enemy);
+    return Stars_NetScore(star, enemy, count);
+}
+
+int Stars_FieldBetter(int first, int second)
+{
+    int enemy[DUEL_FIELD_ROW_SIZE], count;
+    count = enemy_stars(enemy);
+    return Stars_BetterStar(first, second, enemy, count);
+}
+
+void Stars_CardStars(int card_id, int *first, int *second)
+{
+    stars_of(card_id, first, second);
 }
 
 int Stars_CardSingle(int card_id)

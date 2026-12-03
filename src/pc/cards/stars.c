@@ -480,21 +480,34 @@ int Stars_NoStarUsed(void)
 
 int Stars_SummonChoice(int first, int second, const int *enemy, int count)
 {
-    int scores[2] = {0, 0}, which, i;
+    int scores[2];
     if (Stars_Single(first, second)) return 0;
     switch (Stars_ChoiceMode()) {
     case STARS_CHOICE_FIRST:
         return 0;
     case STARS_CHOICE_BEST:
         /* What it gains attacking each, less what each gains attacking it. */
-        for (which = 0; which < 2; which++) {
-            int star = which ? second : first;
-            for (i = 0; i < count; i++) scores[which] += Stars_Bonus(star, enemy[i]) - Stars_Bonus(enemy[i], star);
-        }
+        scores[0] = Stars_NetScore(first, enemy, count);
+        scores[1] = Stars_NetScore(second, enemy, count);
         return scores[1] > scores[0];
     default:
         return -1;
     }
+}
+
+int Stars_NetScore(int star, const int *enemy, int count)
+{
+    int score = 0, i;
+    for (i = 0; i < count; i++) score += Stars_Bonus(star, enemy[i]) - Stars_Bonus(enemy[i], star);
+    return score;
+}
+
+int Stars_BetterStar(int first, int second, const int *enemy, int count)
+{
+    int first_score = Stars_NetScore(first, enemy, count);
+    int second_score = Stars_NetScore(second, enemy, count);
+    if (first_score == second_score) return 0;
+    return first_score > second_score ? first : second;
 }
 
 int Stars_DisplayStep(int shown)

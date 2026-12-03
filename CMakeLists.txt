@@ -699,6 +699,16 @@ if(BUILD_TESTING)
         target_compile_options(memories_stars_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
     add_test(NAME pc_stars COMMAND memories_stars_test)
+    # The guardian star helper's field reading (stars_duel.c): the opponent's
+    # monster row, not the hand or the spell row, and the net score a summon's
+    # "best" choice and the helper's colour share (notes/duel-card-record.md).
+    add_executable(memories_stars_duel_test tests/pc/stars_duel_test.c src/pc/mods/json.c)
+    target_include_directories(memories_stars_duel_test PRIVATE src)
+    target_compile_definitions(memories_stars_duel_test PRIVATE MEMORIES_PC)
+    if(NOT MSVC)
+        target_compile_options(memories_stars_duel_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_stars_duel COMMAND memories_stars_duel_test)
     add_executable(memories_attributes_test tests/pc/attributes_test.c src/pc/mods/json.c)
     target_include_directories(memories_attributes_test PRIVATE src)
     target_compile_definitions(memories_attributes_test PRIVATE MEMORIES_PC)
@@ -1603,7 +1613,7 @@ if(BUILD_TESTING)
     # Units that hand the game host blocks call Memories_LowAlloc/LowFree
     # (src/pc/guest/low_memory.h): real functions in a 64-bit clang build,
     # malloc and free elsewhere, where low_memory.c compiles to nothing.
-    foreach(target memories_duelists_test memories_stars_test memories_cards_stars_test memories_cards_order_test
+    foreach(target memories_duelists_test memories_stars_test memories_stars_duel_test memories_cards_stars_test memories_cards_order_test
                    memories_cards_identity_test memories_card_notes_test memories_card_types_test)
         if(TARGET ${target})
             target_sources(${target} PRIVATE src/pc/guest/low_memory.c)

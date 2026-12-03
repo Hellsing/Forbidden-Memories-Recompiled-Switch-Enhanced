@@ -62,7 +62,8 @@ static void overrides(const char *path)
     assert(Settings_InReplay(SET_CARD_DROPS) && Settings_InReplay(SET_LANGUAGE) && Settings_InReplay(SET_ASPECT) &&
            Settings_InReplay(SET_HD_TEXT) && Settings_InReplay(SET_DUEL_HUD_EDGES) && Settings_InReplay(SET_CHEAT_SHOW_HAND));
     assert(!Settings_InReplay(SET_MASTER_VOLUME) && !Settings_InReplay(SET_SPEED) && !Settings_InReplay(SET_XBR) &&
-           !Settings_InReplay(SET_FUSION_HELPER) && !Settings_InReplay(SET_COUNT) && !Settings_InReplay((SettingId)-1));
+           !Settings_InReplay(SET_FUSION_HELPER) && !Settings_InReplay(SET_GUARDIAN_STAR_HELPER) &&
+           !Settings_InReplay(SET_COUNT) && !Settings_InReplay((SettingId)-1));
     assert(Settings_IdForKey("card_drops") == SET_CARD_DROPS && Settings_IdForKey("volume") == SET_MASTER_VOLUME &&
            Settings_IdForKey("not_a_setting") == -1 && Settings_IdForKey(NULL) == -1);
     /* An override is the value, at once, and is told to the observers. It beats a variable. */

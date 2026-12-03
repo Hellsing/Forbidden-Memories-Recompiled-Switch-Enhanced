@@ -222,6 +222,7 @@ static Menu menus[MENU_COUNT] = {
 #endif
               {"Restart game...", 0, ITEM_ACTION, MENU_ITEM_RESTART, -1, 0, ITEM_GROUP_BREAK | ITEM_DISABLED}}, GAME_ITEMS},
     {"View", {{"Fusion helper", 0, ITEM_CHECK, 0, SET_FUSION_HELPER},
+              {"Guardian star helper", 0, ITEM_CHECK, 0, SET_GUARDIAN_STAR_HELPER},
               {"Card passwords", 0, ITEM_CHECK, 0, SET_CARD_PASSWORDS},
               {"Library: show every card", 0, ITEM_CHECK, 0, SET_LIBRARY_ALL_CARDS},
               {"Library: variants in one entry", 0, ITEM_CHECK, 0, SET_LIBRARY_FOLD_VARIANTS},
@@ -231,7 +232,7 @@ static Menu menus[MENU_COUNT] = {
               {"Duel HUD at the 16:9 edges", 0, ITEM_CHECK, 0, SET_DUEL_HUD_EDGES},
               {"Opponent's name for COM", 0, ITEM_CHECK, MENU_ITEM_OPPONENT_NAME, SET_OPPONENT_NAME, 0, ITEM_GROUP_BREAK},
               {"Japanese buttons (Circle confirms)", 0, ITEM_CHECK, 0, SET_JP_BUTTONS},
-              {"Touch controls", 0, ITEM_SUBMENU, 0, -1, SUB_TOUCH}}, 11},
+              {"Touch controls", 0, ITEM_SUBMENU, 0, -1, SUB_TOUCH}}, 12},
     {"Debug", {{"Jump to", 0, ITEM_SUBMENU, 0, -1, SUB_JUMP},
                {"Show HUD", "F3", ITEM_CHECK, CHECK_HUD, -1, 0, ITEM_GROUP_BREAK},
                {"Full stats", 0, ITEM_CHECK, CHECK_HUD_FULL, -1},

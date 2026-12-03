@@ -69,6 +69,21 @@ int Stars_DisplayStep(int shown);
 enum { STARS_CHOICE_ASK, STARS_CHOICE_FIRST, STARS_CHOICE_BEST };
 int Stars_ChoiceMode(void);
 int Stars_SummonChoice(int first, int second, const int *enemy, int count);
+/* What `star` nets against the `count` stars of the opponent's played
+ * monsters: what it gains attacking each, less what each gains attacking
+ * it. Positive is ahead of the field, negative behind, 0 even. */
+int Stars_NetScore(int star, const int *enemy, int count);
+/* The better of two stars by Stars_NetScore against `enemy`: the first or
+ * the second, or 0 when they are even. */
+int Stars_BetterStar(int first, int second, const int *enemy, int count);
+/* The same against the opponent's played monsters now (stars_duel.c); the
+ * guardian star helper's score. Face-down monsters count too. */
+int Stars_FieldScore(int star);
+/* The better of the two stars against the opponent's played monsters now:
+ * the star id, or 0 when they are even. Face-down monsters count too. */
+int Stars_FieldBetter(int first, int second);
+/* The two stars a card is summoned with (stars_duel.c), 0 for none. */
+void Stars_CardStars(int card_id, int *first, int *second);
 /* Whether a card with these stars has only one: no second, or the same. */
 int Stars_Single(int first, int second);
 

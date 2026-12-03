@@ -1,11 +1,17 @@
 #include "card_text_colors.h"
 #include "cards.h"
+#include "font_art.h"
 #include "stars.h"
 #include "pc/mods/json.h"
 #include "pc/mods/mods.h"
+#include "pc/platform/settings.h"
 #include "game/duel_effect.h"
 #include <stdio.h>
 #include <string.h>
+
+/* The SELECT A GUARDIAN STAR box (func_8001B170.c): the only box that names
+ * the two stars a monster is summoned with. */
+#define GUARDIAN_STAR_TEXT_ID 0x21
 
 /* There are eight 4bpp text ramps in the retail font texture. */
 #define COLOR_COUNT 8
@@ -155,6 +161,18 @@ void CardTextColors_Apply(struct DuelEffectChannel *channel, int part, int star)
     else if (part == CARD_TEXT_COLOR_GUARDIAN_STAR) {
         tint = colors[id].guardian;
         if (!tint && star >= 1 && star <= STARS_MAX) tint = star_colors[star];
+        /* View > Guardian star helper: in the summon box the better of the
+         * card's two stars against the opponent's played monsters is green
+         * and the worse red; an even pair keeps the mod's colour, white by
+         * default. */
+        if (star >= 1 && star <= STARS_MAX && channel->field_36 == GUARDIAN_STAR_TEXT_ID &&
+            Settings_Get(SET_GUARDIAN_STAR_HELPER)) {
+            int first, second, better;
+            Stars_CardStars(id, &first, &second);
+            better = Stars_FieldBetter(first, second);
+            if (better == star) tint = FONT_ART_GREEN + 1;
+            else if (better != 0 && (star == first || star == second)) tint = FONT_ART_RED + 1;
+        }
     }
     if (!tint || !(state = slot(channel, 1))) return;
     state->saved = channel->field_54;
