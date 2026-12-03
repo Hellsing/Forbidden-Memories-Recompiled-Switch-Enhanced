@@ -110,7 +110,7 @@ def package(elf, nro, version, icon=None):
     """Wrap the ELF as a homebrew .nro with its title metadata."""
     nacp = nro.with_suffix(".nacp")
     subprocess.check_call(
-        [str(TOOLS / "nacptool"), "--create", "YFM Re-Decomp", "Unchiga", version, str(nacp)]
+        [str(TOOLS / "nacptool"), "--create", "YFM Re-Decomp", "Hellsing", version, str(nacp)]
     )
     # 256x256 JPEG; tools/pc/switch/icon.svg is its source.
     icon = icon or (ROOT / "tools/pc/switch/icon.jpg")
