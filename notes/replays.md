@@ -844,8 +844,11 @@ screen reads the future.
   goes back to the checkpoint's (`LibMcrd_ProgressChanged`: the card image itself is read from its file at every access, so there
   is no image to drop). The other owners of progress files hold nothing a jump leaves stale: the save slot menu's list and the deck
   slots' draft are in the state (they are read from the files when the menu opens or a save loads), the packs, the tower, the
-  added cards and duelists read their files when a save loads. A load that is refused puts the folders back as they were before the
-  jump, from that listing. The log says what was done: `replay: seek: the play's files are put back as the checkpoint at frame F had
+  added cards and duelists read their files when a save loads. A file is written beside its place and renamed over it, so a write
+  that fails part way (a full disk) leaves the file as it was. The common refusal, a jump asked where no state can load (a VSync
+  from native code: "step and try again"), is asked before any file is touched (`Memories_StateAtBoundary`); a load refused after
+  that (out of memory, the checks) puts the folders back as they were before the jump, from that listing, and when the folders
+  could not be listed first (out of memory) a jump leaves them as they are. The log says what was done: `replay: seek: the play's files are put back as the checkpoint at frame F had
   them: W written, R removed (T ms)`. A jump that runs on (no load) touches no file: the game writes what it writes.
 - **A file that cannot be put back** (Windows refuses to remove a file another holds open, and a mod may hold one from
   `open_data`; a folder in the way of a file's name) is left as it is, the others are put back, and the jump goes on: refusing it

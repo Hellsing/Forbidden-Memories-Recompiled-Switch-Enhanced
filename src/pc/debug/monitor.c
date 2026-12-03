@@ -1391,8 +1391,14 @@ static int run_monitor(int *status)
                 note_session("restart");
                 SetEnvironmentVariableA("MEMORIES_LOAD_STATE", NULL);
                 /* No client follows a restart, but a replay's jump before its first checkpoint, whose client does. */
-                if (!shared->restart_keeps_control) SetEnvironmentVariableA("MEMORIES_CONTROL", NULL);
-                shared->restart = shared->restart_keeps_control = 0;
+                if (shared->restart_control_port) {
+                    char port[16];
+                    snprintf(port, sizeof(port), "%u", (unsigned)shared->restart_control_port);
+                    SetEnvironmentVariableA("MEMORIES_CONTROL", port);   /* the bound one: MEMORIES_CONTROL=0 too */
+                } else {
+                    SetEnvironmentVariableA("MEMORIES_CONTROL", NULL);
+                }
+                shared->restart = shared->restart_control_port = 0;
                 /* The first game's pipe end is gone with it: a new pipe. */
                 if (reader) {
                     WaitForSingleObject(reader, 1000);

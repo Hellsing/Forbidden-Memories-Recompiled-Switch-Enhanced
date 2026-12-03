@@ -1944,6 +1944,11 @@ static struct {
     unsigned files_failed;          /* the play's files a load could not put back (D4): said in the landing's reply */
 } seek;
 static unsigned restart_target;     /* a jump before the first checkpoint of a play from boot: the frame the restart is for */
+/* A restart for a jump that failed (Recorder_SeekRestart): its client, told `ok restart` already, connects again and finds
+ * this game; its `seek` to the same frame is refused with this, not restarted (and failed) again. */
+static char restart_failed[200];
+static unsigned restart_failed_target;
+static int before_restart_ran;      /* Recorder_BeforeRestart freed the checkpoints and closed the check */
 static ReplayCheckpoint seek_from;  /* the checkpoint loaded, copied: the store's list moves once the game runs on (Add) */
 static ReplayCursors seek_undo;     /* the recorder as it was when asked, for a load that is refused */
 
@@ -1976,6 +1981,14 @@ static void seek_put_files(void)
     }
     play_roots(roots);
     seek_files_before = list_play_files(NULL);
+    if (!seek_files_before) {
+        /* No listing of them now (out of memory): a refused load could not put them back, so they are not touched. */
+        seek.files_failed = ReplayFolders_Files(seek_from.files);
+        if (!seek.files_failed) seek.files_failed = 1;   /* what is there now and was not then is left too: never "none" */
+        fprintf(stderr, "memories-pc: replay: seek: the play's files could not be listed before the jump: they are left as "
+                        "they are, not as the checkpoint at frame %u had them\n", seek_from.info.frame);
+        return;
+    }
     ReplayFolders_Restore(seek_from.files, roots, &put);
     LibMcrd_ProgressChanged(seek_from.cursors.memcard_announced);
     seek.files_failed = put.failed;
@@ -2153,6 +2166,12 @@ static int seek_load(size_t slot, char *why, size_t why_size)
     const int was_jumped = jumped, was_loaded = jump_loaded, was_start = jump_start;
     const unsigned was_start_frame = start_frame, was_from = jump_from;
     int result;
+    /* Asked before anything is touched: the load below would refuse here, after the play's files had been put back. */
+    if (!Memories_StateAtBoundary()) {
+        snprintf(why, why_size, "not at a state point (this VSync was called from native code); step and try again");
+        fprintf(stderr, "memories-pc: replay: seek: the checkpoint was not loaded: %s\n", why);
+        return -1;
+    }
     seek_from = *checkpoint;
     memset(&image, 0, sizeof(image));
     if (ReplaySeek_Image(slot, &data, &image.size, &seek.assemble_us)) {
@@ -2241,6 +2260,9 @@ static void tell_unverified(void)
  * restart (notes/agent-control.md, `seek`) asks the same `seek F` again and is answered where it lands. */
 static void seek_after_restart(unsigned target)
 {
+    /* As Recorder_Seek has it, so the client's `seek F` once more is this jump's (a next.txt written by hand may say more). */
+    if (play_has_end && target > play_end_frame) target = play_end_frame;
+    if (target == UINT_MAX) target = UINT_MAX - 1u;
     memset(&seek, 0, sizeof(seek));
     clock_gettime(CLOCK_MONOTONIC, &seek.began);
     seek.target = target;
@@ -2602,6 +2624,18 @@ int Recorder_Seek(unsigned target, char *why, size_t why_size)
                                 "replay.py --update)");
         return -1;
     }
+    /* A restart for a jump that failed: the seek after it (the client that followed it, connected again to this game, asks
+     * the same frame) is told why, once; any other seek just drops it. */
+    if (restart_failed[0]) {
+        const unsigned asked = play_has_end && target > play_end_frame ? play_end_frame : target;
+        const int same = asked == restart_failed_target;
+        if (same) snprintf(why, why_size, "the restart for the jump to frame %u failed: %s", asked, restart_failed);
+        restart_failed[0] = '\0';
+        if (same) {
+            fprintf(stderr, "memories-pc: replay: seek to frame %u refused: %s\n", asked, why);
+            return -1;
+        }
+    }
     if (stopped_by[0]) {
         snprintf(why, why_size, "this replay was stopped (%s): play it again to jump in it", stopped_by);
         return -1;
@@ -2618,7 +2652,8 @@ int Recorder_Seek(unsigned target, char *why, size_t why_size)
     if (target == UINT_MAX) target = UINT_MAX - 1u;   /* a file with no end line: `target + 1` below must not wrap to 0 */
     /* The restart for a jump (seek_after_restart): the client that followed it asks the same target again, and is answered
      * where it lands; when it has landed already (no client held the game), there. */
-    if (seek.restarted && target == seek.target && (seek.active || seek.landed > 0)) {
+    if (seek.restarted && target == seek.target &&
+        (seek.active || (seek.landed > 0 && playing && point_frame == seek.landed_frame))) {   /* not when it ran on since */
         fprintf(stderr, "memories-pc: replay: seek to frame %u: the jump the restart began%s\n", target,
                 seek.active ? ", running" : ", landed");
         return seek.active ? 1 : 0;
@@ -2665,37 +2700,55 @@ int Recorder_Seek(unsigned target, char *why, size_t why_size)
     }
     if (source == REPLAY_SEEK_LOAD) return seek_load(slot, why, why_size);   /* does not return when it loads */
     fprintf(stderr, "memories-pc: replay: seek to frame %u from frame %u: runs on, no load\n", target, point_frame);
-    jumped = 1;
-    jump_loaded = jump_start = 0;
+    jumped = 1;   /* a load before it is still the one a part below the mark came from: jump_loaded and its frame stay */
     seek_run();
     return 1;
 }
 
 unsigned Recorder_SeekRestartFrame(void) { return restart_target; }
 
-int Recorder_SeekRestart(long long frame, int keep_control, char *why, size_t why_size)
+#ifndef __ANDROID__
+static int restart_failure(long long frame, const char *why)
+{
+    if (frame >= 0) {
+        snprintf(restart_failed, sizeof(restart_failed), "%s", why);
+        restart_failed_target = (unsigned)frame;
+    }
+    return -1;
+}
+#endif
+
+int Recorder_SeekRestart(long long frame, unsigned control_port, char *why, size_t why_size)
 {
 #ifdef __ANDROID__
     (void)frame;
-    (void)keep_control;
+    (void)control_port;
     snprintf(why, why_size, "Replays are not on Android yet.");
     return -1;
 #else
+    restart_failed[0] = '\0';
+    before_restart_ran = 0;
     if (!player_play || !play_zip[0]) {
         snprintf(why, why_size, "no player's replay is playing: there is nothing to restart");
-        return -1;
+        return restart_failure(frame, why);
     }
     if (frame >= 0 ? ReplayFile_SetNextSeek(play_zip, (unsigned)frame) : ReplayFile_SetNext(play_zip)) {
         snprintf(why, why_size, "The replay could not be named for the restart in %s.", Paths_UserDir());
-        return -1;
+        return restart_failure(frame, why);
     }
-    if (keep_control) Platform_RestartKeepsControl();
+    if (control_port) Platform_RestartKeepsControl(control_port);
     fprintf(stderr, "memories-pc: replay: the play restarts from boot%s\n", frame >= 0 ? " for a jump" : "");
     /* Does not return when the game restarts: the next start takes the marker (Recorder_Prepare). */
     if (Platform_RestartGame() >= 0) return 0;
     ReplayFile_DropNext();   /* taken back: no later start may play from it */
     snprintf(why, why_size, "The game could not restart itself.");
-    return -1;
+    /* When Recorder_BeforeRestart ran (the process could not start; not a failure before it, macOS's executable path), the
+     * checkpoints are freed and the check closed: the play goes on, but as a stopped one. */
+    if (before_restart_ran) {
+        if (!stopped_by[0]) snprintf(stopped_by, sizeof(stopped_by), "its restart from boot failed");
+        fprintf(stderr, "memories-pc: replay: the restart from boot failed: the play goes on with no checkpoints and no check\n");
+    }
+    return restart_failure(frame, why);
 #endif
 }
 
@@ -2913,6 +2966,7 @@ void Recorder_HostAction(const char *what)
 
 void Recorder_BeforeRestart(void)
 {
+    before_restart_ran = 1;
     checkpoints_stop(1); /* the restart skips atexit: the summary is said here, and the store goes with the play */
     check_end(); /* the cursor on replays/.playing/recording.txt: the next play removes that folder, which Windows refuses while open */
     if (recording) Recorder_Stop();

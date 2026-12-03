@@ -59,11 +59,35 @@ static void restart_environment(void)
     free(copy);
 }
 
-/* The next restart keeps MEMORIES_CONTROL (Platform_RestartKeepsControl): a replay's jump before its first checkpoint,
- * whose client follows the restart (notes/agent-control.md, `seek`). Taken by the restart that comes, or given up when it
- * fails. */
-static int restart_keeps_control;
-void Platform_RestartKeepsControl(void) { restart_keeps_control = 1; }
+/* The next restart keeps the control channel, on this port (Platform_RestartKeepsControl): a replay's jump before its
+ * first checkpoint, whose client follows the restart (notes/agent-control.md, `seek`). The port is the one bound, so a
+ * MEMORIES_CONTROL=0 (any free port) listens again where the client is. Taken by the restart that comes, or given up when
+ * it fails. */
+static unsigned restart_control_port;
+void Platform_RestartKeepsControl(unsigned port) { restart_control_port = port; }
+
+#ifndef __ANDROID__
+/* The kept port, given up at the start of the restart that takes it: one that fails early leaves no later restart a port. */
+static unsigned take_control_port(void)
+{
+    const unsigned port = restart_control_port;
+    restart_control_port = 0;
+    return port;
+}
+
+/* MEMORIES_CONTROL for the new game: the kept port, or none (no client follows a restart; MEMORIES_RESTART_ENV may name
+ * one). */
+static void restart_control(unsigned port)
+{
+    char text[16];
+    if (port) {
+        snprintf(text, sizeof(text), "%u", port);
+        setenv("MEMORIES_CONTROL", text, 1);
+    } else {
+        unsetenv("MEMORIES_CONTROL");
+    }
+}
+#endif
 
 #ifdef _WIN32
 #include "pc/platform/win32.h"
@@ -71,15 +95,12 @@ void Platform_RestartKeepsControl(void) { restart_keeps_control = 1; }
 
 int Platform_RestartGame(void)
 {
-    const int keep = restart_keeps_control;
-    int result;
-    restart_keeps_control = 0;
+    const unsigned port = take_control_port();
     Recorder_BeforeRestart(); /* TerminateProcess skips atexit: the recording's E line and its file */
     ModsWindow_StopJobs(); /* TerminateProcess skips atexit: no cut-off export is left behind */
-    if (!keep) unsetenv("MEMORIES_CONTROL"); /* no client follows a restart (MEMORIES_RESTART_ENV may name one) */
+    restart_control(port);
     restart_environment();
-    result = Win32_Restart(keep);
-    return result;
+    return Win32_Restart(port);
 }
 #else
 #include <signal.h>
@@ -91,6 +112,7 @@ static char **launch_argv;
 #if !defined(_WIN32) && !defined(__ANDROID__) /* android.c: an app cannot re-execute itself */
 int Platform_RestartGame(void)
 {
+    const unsigned control_port = take_control_port();
  #ifdef __APPLE__
     uint32_t capacity = 1024;
     char *path = malloc(capacity);
@@ -112,8 +134,7 @@ int Platform_RestartGame(void)
     sigemptyset(&ignored.sa_mask);
     sigaction(SIGALRM, &ignored, &old_action);
     setitimer(ITIMER_REAL, &stopped, &previous);
-    if (!restart_keeps_control) unsetenv("MEMORIES_CONTROL"); /* no client follows a restart (MEMORIES_RESTART_ENV may name one) */
-    restart_keeps_control = 0;
+    restart_control(control_port);
     restart_environment();
     /* A restart must boot the game, not auto-load an old launch state. */
     unsetenv("MEMORIES_LOAD_STATE");

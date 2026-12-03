@@ -1627,10 +1627,12 @@ static int set_marker(const char *marker, const char *file, long long seek)
 static int seek_line(const char *line, long long *frame)
 {
     const char *digits = line + 5;
-    size_t count = strspn(digits, "0123456789");
+    size_t count;
     unsigned long long value = 0;
     size_t i;
-    if (strncmp(line, "seek ", 5) || !count || count > 10 || digits[count]) return -1;
+    if (strncmp(line, "seek ", 5)) return -1;   /* first: a shorter line has nothing at line + 5 */
+    count = strspn(digits, "0123456789");
+    if (!count || count > 10 || digits[count]) return -1;
     for (i = 0; i < count; i++) value = value * 10u + (unsigned)(digits[i] - '0');
     if (value >= UINT_MAX) return -1;
     *frame = (long long)value;
@@ -1688,7 +1690,9 @@ static int take_marker(const char *marker, char *file, size_t size, long long *s
     }
     if (has_third) {
         int whole = strchr(third, '\n') != NULL || !has_fourth;   /* not a line cut by the buffer */
-        third[strcspn(third, "\r\n")] = '\0';
+        const size_t end = strcspn(third, "\r\n");
+        /* Only the line's own end goes: a CR inside it ("seek 100\rmore") leaves the rest, which seek_line refuses. */
+        if (!strcmp(third + end, "\r\n") || !strcmp(third + end, "\n") || !strcmp(third + end, "\r")) third[end] = '\0';
         if (!seek || !whole || has_fourth || seek_line(third, &frame)) {
             fprintf(stderr, "memories-pc: replay: %s has a line after the file that is not `seek <frame>`%s, dropped\n", path,
                     has_fourth ? " (or more lines)" : "");

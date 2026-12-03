@@ -140,6 +140,9 @@ int Memories_StateLoadHere(const char *path, char *why, size_t why_size);
  * buffer is kept). A load copies the image: `in` is not touched. */
 int Memories_StateSaveToMemory(MemoriesStateImage *out);
 int Memories_StateLoadFromMemory(const MemoriesStateImage *in, char *why, size_t why_size);
+/* Nonzero when a load could happen here (the VSync came from the game's own code): where a load from memory gives -2,
+ * this gives 0. A caller with work to do before a load (a replay's jump puts its files back) asks first. */
+int Memories_StateAtBoundary(void);
 /* The microseconds the last SaveToMemory spent in the serializer, and the last
  * load in its checks and its apply (up to the jump back into the game); 0 for
  * a time not taken yet. */

@@ -51,6 +51,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import sys
 import tempfile
 import time
@@ -797,6 +798,11 @@ def restart_before_the_first_checkpoint(work: Path, file: Path, no_monitor: bool
         while yfm_control.descendants(root, EXE.name) and time.monotonic() < deadline:
             time.sleep(0.2)
         left = yfm_control.descendants(root, EXE.name)
+        for pid in left:   # this test's own processes: ended before the assert, so a failure leaks none
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
         assert not left and seeker.game.process.poll() is not None, f"{tag}: quit left the game running (pids {sorted(left)})"
 
 

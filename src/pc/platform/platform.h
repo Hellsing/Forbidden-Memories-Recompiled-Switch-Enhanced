@@ -84,11 +84,11 @@ int Platform_OpenFolder(const char *path);
 /* Open a web address in the player's browser; 0 on success. */
 int Platform_OpenUrl(const char *url);
 /* Re-exec with the original arguments; returns only on failure. A restart drops MEMORIES_CONTROL (no client follows it),
- * unless Platform_RestartKeepsControl was called before it: then the new game listens on the same port (a replay's jump
- * before its first checkpoint, whose client follows; notes/agent-control.md, `seek`). Desktop only; Android's restart
- * ignores it. */
+ * unless Platform_RestartKeepsControl(port) was called before it: then the new game listens on that port, the one bound
+ * (a replay's jump before its first checkpoint, whose client follows; notes/agent-control.md, `seek`). Desktop only;
+ * Android's restart ignores it. */
 int Platform_RestartGame(void);
-void Platform_RestartKeepsControl(void);
+void Platform_RestartKeepsControl(unsigned port);
 /* Show a VRAM rectangle (15-bit, or packed 24-bit RGB bytes) and pump events. */
 void Platform_Present(const uint16_t *vram, int stride, int x, int y, int w, int h, int rgb24);
 /* Nonzero when the window shows a 16:9 picture, which the game then draws

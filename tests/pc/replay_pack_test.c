@@ -1489,7 +1489,8 @@ static void markers_take_a_seek_line(void)
     long long seek = 7;
     const long long now = (long long)time(NULL);
     static const char *const bad[] = {"seek", "seek ", "seek -5", "seek 12x", "seek 4294967295", "seek  5", "Seek 5",
-                                      "seek 5 6", "jump 5", "seek 99999999999"};
+                                      "seek 5 6", "jump 5", "seek 99999999999", "se", "",
+                                      "seek 5\rjunk", "seek 5\r\rjunk"};
     size_t i;
     snprintf(path, sizeof(path), "%s/user/replays/next.txt", root);
     /* Two lines: no seek. */
@@ -1507,6 +1508,9 @@ static void markers_take_a_seek_line(void)
     snprintf(text, sizeof(text), "%lld\nx.yfmreplay\nseek 4294967294\n", now);
     write_marker(text);
     CHECK(ReplayFile_TakeNext(file, sizeof(file), &seek) == 0 && seek == 4294967294ll && !strcmp(file, "x.yfmreplay"));
+    snprintf(text, sizeof(text), "%lld\nx.yfmreplay\nseek 77\r\n", now);   /* a CRLF line, as a POSIX read sees it */
+    write_marker(text);
+    CHECK(ReplayFile_TakeNext(file, sizeof(file), &seek) == 0 && seek == 77);
     snprintf(text, sizeof(text), "%lld\nx.yfmreplay\nseek 600", now);   /* no end of line at the end of the file */
     write_marker(text);
     CHECK(ReplayFile_TakeNext(file, sizeof(file), &seek) == 0 && seek == 600);

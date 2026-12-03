@@ -10,6 +10,7 @@ int Memories_NativeStateSave(const char *path);
 int Memories_NativeStateLoad(const char *path, char *why, size_t size);
 int Memories_NativeStateSaveToMemory(MemoriesStateImage *out);
 int Memories_NativeStateLoadFromMemory(const MemoriesStateImage *in, char *why, size_t size);
+int Memories_NativeStateAtBoundary(void);
 void Memories_NativeStateLastTimes(unsigned *serialize_us, unsigned *checks_us, unsigned *apply_us);
 int Memories_NativeStateStartupDone(void);
 int Memories_NativeStateStartupFailed(void);

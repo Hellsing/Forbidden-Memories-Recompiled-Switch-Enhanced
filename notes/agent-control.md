@@ -361,11 +361,12 @@ build with the old combination; the eight smoke cases unchanged.
     **A target before the first checkpoint of a play from boot restarts the play** (there is no state to
     load before it), and the client follows the restart:
     1. The game stops listening, answers `ok restart frame F` (F the target, clamped to the end), lets the
-       client go once the client has closed its end (the client closes first: the port's TIME_WAIT is then
-       the client's, and the new game binds the port at once), and restarts as File > Play replay... does,
+       client go (it ends its sending side and waits a moment for the client's close; the new game binds
+       the port at once all the same), and restarts as File > Play replay... does,
        with replays/next.txt naming the file and a third line `seek F`. Unlike any other restart this one
-       keeps `MEMORIES_CONTROL` (`Platform_RestartKeepsControl`; under the Windows crash monitor the
-       monitor keeps it too), and the rest of the environment is the old game's: `MEMORIES_PLAY`, when it
+       keeps `MEMORIES_CONTROL`, set to the port the old game bound, so `MEMORIES_CONTROL=0` (any free
+       port) listens again where the client is (`Platform_RestartKeepsControl`; under the Windows crash
+       monitor the monitor sets it too), and the rest of the environment is the old game's: `MEMORIES_PLAY`, when it
        names the same file as next.txt, plays it with the jump (it names another: `MEMORIES_PLAY` wins and
        the marker is dropped, as before).
     2. The new game plays from boot and runs uncapped to F. It listens on the same port, and at its first
@@ -373,16 +374,21 @@ build with the old combination; the eight smoke cases unchanged.
        it takes, so the jump has not run yet when the client arrives).
     3. The client connects again (refused until the new game listens) and sends `seek F` once more: that is
        the jump the restart began, and the answer is where it lands, `ok frame F' vblank V`, as for any seek.
-       A client that comes after the landing (a game with a shorter wait, which ran on) gets the same
-       landing; one that asks another frame meanwhile is told a jump is running.
+       A client that comes while the game is still at the landing gets it; one that comes after the game
+       ran on from there (a game with a shorter wait) has its `seek F` taken as a new jump; one that asks
+       another frame while the jump runs is told a jump is running.
     The PID: on Linux the restart execs the same process; on Windows under the crash monitor the process
     the client started is the monitor, which starts the new game; with `MEMORIES_NO_MONITOR=1` the new game
     is a new process, which `yfm_control.Game` finds by its parent (yfm_control.descendants) and owns from
     then on, so `quit` and `close` end it. `Game.seek(F)` does all three steps and returns the landing with
-    `"restarted": 1`. A restart that fails without the crash monitor (`execv` or `CreateProcessW` refused;
-    the marker is taken back) listens again on the same port and lets the client go: it connects again and
-    finds the same game, but `Recorder_BeforeRestart` has run, so the play goes on unchecked and with no
-    checkpoints (play it again to jump in it). Under the Windows monitor the game has ended before the
+    `"restarted": 1`. A restart that fails (next.txt cannot be written, or, without the crash monitor,
+    `execv` or `CreateProcessW` refused; the marker is taken back) listens again on the same port and lets
+    the client go: it connects again and finds the same game, whose answer to the next `seek F` is `err the
+    restart for the jump to frame F failed: ...` (not another restart; a seek to another frame drops the
+    reason). When the failure was the process's start, `Recorder_BeforeRestart` had run, so the play goes on
+    unchecked and with no checkpoints, as a stopped play: later seeks are refused with `this replay was
+    stopped (its restart from boot failed)` (play it again to jump in it). `yfm_control` without the
+    monitor, waiting for a new process that does not come, connects again to the same game after 10 s. Under the Windows monitor the game has ended before the
     restart is tried, and the monitor takes the marker back. "To the start" (S3's
     key) is this restart with no `seek` line (`Recorder_SeekRestart(-1, ...)`).
   - `info`: `ok frame F vblank V mode M build B jumps J clock C replay R` (M the raw

@@ -220,7 +220,8 @@ def descendants(root: int, name: str) -> set[int]:
             if parent in family and pid not in family and executable == name.lower():
                 family.add(pid)
                 grown = True
-    return {pid for pid in family if pid in table}
+    # `root` only while it is still the game's executable: a pid the system gave again to another program is not it.
+    return {pid for pid in family if pid in table and table[pid][1] == name.lower()}
 
 
 class _Adopted:
@@ -260,6 +261,12 @@ class _Adopted:
     def kill(self):
         if self.poll() is None:
             self._kernel.TerminateProcess(self._handle, 1)
+
+    def __del__(self):
+        handle, self._handle = getattr(self, "_handle", None), None
+        if handle:
+            self._kernel.CloseHandle.argtypes = [self._wintypes.HANDLE]
+            self._kernel.CloseHandle(handle)
 
 
 def _end(process: subprocess.Popen) -> None:
@@ -436,14 +443,20 @@ class Game:
         A frame before the first checkpoint of a play from boot restarts the play (`ok restart frame F`, notes/agent-control.md):
         this client closes its end, connects again to the new game (the same port; on Windows without the crash monitor a new
         process, which this Game then owns), asks `seek F` once more and returns where that lands, with "restarted": 1."""
+        # Which process a restart's game is, known before the game is asked: once it answers `ok restart` it waits only a
+        # moment for this client to close, then starts the new game (Windows without the crash monitor: its child).
+        game_itself = os.name == "nt" and not (descendants(self.process.pid, self.executable.name) - {self.process.pid})
         fields = self.command(f"seek {int(frame)}").split()
         if fields[:1] == ["restart"]:
             target = int(fields[2])
-            self._follow_restart(timeout)
-            fields = self.command(f"seek {target}").split() + ["restarted", "1"]
+            self._follow_restart(timeout, game_itself)
+            fields = self.command(f"seek {target}").split()
+            if fields[:1] == ["restart"]:
+                raise ControlError(f"seek {target}: the game restarted again instead of jumping; see {self.log_path}")
+            fields += ["restarted", "1"]
         return {fields[at]: int(fields[at + 1]) for at in range(0, len(fields) - 1, 2)}
 
-    def _follow_restart(self, timeout: float) -> None:
+    def _follow_restart(self, timeout: float, game_itself: bool) -> None:
         """The game restarts after its `ok restart`: it listens no more, and lets this client go once it has closed its end
         (so the port is free at once for the new game). Connect again, the new game being this Game's from then on.
 
@@ -453,14 +466,31 @@ class Game:
         adopts its child before connecting (a connect made while it ends could reach the new game first, Windows retrying
         a refused connect for about two seconds, and leave the new process unowned)."""
         name = self.executable.name
-        game_itself = os.name == "nt" and not (descendants(self.process.pid, name) - {self.process.pid})
         self.connection.close()
         self.connection = None
         self._buffer = b""
         deadline = time.monotonic() + timeout
+        began = time.monotonic()
         while game_itself and time.monotonic() < deadline:
             ended = self.process
             if ended.poll() is None:
+                # A restart that failed: the game runs on and listens again on the port (its answer to the `seek` once more
+                # says why). Tried only once it has had time to end, and only while it has no new game of its own.
+                if time.monotonic() - began > 10 and not (descendants(ended.pid, name) - {ended.pid}):
+                    try:
+                        connection = socket.create_connection(("127.0.0.1", self.port), timeout=1)
+                    except OSError:
+                        connection = None
+                    if connection is not None:
+                        found = descendants(ended.pid, name) - {ended.pid}
+                        if found:   # its new game after all, started meanwhile: owned, as below
+                            self._finalizer.detach()
+                            self.process = _Adopted(min(found))
+                            self._finalizer = weakref.finalize(self, _end, self.process)
+                        connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                        connection.settimeout(self.command_timeout)
+                        self.connection = connection
+                        return
                 time.sleep(0.05)
                 continue
             if ended.returncode != 0:

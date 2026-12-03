@@ -10,6 +10,9 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #define FILE_MAX ((size_t)64 << 20) /* one file a listing keeps: a progress file is under 16 MiB, a mod's data 16 MB in all */
 #define NAME_MAX_ 1024              /* a name under its root, folders and all */
@@ -353,14 +356,71 @@ static void make_parents(const char *root, const char *name)
     }
 }
 
-static int write_back(const char *path, const Blob *blob)
+/* The temporary file over the file, once: 0 when it took its place, 1 when the file is held open, -1 for any other failure
+ * (errno set). Windows refuses to replace a file another handle holds without delete sharing (the CRT's fopen, a mod's
+ * open_data): that is not tried again (Memories_Rename's second of retries is for a cloud sync), and the caller writes in
+ * place, as a file so held allows. */
+static int replace_with(const char *temporary, const char *path)
+{
+#ifdef _WIN32
+    wchar_t *from = Memories_Utf8ToWide(temporary), *to = Memories_Utf8ToWide(path);
+    int result = 0;
+    if (!from || !to) {
+        errno = ENOMEM;
+        result = -1;
+    } else if (!MoveFileExW(from, to, MOVEFILE_REPLACE_EXISTING)) {
+        const DWORD error = GetLastError();
+        result = error == ERROR_ACCESS_DENIED || error == ERROR_SHARING_VIOLATION ? 1 : -1;
+        errno = result > 0 ? EACCES : error == ERROR_DISK_FULL ? ENOSPC : EIO;
+    }
+    free(from);
+    free(to);
+    return result;
+#else
+    return rename(temporary, path) ? -1 : 0;
+#endif
+}
+
+static int write_file(const char *path, const Blob *blob)
 {
     FILE *out = fopen(path, "wb");
-    int ok;
+    int ok, saved;
     if (!out) return -1;
     ok = !blob->size || fwrite(blob->bytes, 1, blob->size, out) == blob->size;
-    if (fclose(out)) ok = 0;
+    saved = errno;
+    if (fclose(out) && ok) {
+        ok = 0;
+        saved = errno;
+    }
+    errno = saved;
     return ok ? 0 : -1;
+}
+
+/* Written beside it and renamed over it: a write that fails part way (a full disk) leaves the file as it was, not cut. A
+ * file the rename cannot replace because it is held open (Windows) is written in place, as before; any other failure
+ * leaves it as it was. A leftover of a process killed meanwhile is a file the next listing has and the next put-back
+ * removes. */
+static int write_back(const char *path, const Blob *blob)
+{
+    char temporary[1520];
+    int held, saved;
+    if (snprintf(temporary, sizeof(temporary), "%s.jump-new", path) >= (int)sizeof(temporary)) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    if (write_file(temporary, blob)) {   /* a full disk: the file stays as it was */
+        saved = errno;
+        remove(temporary);
+        errno = saved;
+        return -1;
+    }
+    held = replace_with(temporary, path);
+    if (!held) return 0;
+    saved = errno;
+    remove(temporary);
+    if (held > 0) return write_file(path, blob);   /* held open: in place */
+    errno = saved;
+    return -1;
 }
 
 int ReplayFolders_Restore(const ReplayFolders *listing, const char *const roots[REPLAY_FOLDERS_ROOTS], ReplayFoldersPut *put)

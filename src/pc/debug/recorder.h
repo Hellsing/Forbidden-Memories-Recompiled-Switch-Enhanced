@@ -129,10 +129,11 @@ int Recorder_SeekLanded(unsigned *frame, unsigned *vblank, unsigned *files_faile
 /* Recorder_Seek gave 2: the frame it is for. */
 unsigned Recorder_SeekRestartFrame(void);
 /* The play restarts from boot (D6): replays/next.txt names its file, with `seek <frame>` when `frame` >= 0 (none is "to
- * the start"), and the game restarts as File > Play replay... has it (Platform_RestartGame); `keep_control` keeps the
- * control channel for the new game (Platform_RestartKeepsControl), which a client asking the jump follows. Does not
- * return when the game restarts; -1 with why (the marker taken back) when it cannot. */
-int Recorder_SeekRestart(long long frame, int keep_control, char *why, size_t why_size);
+ * the start"), and the game restarts as File > Play replay... has it (Platform_RestartGame); a nonzero `control_port`
+ * keeps the control channel for the new game on that port (Platform_RestartKeepsControl), which a client asking the jump
+ * follows. Does not return when the game restarts; -1 with why (the marker taken back) when it cannot, and the next
+ * Recorder_Seek to the same frame is refused with that reason (a client that followed the restart finds this game). */
+int Recorder_SeekRestart(long long frame, unsigned control_port, char *why, size_t why_size);
 /* A seek runs to its target: the control channel reads nothing meanwhile, as during a step. */
 int Recorder_SeekRunning(void);
 /* A control client's poke or jump, done at the point Recorder_Point just
