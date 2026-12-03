@@ -14,7 +14,7 @@
 #define CONTROLS_BACKGROUND 0xff1e1f22u
 
 static int shown;
-static int window_w, window_h, area_x, area_y, area_w, area_h;
+static int area_x, area_y, area_w, area_h;
 /* A finger's press: down at x0, y0; moved (a drag, dragged to `last_y`),
  * or held by the module (grabbed: a slider or a scrollbar). */
 static struct {
@@ -37,8 +37,6 @@ static void resize_module(void)
 
 void Panel_Layout(int ww, int wh, int x, int y, int w, int h)
 {
-    window_w = ww;
-    window_h = wh;
     /* A safe area that is not inside the window is no help: the whole of it. */
     if (w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > ww || y + h > wh) {
         x = y = 0;

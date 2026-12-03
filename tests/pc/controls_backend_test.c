@@ -53,6 +53,13 @@ void ModsWindow_Resize(int w, int h)
     (void)w;
     (void)h;
 }
+/* The pad's panel focus (panel.h): these tests never open the overlay panels,
+ * so a pad press falls through to the duel. */
+int ModsWindow_Pad(uint16_t pressed)
+{
+    (void)pressed;
+    return 0;
+}
 void ModsWindow_Draw(MenuCanvas *c) { memset(c->pixels, 0x55, (size_t)c->stride * c->height * 4); }
 static void update(void)
 {
