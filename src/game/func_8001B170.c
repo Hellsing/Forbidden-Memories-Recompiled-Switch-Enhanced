@@ -15,6 +15,9 @@
 #include "display_object_core.h"
 #include "duel_apply_card_object_flags.h"
 #include "duel_card.h"
+#ifdef MEMORIES_PC
+#include "pc/cards/cards.h"
+#endif
 #include "duel_card_staging.h"
 #include "duel_card_record_lifecycle.h"
 #include "duel_side_state.h"
@@ -164,6 +167,12 @@ state_four:
                 break;
             }
             D_8009B174 |= 0x40;
+#ifdef MEMORIES_PC
+            /* Played from the hand: not a fusion or ritual summon, whatever
+               the target slot held before (a fusion monster returned to the
+               hand and played again is a normal summon now). */
+            D_801A7AD8[D_8009B19C].frame_origin = CARD_ORIGIN_NONE;
+#endif
             scratch = (DuelCardRecord *)SCRATCHPAD_ADDR(0x1F800000);
             *scratch = D_801A7AD8[object->field_6A];
             func_80024D34(D_8009B19C, object->field_6B);
