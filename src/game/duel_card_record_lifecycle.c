@@ -85,6 +85,13 @@ void Duel_PopulateCombinedDeckData(void)
         dst += DUEL_CARD_DATA_BLOCK_SIZE;
         rec++;
     }
+#ifdef MEMORIES_PC
+    /* A new duel's field records do not keep the last duel's summon
+     * origins (cards.h): the deck is populated before any card is dealt. */
+    for (i = 0; i < DUEL_CARD_RECORD_COUNT; i++) {
+        D_801A7AD8[i].frame_origin = CARD_ORIGIN_NONE;
+    }
+#endif
 }
 
 void DuelCard_DeactivateRecord(DuelCardRecord *object)
