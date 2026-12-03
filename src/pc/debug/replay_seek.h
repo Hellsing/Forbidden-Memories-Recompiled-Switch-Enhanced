@@ -61,6 +61,8 @@ typedef struct ReplayCheckpointInfo {
     unsigned mode;      /* the game's main mode byte then (a trace line says it) */
     unsigned time_us;   /* what the checkpoint took on the game's thread: the caller's part (the serializer) on the way in,
                          * with what Add itself took (the pages, the thinning) added to it */
+    int start;          /* the start state of a play from here (ReplaySeek_AddStart): it resumes before the play's first
+                         * point, whose frame is `frame` (0), not after it as a checkpoint taken at a point does */
 } ReplayCheckpointInfo;
 
 typedef struct ReplayCheckpoint {
@@ -70,19 +72,62 @@ typedef struct ReplayCheckpoint {
     ReplayCursors cursors;
 } ReplayCheckpoint;
 
-/* MEMORIES_REPLAY_CHECKPOINT_EVERY (VBlanks, 0 is off, the default of this PR) and MEMORIES_REPLAY_CHECKPOINT_MB
- * (the budget, counted in the unique bytes of the pages: StatePages_UniqueBytes), as the strings of the
- * environment (NULL or empty: the default). A value that is no number says so on stderr and is the default.
- * Defaults: 128 MiB where a pointer is 32 bits (the address space also holds the picture's buffers), 256 MiB on a
- * 64-bit desktop, 64 MiB on Android. Safe to call again: it only sets the two numbers. */
+/* MEMORIES_REPLAY_CHECKPOINT_EVERY (VBlanks, 0 is off) and MEMORIES_REPLAY_CHECKPOINT_MB (the budget, counted in the
+ * unique bytes of the pages: StatePages_UniqueBytes), as the strings of the environment (NULL or empty: the
+ * default). A value that is no number says so on stderr and is the default (EVERY: off).
+ * Defaults: EVERY is REPLAY_SEEK_EVERY_DEFAULT, 600 (10 s) where the seek's gate ran (the Windows game, i686 and x64,
+ * and the Linux game), 0 elsewhere (macOS arm64, Android: a load there has not been run yet). The budget is 128 MiB where
+ * a pointer is 32 bits (the address space also holds the picture's buffers), 256 MiB on a 64-bit desktop, 64 MiB on
+ * Android. Safe to call again: it only sets the two numbers. */
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+#define REPLAY_SEEK_EVERY_DEFAULT 600u
+#else
+#define REPLAY_SEEK_EVERY_DEFAULT 0u
+#endif
 void ReplaySeek_Configure(const char *every, const char *megabytes);
 unsigned ReplaySeek_Every(void);
 size_t ReplaySeek_Budget(void);
 
 /* Whether the play is due a checkpoint at VBlank `index`: it is on, and none was taken or asked for yet, or
  * `every` VBlanks have passed since the last. A point that could not take one (not from game code, a movie
- * streaming) is not counted: the next is due again. */
+ * streaming) is not counted: the next is due again. After a seek went back (the VBlank count is behind the newest
+ * checkpoint's), none is due until the play has passed the newest by `every` again: the list stays in the order of
+ * its VBlanks, which the thinning and the seek's choice count on, and the ground in between has its checkpoints
+ * already (a play that resumes from one reaches the same states again). */
 int ReplaySeek_Due(unsigned index);
+
+/* The start state of a play from here (its start.state, unpacked) as the first checkpoint: read whole into the store
+ * (counted in the budget, never thinned: the first stays), with `info->start` set. Its record is what the recorder
+ * was before the play's first point. 0 kept, -1 (with a line on stderr) when the file cannot be read or kept. Due is
+ * counted from it: the next checkpoint is `every` VBlanks after the play's first point. */
+int ReplaySeek_AddStart(const char *path, const ReplayCheckpointInfo *info, const ReplayCursors *cursors);
+
+/* The seek (notes/replays.md, "Jumping in a replay").
+ *
+ * FirstAfter: of `count` events of `stride` bytes, each starting with its VBlank as a uint32_t and sorted by it (the
+ * I lines), the first whose VBlank is after `index`: where the I lines' cursor stands after the pads of VBlank
+ * `index` were given. Binary search; `count` when none is. */
+size_t ReplaySeek_FirstAfter(const void *events, size_t count, size_t stride, unsigned index);
+
+/* Where a seek to frame `target` starts, from the point at frame `frame`, VBlank `index`, of a play that takes a
+ * checkpoint every `every` VBlanks, with `count` checkpoints `list` (oldest first):
+ *  - REPLAY_SEEK_HERE: no load. The target is here (land at once), or ahead and no checkpoint before it is at least one
+ *    interval ahead of here: running on is as quick, and exact with any mod (D5);
+ *  - REPLAY_SEEK_LOAD: load list[*slot], the newest one that resumes before the target: its frame is before it (a
+ *    checkpoint resumes past its own point, so the first point after it is its frame's next; the start state resumes
+ *    before the frame 0 point). Backward, or forward over a stretch already visited;
+ *  - REPLAY_SEEK_NONE: the target is behind and no checkpoint resumes before it (a play from boot, before its first).
+ * A checkpoint marked bad is never chosen. Pure: ReplaySeek_Source is the same over the store. */
+enum { REPLAY_SEEK_NONE = -1, REPLAY_SEEK_HERE = 0, REPLAY_SEEK_LOAD = 1 };
+int ReplaySeek_Pick(const ReplayCheckpoint *list, size_t count, unsigned every, unsigned target, unsigned frame,
+                    unsigned index, size_t *slot);
+int ReplaySeek_Source(unsigned target, unsigned frame, unsigned index, size_t *slot);
+
+/* The image of checkpoint `slot`, put together whole into a buffer this unit keeps (state_pages.h,
+ * StatePages_AssembleInto), for Memories_StateLoadFromMemory: *data and *size, valid until the next call or
+ * ReplaySeek_Free. 0, or -1 when there is no such checkpoint or the buffer cannot grow. `assemble_us` (may be NULL)
+ * gets what it took. */
+int ReplaySeek_Image(size_t slot, const uint8_t **data, size_t *size, unsigned *assemble_us);
 
 /* Keep the state `data` (`size` bytes; copied) with its record. Over the budget, every second checkpoint of the
  * older half is dropped, oldest first, until it holds; the first checkpoint and the newest are never dropped. When

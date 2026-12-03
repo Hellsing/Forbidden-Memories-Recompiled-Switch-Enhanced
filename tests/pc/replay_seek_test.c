@@ -1,3 +1,4 @@
+#include "pc/compat/fs.h"
 #include "pc/debug/replay_seek.h"
 #include <assert.h>
 #include <stdio.h>
@@ -226,7 +227,7 @@ static void the_store(void)
     assert(ReplaySeek_Due(0));
     assert(add(100, 1, 600000) == 0);
     assert(!ReplaySeek_Due(100) && !ReplaySeek_Due(159) && ReplaySeek_Due(160) && ReplaySeek_Due(5000));
-    assert(ReplaySeek_Due(7));   /* a load that went back: the count is behind the last, and wraps */
+    assert(!ReplaySeek_Due(7) && !ReplaySeek_Due(99));   /* a seek that went back: none until the play is past the newest */
     assert(ReplaySeek_Count() == 1);
     first = ReplaySeek_At(0);
     assert(first && first->info.index == 100 && first->info.frame == 101 && first->info.presented == 105 && !first->bad);
@@ -325,13 +326,141 @@ static void the_store(void)
     ReplaySeek_Free();   /* twice is nothing */
 }
 
+/* The ordering rule (s2b-notes.md: an append after a backward load would put a checkpoint after newer ones): after a
+ * seek went back, none is due until the play is `every` past the newest kept, and what is then added is in order. */
+static void the_order_after_a_seek_back(void)
+{
+    unsigned frame, index, i;
+    ReplaySeek_Configure("60", "64");
+    for (i = 0; i < 5; i++) assert(add(60 * i, (uint8_t)(i + 1), 50000) == 0);   /* 0 60 120 180 240 */
+    /* Back to the one at 60: the play passes 61..299 again, which have their checkpoints already. */
+    for (i = 61; i < 300; i++) assert(!ReplaySeek_Due(i));
+    assert(ReplaySeek_Due(300));
+    assert(add(300, 9, 50000) == 0 && ReplaySeek_Count() == 6);
+    for (i = 1; i < ReplaySeek_Count(); i++) assert(ReplaySeek_At(i)->info.index > ReplaySeek_At(i - 1)->info.index);
+    assert(ReplaySeek_Newest(&frame, &index) && index == 300);
+    /* A checkpoint left out moves the newest the same way. */
+    {
+        ReplayCheckpointInfo info = where(360);
+        ReplaySeek_LeftOut(&info, "a test");
+    }
+    assert(!ReplaySeek_Due(330) && !ReplaySeek_Due(419) && ReplaySeek_Due(420));
+    ReplaySeek_Free();
+}
+
+/* The I lines' cursor after a seek: the first event whose VBlank is after the checkpoint's. */
+typedef struct {
+    uint32_t index;
+    uint16_t bits[2], fixed[2];
+    uint8_t pad2;
+} Event;   /* recorder.c's PadEvent */
+
+static void the_search(void)
+{
+    Event events[7];
+    const unsigned at[7] = {3, 5, 5, 9, 20, 21, 400};
+    size_t i;
+    unsigned index;
+    memset(events, 0, sizeof(events));
+    for (i = 0; i < 7; i++) events[i].index = at[i];
+    for (index = 0; index < 500; index++) {
+        size_t expected = 0;
+        while (expected < 7 && events[expected].index <= index) expected++;   /* Recorder_Pads' own walk */
+        assert(ReplaySeek_FirstAfter(events, 7, sizeof(Event), index) == expected);
+    }
+    assert(ReplaySeek_FirstAfter(events, 0, sizeof(Event), 10) == 0);
+    assert(ReplaySeek_FirstAfter(events, 1, sizeof(Event), 2) == 0 && ReplaySeek_FirstAfter(events, 1, sizeof(Event), 3) == 1);
+}
+
+/* The source of a seek (ReplaySeek_Pick). Checkpoints every 600 VBlanks, a frame every two VBlanks. */
+static void the_source(void)
+{
+    ReplayCheckpoint list[5];
+    size_t slot = 99, i;
+    memset(list, 0, sizeof(list));
+    for (i = 0; i < 5; i++) {
+        list[i].info.index = 700 + 600 * (unsigned)i;   /* 700 1300 1900 2500 3100 */
+        list[i].info.frame = list[i].info.index / 2;   /* 350 650 950 1250 1550 */
+    }
+    /* Back: the newest that resumes before the target, which is strictly before it (a checkpoint resumes past its point). */
+    assert(ReplaySeek_Pick(list, 5, 600, 1000, 1600, 3200, &slot) == REPLAY_SEEK_LOAD && slot == 2);
+    assert(ReplaySeek_Pick(list, 5, 600, 950, 1600, 3200, &slot) == REPLAY_SEEK_LOAD && slot == 1);
+    assert(ReplaySeek_Pick(list, 5, 600, 951, 1600, 3200, &slot) == REPLAY_SEEK_LOAD && slot == 2);
+    /* Back before the first, from boot: none. */
+    assert(ReplaySeek_Pick(list, 5, 600, 350, 1600, 3200, &slot) == REPLAY_SEEK_NONE);
+    assert(ReplaySeek_Pick(list, 5, 600, 10, 1600, 3200, &slot) == REPLAY_SEEK_NONE);
+    assert(ReplaySeek_Pick(list, 0, 600, 10, 1600, 3200, &slot) == REPLAY_SEEK_NONE);
+    /* Here: land at once. */
+    assert(ReplaySeek_Pick(list, 5, 600, 700, 700, 1400, &slot) == REPLAY_SEEK_HERE);
+    /* Ahead, past every checkpoint: run. */
+    assert(ReplaySeek_Pick(list, 5, 600, 2000, 1600, 3200, &slot) == REPLAY_SEEK_HERE);
+    /* Ahead over visited ground (after a seek back to frame 400, VBlank 800): a checkpoint one interval or more ahead loads. */
+    assert(ReplaySeek_Pick(list, 5, 600, 1500, 400, 800, &slot) == REPLAY_SEEK_LOAD && slot == 3);
+    /* ...one less than an interval ahead does not: running is as quick. */
+    assert(ReplaySeek_Pick(list, 5, 600, 700, 400, 800, &slot) == REPLAY_SEEK_HERE);
+    assert(ReplaySeek_Pick(list, 5, 600, 1000, 400, 1400, &slot) == REPLAY_SEEK_HERE);   /* the one at 1900 is 500 ahead */
+    assert(ReplaySeek_Pick(list, 5, 600, 1000, 400, 700, &slot) == REPLAY_SEEK_LOAD && slot == 2);
+    /* A bad checkpoint is never chosen: the one before it is. */
+    list[2].bad = 1;
+    assert(ReplaySeek_Pick(list, 5, 600, 1000, 1600, 3200, &slot) == REPLAY_SEEK_LOAD && slot == 1);
+    list[2].bad = 0;
+    /* A play from here: the start state, first, resumes before frame 0, so every target has a source. */
+    list[0].info.start = 1;
+    list[0].info.index = list[0].info.frame = 0;
+    assert(ReplaySeek_Pick(list, 5, 600, 0, 1600, 3200, &slot) == REPLAY_SEEK_LOAD && slot == 0);
+    assert(ReplaySeek_Pick(list, 5, 600, 300, 1600, 3200, &slot) == REPLAY_SEEK_LOAD && slot == 0);
+    assert(ReplaySeek_Pick(list, 5, 600, 651, 1600, 3200, &slot) == REPLAY_SEEK_LOAD && slot == 1);
+    /* ...and forward from frame 0 it is never "ahead". */
+    assert(ReplaySeek_Pick(list, 1, 600, 300, 0, 0, &slot) == REPLAY_SEEK_HERE);
+}
+
+/* The start state as the first checkpoint: read from its file, kept with the start flag, never thinned, and due counts
+ * from it. A file that cannot be read keeps nothing. */
+static void the_start_state(void)
+{
+    const char *path = "replay_seek_test.start.\xc3\xa9tat-\xe6\x9d\xb1.state";   /* UTF-8 (fs.h opens it on Windows too) */
+    Builder state = make(300000, 77);
+    ReplayCheckpointInfo info;
+    ReplayCursors cursors;
+    FILE *file = fopen(path, "wb");
+    const uint8_t *data;
+    size_t size;
+    unsigned i;
+    assert(file && fwrite(state.data, 1, state.used, file) == state.used && !fclose(file));
+    memset(&info, 0, sizeof(info));
+    memset(&cursors, 0, sizeof(cursors));
+    cursors.check_offset = 42;
+    ReplaySeek_Configure("60", "1");
+    assert(ReplaySeek_AddStart("no such file.state", &info, &cursors) == -1 && ReplaySeek_Count() == 0);
+    assert(ReplaySeek_AddStart(path, &info, &cursors) == 0 && ReplaySeek_Count() == 1);
+    assert(ReplaySeek_At(0)->info.start && ReplaySeek_At(0)->cursors.check_offset == 42);
+    assert(!ReplaySeek_Due(0) && !ReplaySeek_Due(59) && ReplaySeek_Due(60));
+    for (i = 1; i <= 6; i++) assert(add(60 * i, (uint8_t)(i + 1), 300000) == 0);   /* over the budget: thinned */
+    assert(ReplaySeek_At(0)->info.start && ReplaySeek_Count() == 3 && ReplaySeek_At(2)->info.index == 360);   /* 3 x 300 KB under 1 MiB */
+    assert(ReplaySeek_Image(0, &data, &size, NULL) == 0 && size == state.used && !memcmp(data, state.data, size));
+    {
+        Builder newest = make(300000, 7);   /* add(360, 7, ...) */
+        assert(ReplaySeek_Image(2, &data, &size, &i) == 0 && size == newest.used && !memcmp(data, newest.data, size));
+        free(newest.data);
+    }
+    assert(ReplaySeek_Image(3, &data, &size, NULL) == -1);
+    ReplaySeek_Free();
+    free(state.data);
+    remove(path);
+}
+
 static void the_knobs(void)
 {
     ReplaySeek_Configure(NULL, NULL);
-    assert(ReplaySeek_Every() == 0 && !ReplaySeek_Due(0));
+    assert(ReplaySeek_Every() == REPLAY_SEEK_EVERY_DEFAULT && ReplaySeek_Due(0) == (REPLAY_SEEK_EVERY_DEFAULT != 0));
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+    assert(REPLAY_SEEK_EVERY_DEFAULT == 600);
+#else
+    assert(REPLAY_SEEK_EVERY_DEFAULT == 0);
+#endif
     assert(ReplaySeek_Budget() == (sizeof(void *) == 4 ? 128u : 256u) * 1024u * 1024u);
     ReplaySeek_Configure("", "");
-    assert(ReplaySeek_Every() == 0);
+    assert(ReplaySeek_Every() == REPLAY_SEEK_EVERY_DEFAULT);
     ReplaySeek_Configure("600", "16");
     assert(ReplaySeek_Every() == 600 && ReplaySeek_Budget() == 16u * 1024 * 1024);
     ReplaySeek_Configure("abc", "0");
@@ -350,6 +479,11 @@ int main(void)
     thinning_order();
     the_knobs();
     the_store();
-    puts("Replay seek: thinning order, the first and newest kept, the budget, running out of memory and the interval passed");
+    the_order_after_a_seek_back();
+    the_search();
+    the_source();
+    the_start_state();
+    puts("Replay seek: thinning order, the first and newest kept, the budget, running out of memory, the interval, the order "
+         "after a seek back, the I lines' search, the source of a seek and the start state passed");
     return 0;
 }

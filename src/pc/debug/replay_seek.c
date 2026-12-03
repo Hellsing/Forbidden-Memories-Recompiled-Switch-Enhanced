@@ -1,5 +1,6 @@
 /* The checkpoints of a player's replay in play (replay_seek.h). */
 #define _POSIX_C_SOURCE 200809L /* clock_gettime, under -std=c11 on glibc (log.c does the same) */
+#include "pc/compat/fs.h"   /* the start state's path is UTF-8 (ReplaySeek_AddStart) */
 #include "replay_seek.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +22,8 @@ static unsigned taken, thinned, skipped;
 static int over_told, reported;
 static unsigned *times;                   /* what each checkpoint took on the game's thread, for the report */
 static size_t times_count, times_room;
+static uint8_t *assembled;                /* a checkpoint put together whole for a load (ReplaySeek_Image) */
+static size_t assembled_room;
 
 static size_t default_budget(void)
 {
@@ -45,10 +48,11 @@ void ReplaySeek_Configure(const char *every_text, const char *megabytes_text)
 {
     unsigned long value;
     int bad;
-    every = 0;
+    every = REPLAY_SEEK_EVERY_DEFAULT;
     budget_bytes = 0;
     bad = number(every_text, 1000000ul, &value);
     if (bad < 0) {
+        every = 0;
         fprintf(stderr, "memories-pc: replay: MEMORIES_REPLAY_CHECKPOINT_EVERY=%.20s is not a number (0 to 1000000 VBlanks): "
                         "no checkpoints\n", every_text);
     } else if (!bad) {
@@ -71,8 +75,11 @@ size_t ReplaySeek_Budget(void) { return budget_bytes ? budget_bytes : default_bu
 int ReplaySeek_Due(unsigned index)
 {
     if (!every) return 0;
-    /* After a load the count may be behind the last: the difference then wraps, and a checkpoint is due. */
-    return !have_last || index - last_index >= every;
+    if (!have_last) return 1;
+    /* A seek went back: the newest stays the newest until the play is past it (an append here would put a checkpoint
+     * after newer ones). */
+    if (index < last_index) return 0;
+    return index - last_index >= every;
 }
 
 /* The thinning. */
@@ -236,6 +243,83 @@ int ReplaySeek_Add(const uint8_t *data, size_t size, const ReplayCheckpointInfo 
     return 0;
 }
 
+int ReplaySeek_AddStart(const char *path, const ReplayCheckpointInfo *info, const ReplayCursors *cursors)
+{
+    FILE *file = path && *path ? fopen(path, "rb") : NULL;
+    uint8_t *data = NULL;
+    long length = -1;
+    int result = -1;
+    ReplayCheckpointInfo start = *info;
+    if (file && !fseek(file, 0, SEEK_END) && (length = ftell(file)) >= 16 && !fseek(file, 0, SEEK_SET) &&
+        (data = malloc((size_t)length)) != NULL && fread(data, 1, (size_t)length, file) == (size_t)length) {
+        start.start = 1;
+        result = ReplaySeek_Add(data, (size_t)length, &start, cursors);
+    } else {
+        fprintf(stderr, "memories-pc: replay: the start state %s could not be read for the checkpoints: a jump back before the "
+                        "first checkpoint is refused\n", path ? path : "(none)");
+    }
+    if (file) fclose(file);
+    free(data);
+    return result;
+}
+
+size_t ReplaySeek_FirstAfter(const void *events, size_t total, size_t stride, unsigned index)
+{
+    const unsigned char *bytes = events;
+    size_t low = 0, high = total;
+    while (low < high) {
+        const size_t middle = low + (high - low) / 2;
+        uint32_t at;
+        memcpy(&at, bytes + middle * stride, sizeof(at));
+        if (at <= index) low = middle + 1;
+        else high = middle;
+    }
+    return low;
+}
+
+int ReplaySeek_Pick(const ReplayCheckpoint *checkpoints, size_t total, unsigned interval, unsigned target, unsigned frame,
+                    unsigned index, size_t *slot)
+{
+    size_t i, best = total;
+    for (i = total; i-- > 0;) {
+        if (checkpoints[i].bad) continue;
+        if (checkpoints[i].info.start || checkpoints[i].info.frame < target) {
+            best = i;
+            break;
+        }
+    }
+    if (target >= frame) {
+        /* Ahead (or here): a load only when it skips at least one interval of running. */
+        if (best < total && !checkpoints[best].info.start && checkpoints[best].info.index >= index &&
+            checkpoints[best].info.index - index >= interval && checkpoints[best].info.frame > frame) {
+            *slot = best;
+            return REPLAY_SEEK_LOAD;
+        }
+        return REPLAY_SEEK_HERE;
+    }
+    if (best == total) return REPLAY_SEEK_NONE;
+    *slot = best;
+    return REPLAY_SEEK_LOAD;
+}
+
+int ReplaySeek_Source(unsigned target, unsigned frame, unsigned index, size_t *slot)
+{
+    return ReplaySeek_Pick(list, count, every, target, frame, index, slot);
+}
+
+int ReplaySeek_Image(size_t slot, const uint8_t **data, size_t *size, unsigned *assemble_us)
+{
+    const unsigned long long began = microseconds();
+    size_t got;
+    if (slot >= count || !list[slot].image) return -1;
+    got = StatePages_AssembleInto(list[slot].image, &assembled, &assembled_room);
+    if (assemble_us) *assemble_us = (unsigned)(microseconds() - began);
+    if (!got) return -1;
+    *data = assembled;
+    *size = got;
+    return 0;
+}
+
 size_t ReplaySeek_Count(void) { return count; }
 size_t ReplaySeek_UniqueBytes(void) { return store ? StatePages_UniqueBytes(store) : 0; }
 
@@ -287,6 +371,9 @@ void ReplaySeek_Free(void)
     free(list);
     free(alive);
     free(times);
+    free(assembled);
+    assembled = NULL;
+    assembled_room = 0;
     store = NULL;
     list = NULL;
     alive = NULL;

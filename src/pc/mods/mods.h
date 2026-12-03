@@ -544,6 +544,8 @@ int Mods_ReplayPosition(int mod);
  * until the game restarts, and what refuses a change says so (Mods_ReplayLockMessage, the text every refusal gives:
  * the Mods window, Mods_Apply, the profile save). */
 void Mods_ReplayOver(void);
+/* A seek back from the end plays the replay again (recorder.c, Recorder_Seek): it is in play, not over. */
+void Mods_ReplayPlaysAgain(void);
 const char *Mods_ReplayLockMessage(void);
 /* The target the code mods' objects are made for ("i386", "x86_64-windows"...): a code fingerprint is compared only
  * between recordings and games of one target. */

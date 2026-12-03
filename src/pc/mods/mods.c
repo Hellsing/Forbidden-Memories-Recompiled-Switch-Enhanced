@@ -5554,6 +5554,7 @@ void Mods_ReplayBegin(int from_here)
 }
 
 void Mods_ReplayOver(void) { replay_over = replay_held; }
+void Mods_ReplayPlaysAgain(void) { replay_over = 0; }
 
 const char *Mods_ReplayLockMessage(void)
 {

@@ -39,7 +39,10 @@
  *     paced to the VBlank grid against a device that pops 256 frames at a
  *     time, its clock off real time by up to 0.3 %, with stalls of 50 and
  *     90 ms. The fill the pacer sees must come back to AUDIO_FIFO_TARGET's
- *     band and stay there, with no skip. */
+ *     band and stay there, with no skip.
+ *  7. A drop (AudioFifo_Drop, a replay's seek): what was queued is not heard,
+ *     the device crossfades from its last frame and fades out on the dry
+ *     queue, and the frames pushed after the drop play once primed again. */
 #include "pc/audio/fifo.h"
 #include "pc/audio/replace.h"
 #include "pc/audio/spu.h"
@@ -652,6 +655,52 @@ static int pace_check(void)
     return failed;
 }
 
+/* 7. The drop of a replay's seek. */
+static int drop_check(void)
+{
+    static int16_t frames[3000 * 2], out[256 * 2];
+    const int16_t a = 11000, b = -7000;
+    uint32_t skipped_before;
+    size_t i, take;
+    AudioFifo_Reset(&fifo);
+    for (i = 0; i < 3000; i++) frames[i * 2] = frames[i * 2 + 1] = a;
+    AudioFifo_Push(&fifo, frames, 3000);
+    take = AudioFifo_Pop(&fifo, out, 256);
+    AudioFifo_Fade(&fifo, out, take, 256);
+    if (take != 256 || out[255 * 2] != a) {
+        fprintf(stderr, "audio_fifo_test: drop: the queue did not play before it (%u)\n", (unsigned)take);
+        return 1;
+    }
+    /* Dropped with nothing after it: silence, the last frame faded out, and nothing of what was queued comes. */
+    skipped_before = AudioFifo_Skipped(&fifo);
+    AudioFifo_Drop(&fifo);
+    take = AudioFifo_Pop(&fifo, out, 256);
+    AudioFifo_Fade(&fifo, out, take, 256);
+    if (take || AudioFifo_Queued(&fifo) || AudioFifo_Skipped(&fifo) - skipped_before != 3000 - 256 || out[0] == 0 ||
+        out[AUDIO_FIFO_FADE * 2] != 0 || out[255 * 2] != 0) {
+        fprintf(stderr, "audio_fifo_test: drop: %u taken, %u queued, %u skipped, out %d .. %d\n", (unsigned)take,
+                AudioFifo_Queued(&fifo), AudioFifo_Skipped(&fifo) - skipped_before, out[0], out[255 * 2]);
+        return 1;
+    }
+    /* What is pushed after plays once primed, faded in: the drop is not taken again. */
+    for (i = 0; i < 3000; i++) frames[i * 2] = frames[i * 2 + 1] = b;
+    AudioFifo_Push(&fifo, frames, 3000);
+    take = AudioFifo_Pop(&fifo, out, 256);
+    AudioFifo_Fade(&fifo, out, take, 256);
+    if (take != 256 || out[255 * 2] != b || AudioFifo_Queued(&fifo) != 3000 - 256) {
+        fprintf(stderr, "audio_fifo_test: drop: the frames after it did not play (%u taken, last %d)\n", (unsigned)take, out[255 * 2]);
+        return 1;
+    }
+    for (i = 0; i < 256; i++) {
+        if (out[i * 2] > 0) {
+            fprintf(stderr, "audio_fifo_test: drop: a frame from before it was heard after it (%u: %d)\n", (unsigned)i, out[i * 2]);
+            return 1;
+        }
+    }
+    printf("audio_fifo_test: a drop skips what was queued, fades out, and plays what comes after\n");
+    return 0;
+}
+
 int main(void)
 {
     uint64_t alone, steady, greedy;
@@ -669,5 +718,6 @@ int main(void)
     if (churn_check()) return 1;
     if (fade_check()) return 1;
     if (join_check()) return 1;
+    if (drop_check()) return 1;
     return pace_check();
 }

@@ -32,6 +32,7 @@ static int attached;      /* a client is connected */
 static int running;       /* a `step` is being run */
 static unsigned target;   /* the VBlank count it runs to */
 static int owed;          /* the "ok" of a `step` or a `load`, sent at the next stop */
+static int seeking;       /* a `seek` runs to its target (Recorder_Seek): its "ok" goes out where it lands */
 static int send_failed;
 static volatile uint16_t pads[2];
 static volatile int pad2_set;
@@ -105,6 +106,15 @@ static void send_stopped(void)
     send_line(reply);
 }
 
+/* A seek's "ok frame F vblank V": where it landed, in the replay's own numbering (the H lines'). */
+static void send_landed(void)
+{
+    unsigned frame = 0, vblank = 0;
+    Recorder_SeekLanded(&frame, &vblank);
+    snprintf(reply, sizeof(reply), "ok frame %u vblank %u", frame, vblank);
+    send_line(reply);
+}
+
 static void attach(void)
 {
     attached = 1;
@@ -116,7 +126,7 @@ static void attach(void)
 static void detach(const char *why)
 {
     ControlNet_Drop();
-    attached = running = owed = line_held = long_owed = 0;
+    attached = running = owed = seeking = line_held = long_owed = 0;   /* a seek still running lands, with nobody to tell */
     send_failed = pad2_set = 0;
     lines.used = lines.dropping = 0;
     pads[0] = pads[1] = 0; /* nothing held by a client that has gone */
@@ -528,6 +538,26 @@ static int handle(char *text)
     case CONTROL_LOADMEM:
         load_memory(command.count);
         return 0;
+    case CONTROL_SEEK:
+        /* No host action: a seek is the replay's own (a load would end the play, Recorder_HostAction). When it loads a
+         * checkpoint it does not return: the game resumes in the checkpoint's VSync caller, `seeking` survives (a
+         * static), and the reply goes out at the point where it lands (Control_Point). */
+        seeking = 1;
+        Platform_ControlHold(0);
+        switch (Recorder_Seek(command.count, error, sizeof(error))) {
+        case 1:
+            return 1;   /* it runs: the game goes on to the target */
+        case 0:
+            Platform_ControlHold(1);
+            seeking = 0;
+            send_landed();
+            return 0;
+        default:
+            Platform_ControlHold(1);
+            seeking = 0;
+            send_error(error);
+            return 0;
+        }
     case CONTROL_CHECKPOINTS:
         {
             /* A player's replay in play (replay_seek.h): 0 and no newest when none is kept, or none is asked for. */
@@ -631,7 +661,7 @@ static int handle(char *text)
          * serve_paused) is told it was cut short before the quit's own "ok",
          * or a client that pipelined them would read that "ok" as the
          * step's. */
-        if (running || owed) send_error("the game quit before that command finished");
+        if (running || owed || seeking) send_error("the game quit before that command finished");
         while (long_owed) { /* the over-long lines that came before the quit */
             long_owed--;
             send_error("line too long");
@@ -702,6 +732,16 @@ void Control_Point(void)
     if (owed) {
         owed = 0;
         send_stopped();
+    }
+    /* A seek reads nothing until it lands (as a step reads nothing until it stops): so no second seek can come while
+     * one runs, and there is no target to move. */
+    if (seeking) {
+        if (!Recorder_SeekRunning()) {
+            seeking = 0;
+            send_landed();
+        } else {
+            return;
+        }
     }
     Platform_ControlHold(1);
     for (;;) {
@@ -776,7 +816,7 @@ static int answerable_paused(const char *text)
     int bad;
     snprintf(probe, sizeof(probe), "%s", text); /* the parser cuts its argument up */
     bad = ControlProtocol_Parse(probe, &command, data, error, sizeof(error));
-    if (running || owed) return !bad && command.kind == CONTROL_QUIT;
+    if (running || owed || seeking) return !bad && command.kind == CONTROL_QUIT;
     if (bad) return 1;
     switch (command.kind) {
     case CONTROL_INFO:
@@ -841,7 +881,7 @@ static void serve_paused(void)
              * while a step runs) would have it, so the error is owed until
              * the game runs (next_line) or the quit that cuts that step short
              * (handle). Reading goes on: a quit behind it still ends the pause. */
-            if (running || owed) long_owed++;
+            if (running || owed || seeking) long_owed++;
             else send_error("line too long");
             continue;
         }

@@ -125,6 +125,7 @@ static int stepped_by_request;                /* stepped_mixer is thread_mix thr
 static AudioFifoGate fifo_gate;               /* the threads play the FIFO, or mix (fifo.h) */
 static AudioFifo audio_fifo;
 static int sink_drains;                       /* the silent sink's thread drains it, not a device */
+static int fast_forward;                      /* a replay's seek runs: the FIFO gets no frames (Platform_SetFastForward) */
 
 static void mix_owe(unsigned us)
 {
@@ -142,7 +143,7 @@ static void mix_owed_frames(void)
         size_t count = mix_owed < 256 ? mix_owed : 256;
         stepped_mixer(buffer, count);
         mix_owed -= (uint32_t)count;
-        if (stepped_by_request) AudioFifo_Push(&audio_fifo, buffer, count);
+        if (stepped_by_request && !fast_forward) AudioFifo_Push(&audio_fifo, buffer, count);
         if (stepped_dump) {
             fwrite(buffer, sizeof(int16_t) * 2, count, stepped_dump);
             unflushed += (unsigned)count;
@@ -557,6 +558,27 @@ static void (*paused_serve)(void);
 void Platform_OnPaused(void (*serve)(void))
 {
     paused_serve = serve;
+}
+
+void Platform_SetFastForward(int on)
+{
+    sigset_t set, previous;
+    uint64_t now;
+    if (on) {
+        fast_forward = 1;
+        if (stepped_by_request) AudioFifo_Drop(&audio_fifo);
+        return;
+    }
+    fast_forward = 0;
+    sigemptyset(&set);
+    sigaddset(&set, SIGALRM);
+    sigprocmask(SIG_BLOCK, &set, &previous);
+    now = now_us();
+    real_prev = now;
+    last_vsync_real = now;
+    if (deterministic_last_wait) deterministic_last_wait = now;
+    pace_next = 0;
+    sigprocmask(SIG_SETMASK, &previous, NULL);
 }
 
 void Platform_ControlHold(int held)

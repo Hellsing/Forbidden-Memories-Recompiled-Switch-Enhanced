@@ -299,6 +299,11 @@ void Platform_SetTickDue(uint64_t real_us);
 unsigned Platform_VBlankCount(void);
 void Platform_SetClockRate(int percent);
 int Platform_ClockRate(void);
+/* A replay's seek runs to its target (recorder.c, Recorder_Seek): on, the audio device is given none of the frames
+ * the game mixes (what it had queued is dropped, and it fades out on its dry queue: fifo.h, AudioFifo_Drop); off, at
+ * the landing, it is fed again (it primes and fades in) and the pacer's grid starts from now, as after a pause, so
+ * it does not try to catch up the time the run took. What the game mixes and sees is the same either way. */
+void Platform_SetFastForward(int on);
 /* Game frames per second at the current speed; 0 when paused or uncapped. */
 float Platform_GameHz(void);
 void Platform_StepFrame(void);

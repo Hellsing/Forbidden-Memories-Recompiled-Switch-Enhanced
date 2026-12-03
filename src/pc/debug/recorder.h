@@ -112,6 +112,17 @@ void Recorder_DeckSlots(void);
 /* Where a replay in play stands against its recording: 0 none, 1 playing, 2 parted (from `*frame`). hud.c's red
  * mark, and the control channel's `info`. */
 int Recorder_ReplayState(unsigned *frame);
+/* The control channel's `seek F` (notes/replays.md, "Jumping in a replay"), from Control_Point: a player's replay in
+ * play jumps to frame F of its own numbering (the H lines'). -1 refused, with why; 0 it is there already (the point
+ * just passed is at F, or past the end it is clamped to); 1 it runs to the target, and Recorder_SeekLanded says when
+ * it is there. Does not return when a checkpoint loads: the game resumes in the checkpoint's VSync caller, with the
+ * recorder's statics set before the load, and lands at a later point. Main thread. */
+int Recorder_Seek(unsigned frame, char *why, size_t why_size);
+/* A seek that ran (Recorder_Seek gave 1, or loaded): 1 once it has landed, with where in the replay's numbering (the
+ * H lines' frame and VBlank); 0 while it runs. Each landing is said once. */
+int Recorder_SeekLanded(unsigned *frame, unsigned *vblank);
+/* A seek runs to its target: the control channel reads nothing meanwhile, as during a step. */
+int Recorder_SeekRunning(void);
 /* A control client's poke or jump, done at the point Recorder_Point just
  * passed (control.c): kept as a C line. */
 void Recorder_Command(const char *line);
