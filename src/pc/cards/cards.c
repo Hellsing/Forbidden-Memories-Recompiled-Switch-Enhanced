@@ -90,6 +90,15 @@ static unsigned char not_exodia[EXODIA_PIECE_COUNT];  /* a replaced piece withou
  * left out, FRAME_TYPE "Type" (cards.h Cards_FrameColor). */
 #define FRAME_TYPE 0xFF
 static unsigned char frames[CARD_TABLE_ID_END];
+/* The colors a mod's "card_frames" table gave, by the same encoding as
+ * frames[] (color + 1, 0 none). Unlike frames[] this remembers where the
+ * color came from, so a monster played from the hand can be drawn in its
+ * type's color on the field while its card view keeps the identity color
+ * (Cards_FrameColorForOrigin). */
+static unsigned char table_frames[CARD_TABLE_ID_END];
+/* The mod whose "card_frames" was read last: its "dynamic_origins" setting
+ * decides the field colors. */
+static char card_frames_owner[64];
 /* A card can name an arbitrary card_layout frame style, unlike "frame",
  * which is deliberately limited to the six palette rows the small cards
  * have.  The layout resolves the name at draw time, after all mods load. */
@@ -290,6 +299,29 @@ int Cards_FrameColor(int id)
      * effect monster is in the card game. */
     if (frames[id] == FRAME_TYPE) return -1;
     return Cards_IsMonsterType(Cards_Type(id)) && Cards_MonsterEffects(id, &effects) ? CARD_FRAME_ORANGE : -1;
+}
+int Cards_DynamicOrigins(void)
+{
+    return card_frames_owner[0] ? Mods_Setting(card_frames_owner, "dynamic_origins", 0) != 0 : 0;
+}
+int Cards_FrameColorForOrigin(int id, int origin)
+{
+    const MonsterEffect *effects;
+    int table;
+    if (!Cards_Valid(id) || !Cards_DynamicOrigins()) return -1;
+    /* Dynamic colors are what a monster became on the field; a fusion result
+     * that is a Spell or Trap keeps its kind's color (card_frames leaves it
+     * alone already). */
+    if (!Cards_IsMonsterType(Cards_Type(id))) return -1;
+    if (origin == CARD_ORIGIN_FUSION) return CARD_FRAME_PURPLE;
+    if (origin == CARD_ORIGIN_RITUAL) return CARD_FRAME_RITUAL;
+    /* Played from the hand: a monster whose identity color is a summon's
+     * (purple or blue) shows its type's color instead. A color an entry chose
+     * itself is left alone: frames[] no longer agrees with the table. */
+    table = table_frames[id] ? table_frames[id] - 1 : -1;
+    if (table != CARD_FRAME_PURPLE && table != CARD_FRAME_RITUAL) return -1;
+    if (frames[id] != table_frames[id] && frames[id] != FRAME_TYPE) return -1;
+    return Cards_MonsterEffects(id, &effects) ? CARD_FRAME_ORANGE : CARD_FRAME_MONSTER;
 }
 int Cards_ExodiaPiece(int id)
 {
@@ -718,6 +750,67 @@ static int choice(const JsonValue *value, const char *const *choices, int count)
     }
     return narrow(Json_Number(value, -1));
 }
+
+/* A "card_frames" color key ("purple", "blue", "green", "gold", "pink",
+ * "orange"; "type" clears), CARD_FRAME_*, or -1. The two spellings are the
+ * ones a card's "frame" accepts, so a mod writes the same words either way. */
+static int frame_color_named(const char *text)
+{
+    int i;
+    if (!text) return -1;
+    for (i = 0; i <= CARD_FRAME_COUNT; i++) {
+        if (frame_names[i] && Names_SameWords(text, frame_names[i])) return i;
+    }
+    for (i = 0; i < 4; i++) {
+        if (Names_SameWords(text, frame_color_names[i])) return i;
+    }
+    return -1;
+}
+
+/* "card_frames": {"purple": [1, 2], ...}: the frame color of retail cards,
+ * read before every mod's "cards" so a card's own "frame" still wins. It
+ * names no card a mod adds (those do not exist yet) and sets no name, text,
+ * art, stat or rule. A later mod's table wins per card. */
+static void add_card_frames(const char *mod, const char *directory, const JsonValue *manifest, void *context)
+{
+    const JsonValue *section = Json_Member(manifest, "card_frames");
+    const JsonValue *entry;
+    int index = 0;
+
+    (void)directory;
+    (void)context;
+    if (!section) return;
+    if (Json_TypeOf(section) != JSON_OBJECT) {
+        Mods_Note(mod, "\"card_frames\" is an object of frame colors and card id lists");
+        return;
+    }
+    for (entry = Json_At(section, 0); entry; entry = Json_Next(entry), index++) {
+        const char *color_name = Json_Name(entry);
+        const JsonValue *card;
+        int color = frame_color_named(color_name);
+        int card_index = 0;
+        if (color < 0) {
+            Mods_Note(mod, "card_frames.%s: a frame color (Gold, Green, Pink, Blue, Purple, Orange or Type)", color_name);
+            continue;
+        }
+        for (card = Json_At(entry, 0); card; card = Json_Next(card), card_index++) {
+            long raw = Json_TypeOf(card) == JSON_NUMBER ? Json_Number(card, -1) : -1;
+            if (raw < CARD_ID_FIRST || raw > CARD_COUNT) {
+                Mods_Note(mod, "card_frames.%s[%d]: a retail card id 1-%d", color_name, card_index, CARD_COUNT);
+                continue;
+            }
+            if (color == CARD_FRAME_COUNT) {
+                table_frames[raw] = 0;
+                frames[raw] = FRAME_TYPE;
+            } else {
+                table_frames[raw] = (unsigned char)(color + 1);
+                frames[raw] = (unsigned char)(color + 1);
+            }
+        }
+    }
+    snprintf(card_frames_owner, sizeof(card_frames_owner), "%s", mod);
+}
+
 
 /* A card type can be written by number or name, but an unclaimed spare
  * encoding is not a type.  This keeps a typo such as 31 from silently making
@@ -1982,6 +2075,10 @@ static void add_entry(const char *mod, const char *directory, int index, const J
         gDuel_abCardLevelAttr[id] = level_attr;
         attribute_ids[id] = attribute;
         frames[id] = frame;
+        /* A copy takes its base's table color unless it names its own
+         * "frame"; a card's own frame is never the table's (cards.h
+         * Cards_FrameColorForOrigin). */
+        table_frames[id] = Json_Member(entry, "frame") ? 0 : table_frames[base];
         snprintf(frame_style_names[id], sizeof(frame_style_names[id]), "%s", frame_style);
         tag_masks[id] = tags;
         names[id] = name && *name ? encode_name(mod, name, n, id) : NULL;
@@ -2113,6 +2210,9 @@ void Cards_Build(void)
     for (id = 0; id <= CARD_COUNT; id++) gCard_awBaseId[id] = (unsigned short)id;
     context = calloc(1, sizeof(*context));
     if (!context) return;
+    /* The frame colors first: every "cards" entry, a copy's included, still
+     * has the last word on its own card. */
+    Mods_VisitManifests(add_card_frames, NULL);
     Mods_VisitCards(count_mod, NULL);
     Mods_VisitCards(add_mod, context);
     Mods_SetCardResolver(Cards_FindIdentity);

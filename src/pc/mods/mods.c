@@ -3938,6 +3938,7 @@ static const char *const manifest_keys[] = {
     "chest_overflow", "terrain_bonus", "trap_thresholds", "equip_bonus_default", "passwords", "starter",
     "starter_pools", "title", "menu", "limits", "guardian_stars", "attributes", "packs", "pack_shop",
     "card_text_colors", "card_layout", "palette_ramps", "ui", "tower", "card_types", "fields", "models",
+    "card_frames",
 };
 
 /* How many letters to add, remove or change to turn one word into the

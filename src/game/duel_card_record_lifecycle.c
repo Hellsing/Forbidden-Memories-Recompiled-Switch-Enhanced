@@ -89,6 +89,9 @@ void Duel_PopulateCombinedDeckData(void)
 
 void DuelCard_DeactivateRecord(DuelCardRecord *object)
 {
+#ifdef MEMORIES_PC
+    object->frame_origin = CARD_ORIGIN_NONE;
+#endif
     object->flags &= ~DUEL_CARD_FLAG_OCCUPIED;
     if (object->object != 0) {
         DisplayObject_ReleaseIfPresent(object->object);
@@ -149,6 +152,9 @@ u8 *Duel_SetupCardRecord(s32 a, s32 b) {
     s32 off;
     s32 n;
     s32 v;
+#ifdef MEMORIES_PC
+    s16 previous_id;
+#endif
 
     if ((a & 0x80) != 0) {
         idx = (a & 0x7F) + DUEL_CARD_SIDE_RECORD_COUNT;
@@ -158,6 +164,9 @@ u8 *Duel_SetupCardRecord(s32 a, s32 b) {
 
     p = &D_801A7AD8[idx];
     p->flags = DUEL_CARD_FLAG_OCCUPIED;
+#ifdef MEMORIES_PC
+    previous_id = p->card_id;
+#endif
 
     if (a >= DUEL_CARD_SIDE_RECORD_COUNT && b < DECK_SIZE) {
         b += DECK_SIZE;
@@ -175,6 +184,12 @@ u8 *Duel_SetupCardRecord(s32 a, s32 b) {
         tb + n + DUEL_CARD_STAGING_REPLAY_BASE_OFFSET);
     v = *(u16 *)&g->record.id;
     p->card_id = v;
+#ifdef MEMORIES_PC
+    /* A slot now holding another card does not keep a summon's origin; the
+     * same id (a screen rebuilding a field card) keeps it, as it keeps
+     * stat_modifier above. */
+    if (previous_id != v) p->frame_origin = CARD_ORIGIN_NONE;
+#endif
     p->attack =
         (gDuel_adwCardStats[(s16)v - 1] & CARD_STAT_VALUE_MASK) *
         CARD_STAT_SCALE;
@@ -298,6 +313,15 @@ void func_80024D34(s32 a, s32 b)
     );
     obj = func_80024C1C(*(s16 *)replay->record.data, D_800908A0[idx].x,
                         D_800908A0[idx].y);
+#ifdef MEMORIES_PC
+    /* The card's summon origin on the field: a fusion result purple, a ritual
+     * result blue, a direct play its type's color (cards.h). */
+    {
+        DuelCardRecord *record = (DuelCardRecord *)slot;
+        int color = Cards_FrameColorForOrigin(record->card_id, record->frame_origin);
+        if (color >= 0) obj->icon_variant = (u8)color;
+    }
+#endif
     *(DuelCardDisplayObject *G32 *)slot = obj;
     obj->card_index = idx;
 }

@@ -15,6 +15,12 @@ DuelCardDisplayObject *func_80024C1C(s32 id, s32 x, s32 y) {
     assert(id == 123 && x == -40 && y == 82); calls++;
     return (DuelCardDisplayObject *)(uintptr_t)0x801b1000;
 }
+/* The field card's summon origin color (cards.h): this fixture is about the
+ * record's storage, so no card table is linked. */
+int Cards_FrameColorForOrigin(int id, int origin) {
+    (void)id; (void)origin;
+    return -1;
+}
 extern void func_80024D34(s32, s32);
 int main(void) {
     MemoriesMemory *m = calloc(1, sizeof(*m)); assert(m && !GuestRuntime_Bind(m));

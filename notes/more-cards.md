@@ -207,6 +207,12 @@ colors a card by its type:
 The Forbidden Memories HD mod's frames cover purple and orange too
 (`tools/pc/hd_assets_pack.py` recolors the monster frame into them).
 
+A mod that only wants to color retail cards, without replacing anything else
+about them, uses the manifest-level `card_frames` table instead of one
+`{"replace": ...}` entry per card: it cannot clobber another mod's name, text,
+art, stats or rules, and a later color table wins per card ([Card
+frames](modding.md#card-frames-a-cards-color-by-what-it-is)).
+
 ### Named frame styles
 
 `"frame_style"` picks a named style from an applied `card_layout` mod's

@@ -208,7 +208,10 @@ int main(int argc, char **argv)
      * only an ATK. */
     make_dir("mods/cardorder-a");
     write_text("mods/cardorder-a/mod.json",
-               "{\"id\":\"cardorder-a\",\"cards\":["
+               "{\"id\":\"cardorder-a\","
+               "\"settings\":[{\"key\":\"dynamic_origins\",\"label\":\"Dynamic field borders\","
+               "\"type\":\"bool\",\"default\":1}],"
+               "\"card_frames\":{\"green\":[11,12],\"purple\":[2]},\"cards\":["
                "{\"replace\":1,\"name\":\"Alpha\",\"attack\":1100},"
                "{\"copy\":2,\"id\":\"twin\",\"name\":\"Alpha twin\"},"
                "{\"replace\":4,\"name\":\"Alpha baby\"},"
@@ -224,10 +227,14 @@ int main(int argc, char **argv)
                "{\"with\":7,\"result\":11}]}]}");
     make_dir("mods/cardorder-b");
     write_text("mods/cardorder-b/mod.json",
-               "{\"id\":\"cardorder-b\",\"cards\":["
+               "{\"id\":\"cardorder-b\","
+               "\"settings\":[{\"key\":\"dynamic_origins\",\"label\":\"Dynamic field borders\","
+               "\"type\":\"bool\",\"default\":1}],"
+               "\"card_frames\":{\"purple\":[2,12],\"blue\":[13,14]},\"cards\":["
                "{\"copy\":1,\"id\":\"of-one\",\"name\":\"Beta copy\"},"
                "{\"replace\":1,\"name\":\"Beta\",\"attack\":2200},"
-               "{\"replace\":4,\"attack\":500}]}");
+               "{\"replace\":4,\"attack\":500},"
+               "{\"replace\":14,\"frame\":\"Gold\"}]}");
     if (gone) {
         make_dir("mods/cardorder-c");
         write_text("mods/cardorder-c/mod.json", "{\"id\":\"cardorder-c\",\"enabled\":true,\"requires\":[\"cardorder-b\"]}");
@@ -302,6 +309,37 @@ int main(int argc, char **argv)
      * leaves them as a set them. b's ATK either way. */
     assert(attack(4) == 500);
     assert(b_first ? names[4] && plates[4] : !names[4] && !plates[4]);
+
+    /* "card_frames": identity colors read before the cards, so an entry's own
+     * frame still wins; a copy takes its base's. */
+    assert(Cards_FrameColor(2) == CARD_FRAME_PURPLE);       /* both mods agree */
+    /* 12 is a's green and b's purple: the later mod in load order wins. */
+    assert(Cards_FrameColor(12) == (b_first ? CARD_FRAME_MAGIC : CARD_FRAME_PURPLE));
+    assert(Cards_FrameColor(11) == CARD_FRAME_MAGIC);       /* a's green, untouched by b */
+    assert(Cards_FrameColor(13) == CARD_FRAME_RITUAL);      /* blue */
+    assert(Cards_FrameColor(14) == CARD_FRAME_MONSTER);     /* b's own "frame": Gold wins */
+    assert(Cards_FrameColor(Cards_FindIdentity("cardorder-a:twin:1")) == CARD_FRAME_PURPLE);
+
+    /* Dynamic field colors: a fusion result on the field is purple, a ritual
+     * one blue, a direct play its type's color; an explicit frame is left
+     * alone. */
+    assert(Cards_DynamicOrigins());
+    assert(Cards_FrameColorForOrigin(2, CARD_ORIGIN_FUSION) == CARD_FRAME_PURPLE);
+    assert(Cards_FrameColorForOrigin(2, CARD_ORIGIN_RITUAL) == CARD_FRAME_RITUAL);
+    assert(Cards_FrameColorForOrigin(2, CARD_ORIGIN_NONE) == CARD_FRAME_MONSTER);
+    assert(Cards_FrameColorForOrigin(11, CARD_ORIGIN_NONE) == -1);
+    assert(Cards_FrameColorForOrigin(14, CARD_ORIGIN_NONE) == -1);
+    assert(Cards_FrameColorForOrigin(Cards_FindIdentity("cardorder-a:twin:1"), CARD_ORIGIN_NONE) ==
+           CARD_FRAME_MONSTER);
+    /* The setting off: the static color stands, the field color is not
+     * touched. */
+    assert(!setenv("MEMORIES_MOD_CARDORDER_B_DYNAMIC_ORIGINS", "0", 1));
+    assert(!setenv("MEMORIES_MOD_CARDORDER_A_DYNAMIC_ORIGINS", "0", 1));
+    assert(!Cards_DynamicOrigins());
+    assert(Cards_FrameColorForOrigin(2, CARD_ORIGIN_FUSION) == -1);
+    assert(!unsetenv("MEMORIES_MOD_CARDORDER_B_DYNAMIC_ORIGINS"));
+    assert(!unsetenv("MEMORIES_MOD_CARDORDER_A_DYNAMIC_ORIGINS"));
+    assert(Cards_DynamicOrigins());
 
     printf("cards order (%s): ok\n", argv[1]);
     return 0;

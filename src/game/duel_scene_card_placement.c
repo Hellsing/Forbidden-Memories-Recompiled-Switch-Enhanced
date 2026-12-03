@@ -376,6 +376,11 @@ request_combination:
                                 ((DuelDeckCardRecord *)card->data)->deck_index
                             );
                             DuelCard_RemoveFromField(card);
+#ifdef MEMORIES_PC
+                            /* The slot holds the fusion's result now: its
+                               field object is built below and keeps this. */
+                            card->frame_origin = CARD_ORIGIN_FUSION;
+#endif
                         }
                         value = Duel_CalcCardStats(card);
                         object = (DisplayObject *)func_800291E0(0, value & 0xFFFF, value >> 16);

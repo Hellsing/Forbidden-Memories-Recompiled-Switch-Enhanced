@@ -177,6 +177,14 @@ code mod's folder. Objects are cached in `tmp/pc/switch/mods/`.
 Hooks need nothing more: the translated game's hooks are typed wrappers
 (`ARM64_HOOKS`, `src/pc/mods/hooks.c`), not patched code.
 
+Data mods need no code at all and load from the SD card exactly as on the PC
+builds: `mods/card-borders` is the current example, a manifest-only
+`card_frames` table plus its `dynamic_origins` setting. The behavior that
+colors a fusion- or ritual-summoned monster on the board is part of the
+`.nro` (the card record's port-only origin byte and the two builders in
+`src/game/`); the mod only supplies the ids and turns the setting on. Nothing
+on the SD card is executable.
+
 ### Memory
 
 Horizon places a process's stacks, the loader and thread-local pages below

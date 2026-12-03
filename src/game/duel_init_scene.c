@@ -5,6 +5,7 @@
 #ifdef MEMORIES_PC
 #include "pc/free_duel/duelists.h"
 #include "pc/cards/duel_ui.h"
+#include "pc/cards/cards.h"
 #endif
 #include "duel_scene_state.h"
 #include "duel_shuffle_both_decks.h"
@@ -266,6 +267,17 @@ u8 *func_80017F04(DuelCardRecord *arg0, s32 arg1, s32 arg2)
     p->field_67 = 0;
     p->field_68 = (tbl[k] >> CARD_STAT_TYPE_SHIFT) & CARD_STAT_TYPE_MASK;
     p->field_69 = 0;
+#ifdef MEMORIES_PC
+    /* A mod's frame color, as func_80024C1C gives a field card: this builder
+     * serves the fusion result and other cards that skip it. */
+    if (Cards_FrameColor(arg0->card_id) >= 0) {
+        p->icon_variant = (u16)Cards_FrameColor(arg0->card_id);
+    }
+    {
+        int color = Cards_FrameColorForOrigin(arg0->card_id, arg0->frame_origin);
+        if (color >= 0) p->icon_variant = (u16)color;
+    }
+#endif
     p->card_index =
         ((u32)arg0 - (u32)D_801A7AD8) / DUEL_CARD_RECORD_SIZE;
     p->field_6B = ((u8 *)arg0->data)[2];

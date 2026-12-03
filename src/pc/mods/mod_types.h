@@ -1,6 +1,11 @@
 #ifndef MEMORIES_MOD_TYPES_H
 #define MEMORIES_MOD_TYPES_H
-#define MEMORIES_MOD_API 30
+#define MEMORIES_MOD_API 31
+/* API 31: "card_frames", a data-only table of retail card ids by frame color
+ * (gold, green, pink, blue, purple, orange or "type"), read before every
+ * "cards" entry so a card's own "frame" still wins. The mod's
+ * "dynamic_origins" setting lets a fusion- or ritual-summoned monster take
+ * its summon's color on the field while its card view keeps the table's. */
 /* API 15: card_types names the existing type ids and declares monster ids
  * 24-255, with optional per-custom-type icons. It has no host entry: cards
  * and gameplay tables resolve its names. */

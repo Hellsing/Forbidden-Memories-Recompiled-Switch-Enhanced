@@ -136,6 +136,18 @@ const char *Cards_FrameStyle(int id);
  * view, the duel's hand and field cards and the Library's grid draw it
  * through that color's palette row. */
 int Cards_FrameColor(int id);
+/* Where a field card came from: a fusion or a ritual summon, or neither
+ * (played from the hand, set, or rebuilt from the field). A mod's
+ * "card_frames" table colors a card by what it is; with its "dynamic_origins"
+ * setting on, a monster on the field shows purple only when it was
+ * fusion-summoned and blue only when it was ritual-summoned, and its type's
+ * color otherwise. The origin travels in a port-only byte of DuelCardRecord
+ * (duel_card.h), so a screen rebuilding the card keeps it. */
+enum { CARD_ORIGIN_NONE, CARD_ORIGIN_FUSION, CARD_ORIGIN_RITUAL };
+int Cards_FrameColorForOrigin(int id, int origin);
+/* Whether the mod whose "card_frames" was read last turned
+ * "dynamic_origins" on. */
+int Cards_DynamicOrigins(void);
 int Cards_Fusion(int a, int b, int *result);
 
 /* A card a manifest names: its id, a stable identity ("mod:entry:n"), or a

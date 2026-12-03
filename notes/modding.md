@@ -112,6 +112,7 @@ editors write, is fine):
 | `assets` | images the mod replaces by name: an entry each, or the name of a directory holding them, below |
 | `textures` | a directory inside the mod holding a texture pack, below |
 | `cards` | cards the mod adds after the disc's 722, and changes to the disc's own cards, below |
+| `card_frames` | the frame color of retail cards, without replacing anything else about them, [below](#card-frames-a-cards-color-by-what-it-is) |
 | `audio` | songs, XA clips and sound effects the mod replaces with WAV or Ogg files, below |
 | `fusions`, `equips`, `rituals`, `drops`, `decks` | changes to the duel's rule tables, below |
 | `chest_overflow` | how many copies of a card the chest keeps, and the starchips each one past that is worth, below |
@@ -181,6 +182,7 @@ checked as well, when it starts.
 | 25 | the release after v0.3.0 | a frame style's `atk_label` or `dfd_label` picture on a style that keeps retail's frame (no `image`, or `"full_bleed": false`): it replaces retail's own "ATK"/"DFD" caption; a `digits` strip on such a style, in place of retail's digits ([Frame styles](#frame-styles-and-the-rules-that-pick-them)) |
 | 26 | the release after v0.3.0 | a card's `variant_permille` and `variant_label`: alternate versions of a retail card ([Variants](more-cards.md#variants-alternate-versions-of-a-card)) |
 | 27 | the release after v0.3.0 | a frame style's `stars` picture, `game_frame` and `parts_over_art`, a `color` on the ATK/DFD labels and digit strips, and a card's `art_transparent` (card_layout, [Frame styles](#frame-styles-and-the-rules-that-pick-them)); a `card_layout` of `frame_styles` alone, which no longer replaces another mod's layout ([Layouts of several mods](#layouts-of-several-mods)) |
+| 31 | the release after v0.3.0 | `card_frames`: a card's frame color by id, and the field's dynamic summon colors ([Card frames](#card-frames-a-cards-color-by-what-it-is)) |
 
 The FM Editor writes `min_api` on save as the lowest one of these that has
 everything the mod uses, never lowering one written higher, and its Mod
@@ -2031,6 +2033,49 @@ whole box. The manifest key itself is checked by
 `tests/pc/card_layout_test.c`; the pictures' lifetime by
 `tests/pc/card_layout_art_test.c`.
 
+## Card frames: a card's color by what it is
+
+`card_frames` colors the small cards by card id without replacing anything
+else about them: the six palette rows the card view, the duel's hand and field
+and the Library's grid draw through (`cards.h` `CARD_FRAME_*`). It is the
+compatible way to say "these fusion monsters are purple": a `cards` entry that
+sets only `frame` would also take over the card's name, text, art, stats and
+rules whenever it is the last entry for that card.
+
+```json
+"card_frames": {
+    "purple": [2, 9, 10],
+    "blue": [360, 364],
+    "green": [665, 666]
+}
+```
+
+- The keys are the colors (`gold`, `green`, `pink`, `blue`, `purple`,
+  `orange`) or `type`, which puts the card back on its own type's color.
+- Read **before** every `cards` entry, in load order, so a card's own
+  `"frame"` still wins and a later mod's table wins per card.
+- It names retail card ids (1-722). A mod's added cards are copies and take
+  their base's table color unless their entry names its own `frame`.
+- It never sets a name, text, art, stat or rule, so two mods can disagree
+  about a color without either losing its own work.
+- `min_api` 31.
+
+The mod that provides the table also decides the field colors. With its
+setting `dynamic_origins` on, a monster on the board is purple when it was
+Fusion Summoned and blue when it was Ritual Summoned; the same card played
+from the hand shows its type's color (`gold`, or `orange` for an effect
+monster). The card view, the hand and the Library always show the table's
+identity color. The setting belongs to the mod: a `card_frames` mod without it
+leaves the field alone. With a `card_layout` anime frame on, the style's own
+color wins in the card view and the hand, as every style does; the field
+colors still apply.
+
+`mods/card-borders` is the shipped table: the 122 monsters among the game's
+204 fusion results purple, the eleven ritual monsters blue and the 24 Ritual
+Spell cards green. `tools/pc/card_border_frames.py` regenerates it, and
+`tools/agent/tests/test_card_border_frames.py` keeps it in step with the
+catalog research.
+
 ## The duel's pictures
 
 A mod may move, size, color, hide or replace the duel's pictures with a
@@ -3202,6 +3247,7 @@ the reason beside any that failed to load.
 | `mods/ai-hard-mode` | optional stronger opponent decisions |
 | `mods/yamyi-mods` | return-to-title confirmation and Library drop odds, with independent switches |
 | `mods/drop-missing-cards` | off by default: gives the 82 cards no duelist drops a duelist to win them from, as the old static recomp's option did; a data-only `drops` table |
+| `mods/card-borders` | TCG frame colors for fusion monsters (purple), ritual monsters (blue) and Ritual Spell cards (green); a data-only `card_frames` table, with a `dynamic_origins` setting that colors a monster on the board by how it was summoned ([Card frames](#card-frames-a-cards-color-by-what-it-is)) |
 
 The first two were part of the executable until they became mods; they are the worked
 examples of a code mod that reaches deep into the game. 3D Monsters' knobs

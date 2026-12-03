@@ -39,6 +39,7 @@
 #include "file_transfer.h"
 #include "duel_ritual_effect.h"
 #ifdef MEMORIES_PC
+#include "pc/cards/cards.h"
 #include "pc/cards/stars.h"
 #endif
 #include "duel_effect_resource_setup.h"
@@ -231,6 +232,11 @@ void DuelEffect_ApplyRitual(void)
             data = *(u8 *G32 *)&card->data;
             D_8009B210 = state | 0x80;
             card->card_id = ritual;
+#ifdef MEMORIES_PC
+            /* The ritual's result: func_80024D34 below builds its field
+               object and colors it blue (cards.h). */
+            card->frame_origin = CARD_ORIGIN_RITUAL;
+#endif
             value = data[3];
             y = rects[21];
             rects[4] = rects[20] + 56;
