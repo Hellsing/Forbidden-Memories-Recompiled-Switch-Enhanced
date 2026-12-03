@@ -4,28 +4,21 @@
  * the hand or the spell and trap row, and face-down monsters included
  * (notes/duel-card-record.md, "Which row the two object collectors read"). */
 #include "../../src/pc/cards/stars.c"
-#if defined(__GNUC__) && !defined(__clang__)
-/* game/duel_card.h's offset asserts cast a pointer to an integer, which GCC
- * does not take as a constant expression and calls variably modified at file
- * scope; clang folds them. The struct-size and offset asserts still run. */
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wvariably-modified"
-#endif
-#include "../../src/pc/cards/stars_duel.c"
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic pop
-#endif
+#include "game/duel_card_layout.h"
 #include <assert.h>
 #include <stdarg.h>
 #include <string.h>
 
 int gCard_nCount = 8;
 int gDuel_adwCardStats[8];
-DuelCardRecord D_801A7AD8[DUEL_CARD_RECORD_COUNT];
 unsigned char D_8009B1D5;
 static int notes;
 static char last_note[512];
 static int language;
+
+/* tests/pc/stars_duel_unit.c, where DuelCardRecord is the real type. */
+void StarsTest_SetCard(int record, int card_id, int flags);
+void StarsTest_ClearField(void);
 
 void Mods_Note(const char *id, const char *format, ...)
 {
@@ -61,14 +54,12 @@ static void card(int id, int type, int first, int second)
 /* An occupied card record, with the flags a field card carries. */
 static void occupy(int record, int id, int flags)
 {
-    memset(&D_801A7AD8[record], 0, sizeof(D_801A7AD8[record]));
-    D_801A7AD8[record].card_id = (s16)id;
-    D_801A7AD8[record].flags = (u16)(flags | DUEL_CARD_FLAG_OCCUPIED);
+    StarsTest_SetCard(record, id, flags);
 }
 
 static void clear_field(void)
 {
-    memset(D_801A7AD8, 0, sizeof(D_801A7AD8));
+    StarsTest_ClearField();
 }
 
 static void best_choice(void)

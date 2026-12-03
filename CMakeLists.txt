@@ -702,7 +702,7 @@ if(BUILD_TESTING)
     # The guardian star helper's field reading (stars_duel.c): the opponent's
     # monster row, not the hand or the spell row, and the net score a summon's
     # "best" choice and the helper's colour share (notes/duel-card-record.md).
-    add_executable(memories_stars_duel_test tests/pc/stars_duel_test.c src/pc/mods/json.c)
+    add_executable(memories_stars_duel_test tests/pc/stars_duel_test.c tests/pc/stars_duel_unit.c src/pc/mods/json.c)
     target_include_directories(memories_stars_duel_test PRIVATE src)
     target_compile_definitions(memories_stars_duel_test PRIVATE MEMORIES_PC)
     if(NOT WIN32)
@@ -714,6 +714,14 @@ if(BUILD_TESTING)
         target_compile_options(memories_stars_duel_test PRIVATE -mno-ms-bitfields)
     endif()
     if(NOT MSVC)
+        # stars_duel_unit.c includes game/duel_card.h, whose offset asserts
+        # GCC calls variably modified at file scope; the game units silence
+        # that with -w -fpermissive (tools/pc/build_game32.py). The test
+        # source keeps the warnings.
+        set_source_files_properties(tests/pc/stars_duel_unit.c PROPERTIES COMPILE_OPTIONS "-w")
+        if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+            set_source_files_properties(tests/pc/stars_duel_unit.c PROPERTIES COMPILE_OPTIONS "-w;-fpermissive")
+        endif()
         target_compile_options(memories_stars_duel_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
     add_test(NAME pc_stars_duel COMMAND memories_stars_duel_test)
