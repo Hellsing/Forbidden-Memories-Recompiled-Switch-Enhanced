@@ -110,7 +110,11 @@ static void send_stopped(void)
 static void send_landed(void)
 {
     unsigned frame = 0, vblank = 0;
-    Recorder_SeekLanded(&frame, &vblank);
+    char why[300];
+    if (Recorder_SeekLanded(&frame, &vblank, why, sizeof(why)) < 0) {
+        send_error(why);
+        return;
+    }
     snprintf(reply, sizeof(reply), "ok frame %u vblank %u", frame, vblank);
     send_line(reply);
 }
@@ -438,7 +442,7 @@ static void load_memory(unsigned slot)
 static int handle(char *text)
 {
     ControlCommand command;
-    char error[160];
+    char error[400]; /* a seek's refusal names what stopped the play, or why the load was refused (state.c) */
     /* A poke or a jump changes what the game does next, and the pads alone
      * would not bring it back: a recording keeps the line (recorder.h). The
      * parser cuts the line up, so it is copied first. */
@@ -864,6 +868,12 @@ static void serve_paused(void)
             return;
         }
         attach();
+    }
+    /* A seek asked paused and cut short by a host action (Recorder_HostAction: the cut puts the rate back to 0 at once,
+     * in the VSync's frame hook, so the game waits here before its Control_Point): the client is told now. */
+    if (seeking && !Recorder_SeekRunning()) {
+        seeking = 0;
+        send_landed();
     }
     while (!line_held) {
         size_t room;

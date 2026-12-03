@@ -554,6 +554,17 @@ def refused_while_packing(game: yfm_control.Game, file: Path | str) -> None:
     raise AssertionError(f"a recording to {file} started while its pack ran")
 
 
+def log_until(path: Path, wanted, timeout: float = 20.0) -> str:
+    """The game's log once `wanted(text)` holds. On Windows the game's output reaches the file through the crash
+    monitor's relay, a little after the channel's reply, and later still with another game running beside it."""
+    deadline = time.monotonic() + timeout
+    while True:
+        text = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+        if wanted(text) or time.monotonic() > deadline:
+            return text
+        time.sleep(0.05)
+
+
 def whole_replay(file: Path) -> list[str]:
     """The .yfmreplay is a whole zip with its recording ended, and nothing of the pack is left beside it."""
     assert file.is_file(), f"{file} was not made"
@@ -798,7 +809,7 @@ def replay_stop_gives_the_settings_back(work: Path, file: Path) -> None:
                             settings={"mod.3d-monsters": 0, "mod.hand-camera": 0})
     try:
         game.step(300)
-        log = (work / "stopped" / "game.log").read_text(encoding="utf-8", errors="replace")
+        log = log_until(work / "stopped" / "game.log", lambda text: "16 game settings follow the recording" in text)
         assert "16 game settings follow the recording" in log and "player's own game settings are back" not in log, log[-400:]
         try:
             game.command(f"load {work / 'no-such.state'}")
@@ -806,8 +817,10 @@ def replay_stop_gives_the_settings_back(work: Path, file: Path) -> None:
         except yfm_control.ControlError:
             pass
         game.step(5)
-        log = (work / "stopped" / "game.log").read_text(encoding="utf-8", errors="replace")
-        assert re.search(r"the replay is over: the player's own game settings are back \(16\)", log), log[-600:]
+        settings_back = re.compile(r"the replay is over: the player's own game settings are back \(16\)")
+        log = log_until(work / "stopped" / "game.log", lambda text: settings_back.search(text) is not None
+                        and ("Load state" in text or "ended the replay" in text))
+        assert settings_back.search(log), log[-600:]
         assert "Load state" in log or "ended the replay" in log
         game.quit()
     finally:

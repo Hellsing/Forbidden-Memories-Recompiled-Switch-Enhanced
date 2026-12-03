@@ -16,8 +16,8 @@ The checkpoints:
        a summon and an attack of the player's, about 20,000 frames): the serializer holds the SPU and tells the mod its
        SAVE event at every checkpoint, which is what the control is for, and the mod is on for the whole play, with
        checkpoints taken in the duel.
-     The same file with no variable takes them at the default interval (600 VBlanks where the seek's gate ran: Windows, Linux
-     x64; none elsewhere), and with EVERY=0 takes none; both end as recorded too. A play from here keeps its start state as
+     The same file with no variable takes them at the default interval (600 VBlanks where the seek's gate ran: the Windows
+     game, i686 and x64, and the Linux game, i686; none elsewhere), and with EVERY=0 takes none; both end as recorded too. A play from here keeps its start state as
      the first checkpoint (VBlank 0).
   2. What a checkpoint does and does not wait for: from boot the first is taken after the logos and the movie (mode byte
      not 0), they are VBlanks apart as asked, and never in the opening movie.
@@ -475,6 +475,40 @@ def seek_while_paused(work: Path, file: Path) -> None:
         seeker.close()
 
 
+def a_host_action_cuts_a_seek_short(work: Path, file: Path) -> None:
+    """A host action in the window while a seek runs (F7's load, a menu row, the mods window; here
+    MEMORIES_REPLAY_HOLD_AT's host-action, as a click in the menu between two frames) ends the play and the jump with it:
+    the client is answered that it was cut short, the clock back at its rate, and the channel serves the game on (before,
+    the jump never landed: the client waited for ever and the game ran uncapped and mute). Asked paused, the cut pauses
+    the game again at once, before its Control_Point: the answer comes from the paused game's channel."""
+    for paused in (False, True):
+        env = {"MEMORIES_REPLAY_HOLD_AT": "1700:host-action"}
+        if paused:
+            env["MEMORIES_CRASH_TEST"] = "pause@1000"
+        seeker = Seeker(work, "seek-cut-paused" if paused else "seek-cut", file, env)
+        try:
+            seeker.to_frame(1200)
+            if paused:
+                assert "crash test: pause now" in seeker.log_until(lambda text: "crash test: pause now" in text), \
+                    "the pause never came"
+            try:
+                seeker.game.seek(2700)
+                raise AssertionError("a seek ran through a host action to its target")
+            except yfm_control.ControlError as cut:
+                said = str(cut)
+            assert "was cut short at frame" in said and "A test's host action (MEMORIES_REPLAY_HOLD_AT) ended the replay" in said, said
+            log = seeker.log_until(lambda text: "seek to frame 2700 cut short" in text)
+            assert "seek to frame 2700 cut short" in log, log[-600:]
+            info = seeker.game.info()
+            assert info["replay"] == "none", info
+            before = info["frame"]
+            seeker.game.step(30)   # a client steps the game whatever the rate
+            assert seeker.game.info()["frame"] >= before + 25, "the game did not go on after the cut"
+            print(f"replay_seek_test: a host action during a seek{' asked paused' if paused else ''} cuts it short: {said[:200]}")
+        finally:
+            seeker.close()
+
+
 def refusals(work: Path, file: Path) -> None:
     """Build step 2's refusals that need a game of their own: nothing playing, a play that is also recorded, checkpoints off."""
     cases = [("no play", {"MEMORIES_PLAY": ""}, "no player's replay is playing"),
@@ -666,9 +700,8 @@ def checkpoints_wait_out_the_movie(work: Path) -> None:
                 assert "state point" in str(refused), refused
                 game.step(1)
         else:
-            print("replay_seek_test: the movie: no recording could start inside the opening movie (not at a state point at "
-                  "any of 40 points): not checked")
-            return
+            raise AssertionError("the movie: no recording could start inside the opening movie (not at a state point at any "
+                                 "of 40 points)")
         started = game.info()["frame"]
         game.step(900)
         game.command("record stop")
@@ -678,15 +711,15 @@ def checkpoints_wait_out_the_movie(work: Path) -> None:
     text = player.run_game(player.environment(work / "movie-1-user", player.settings_for(), MEMORIES_PLAY=str(file),
                                               MEMORIES_REPLAY_CHECKPOINT_EVERY="1", MEMORIES_TRACE="state"), work / "movie-1.log")
     result = Play(text, 1)
-    if result.done != "all as recorded":
-        # A start state taken in the movie need not resume pixel for pixel (agent-control.md): then this file says nothing.
-        print(f"replay_seek_test: the movie: the play of a recording started in the movie (frame {started}) is not as recorded "
-              f"({result.done}): the exclusion is not checked")
-        return
+    assert result.done == "all as recorded", (f"the movie: the play of a recording started in the movie (frame {started}) is "
+                                              f"not as recorded ({result.done})")
     after = [frame for _, vblank, frame, _ in result.points if vblank > 0]
     assert after, result.points[:3]
     gap = after[0]
-    assert started < 600 and gap >= 20, f"recorded from frame {started}: the first checkpoint after the start state is at frame {gap}"
+    # The movie plays to about frame 600 of the process (frame 619 measured on the Windows and Linux i686 games): a checkpoint well
+    # before that is one taken inside it.
+    assert started < 600 and started + gap >= 560, (f"recorded from frame {started}: the first checkpoint after the start "
+                                                    f"state is at frame {gap} of the play, {started + gap} of the process")
     assert all(b - a <= 10 for a, b in zip(after, after[1:])), f"points after the movie were skipped: {after[:12]}"
     print(f"replay_seek_test: a play from here started in the opening movie (frame {started}): no checkpoint until frame {gap} "
           f"of the play, then at every point; as recorded")
@@ -708,6 +741,7 @@ def main() -> int:
         # The seek: cases 2 and 3, paused, the refusals.
         measured = seek_back_and_forward(work, boot)
         seek_while_paused(work, boot)
+        a_host_action_cuts_a_seek_short(work, boot)
         refusals(work, boot)
         back_before_a_part(work, boot)
         checkpoints_wait_out_the_movie(work)

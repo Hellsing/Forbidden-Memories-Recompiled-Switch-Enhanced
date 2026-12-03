@@ -797,12 +797,16 @@ numbering, the `H` lines'. The reply is `ok frame F vblank V` where it landed, i
    check file put back at its byte offset (it is read in binary) and opened again if the end had closed it. A jump back before
    a part clears it and checks again; the out-of-step notice is told at most once a process. The start state as source puts the
    recorder back to before the play's first point, which begins the counts again where they began. A load that is refused
-   puts every static back as it was and says why.
+   puts every static back as it was and says why; the sound queued before it is gone all the same (the run's drop comes
+   before the load, which does not return), a short fade out and in where the game did not move.
 4. **The run** to the target: the clock uncapped (rate -1), presenting at most at the display's refresh (the existing frame cap),
    the audio device given none of the frames the game mixes (`Platform_SetFastForward`: what it had queued is dropped,
    `AudioFifo_Drop`, and it fades out on its dry queue), checkpoints taken on the way, the out-of-step check on. The control
    channel reads nothing until it lands, as during a `step`: a second `seek` cannot come while one runs, so there is no target
-   to move (D6's coalescing waits for S3's keys).
+   to move (D6's coalescing waits for S3's keys). A host action in the window meanwhile (F7's load, a menu row that ends
+   replays, the mods window; a game setting the replay lays over does not) ends the play, and the jump with it where it is (`Recorder_HostAction`): the rate back, the
+   device fed again, and the channel answered that the jump was cut short. A pause or turbo pressed in the window during the
+   run is not kept: the landing puts back the rate the jump was asked at.
 5. **The landing**, at the end of the first point at or after the target (after its check, its lines and its checkpoint) or at the
    end: the viewer's rate back (paused when it was asked paused: it lands paused), the device fed again (it primes and fades in),
    the pacer's grid from now (as after a pause). On x86 a load already restarted a replacement song (state.c's apply,

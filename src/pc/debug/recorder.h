@@ -119,8 +119,9 @@ int Recorder_ReplayState(unsigned *frame);
  * recorder's statics set before the load, and lands at a later point. Main thread. */
 int Recorder_Seek(unsigned frame, char *why, size_t why_size);
 /* A seek that ran (Recorder_Seek gave 1, or loaded): 1 once it has landed, with where in the replay's numbering (the
- * H lines' frame and VBlank); 0 while it runs. Each landing is said once. */
-int Recorder_SeekLanded(unsigned *frame, unsigned *vblank);
+ * H lines' frame and VBlank); -1 when a host action ended the play while it ran, with where it stopped and why; 0
+ * while it runs. Each landing is said once. */
+int Recorder_SeekLanded(unsigned *frame, unsigned *vblank, char *why, size_t why_size);
 /* A seek runs to its target: the control channel reads nothing meanwhile, as during a step. */
 int Recorder_SeekRunning(void);
 /* A control client's poke or jump, done at the point Recorder_Point just

@@ -697,6 +697,21 @@ static int drop_check(void)
             return 1;
         }
     }
+    /* 13 hours of sound later (the counts 2^31 frames past the drop, which no pop moves): no drop is read again. */
+    AudioFifo_Reset(&fifo);
+    AudioFifo_Push(&fifo, frames, 100);
+    AudioFifo_Drop(&fifo);
+    take = AudioFifo_Pop(&fifo, out, 256);   /* read past it */
+    fifo.head = fifo.tail = 100u + 0x80000100u;
+    for (i = 0; i < 3000; i++) frames[i * 2] = frames[i * 2 + 1] = a;
+    AudioFifo_Push(&fifo, frames, 3000);
+    skipped_before = AudioFifo_Skipped(&fifo);
+    take = AudioFifo_Pop(&fifo, out, 256);
+    if (take != 256 || AudioFifo_Skipped(&fifo) != skipped_before || AudioFifo_Queued(&fifo) != 3000 - 256) {
+        fprintf(stderr, "audio_fifo_test: drop: an old drop was taken again 2^31 frames on (%u taken, %u skipped)\n", (unsigned)take,
+                AudioFifo_Skipped(&fifo) - skipped_before);
+        return 1;
+    }
     printf("audio_fifo_test: a drop skips what was queued, fades out, and plays what comes after\n");
     return 0;
 }

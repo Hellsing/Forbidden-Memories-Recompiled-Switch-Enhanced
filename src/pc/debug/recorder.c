@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
+#include <limits.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -1086,10 +1087,12 @@ static int set_at_count;
 static unsigned save_at[4];
 static int save_at_count, save_at_next;
 
-/* MEMORIES_REPLAY_HOLD_AT=<frame>:<key>=<value>|record-stop[,...] (tests, up to four): from the first presented frame
- * that is that one, Recorder_Frame (libetc.c, ahead of the wait for the VBlank, where the menu is served and the frame
- * hook of MEMORIES_DECKS_AT runs) sets the setting through Settings_Set, or stops the recording, as a click or a key
- * between two safe points would: what a recording holds waits for the VBlanks and for Recorder_Point. */
+/* MEMORIES_REPLAY_HOLD_AT=<frame>:<key>=<value>|record-stop|host-action[,...] (tests, up to four): from the first
+ * presented frame that is that one, Recorder_Frame (libetc.c, ahead of the wait for the VBlank, where the menu is served
+ * and the frame hook of MEMORIES_DECKS_AT runs) sets the setting through Settings_Set, stops the recording, or does what
+ * a host action does to a replay (Recorder_HostAction: F7's load, a menu row that ends replays, the mods window, which a
+ * headless game has no window for), as a click or a key between two safe points would: what a recording holds waits for
+ * the VBlanks and for Recorder_Point. */
 #define HOLD_AT_MAX 4
 static struct { unsigned frame; int id, value, stop, done; } hold_at[HOLD_AT_MAX];
 static int hold_at_count;
@@ -1100,7 +1103,10 @@ void Recorder_Frame(unsigned frame)
     for (i = 0; i < hold_at_count; i++) {
         if (hold_at[i].done || frame < hold_at[i].frame) continue;
         hold_at[i].done = 1;
-        if (hold_at[i].stop) {
+        if (hold_at[i].stop == 2) {
+            fprintf(stderr, "memories-pc: replay: a host action at frame %u (MEMORIES_REPLAY_HOLD_AT)\n", frame);
+            Recorder_HostAction("A test's host action (MEMORIES_REPLAY_HOLD_AT)");
+        } else if (hold_at[i].stop) {
             fprintf(stderr, "memories-pc: replay: the recording is stopped at frame %u (MEMORIES_REPLAY_HOLD_AT)\n", frame);
             Recorder_Stop();
         } else if (hold_at[i].id >= 0) {
@@ -1136,6 +1142,8 @@ static void set_at_parse(void)
         unsigned frame;
         if (sscanf(text, "%u:record-stop%n", &frame, &length) == 1 && length) {
             hold_at[hold_at_count].stop = 1;
+        } else if (sscanf(text, "%u:host-action%n", &frame, &length) == 1 && length) {
+            hold_at[hold_at_count].stop = 2;
         } else if (sscanf(text, "%u:%63[^=]=%d%n", &frame, key, &value, &length) == 3) {
             hold_at[hold_at_count].id = Settings_IdForKey(key);
             hold_at[hold_at_count].value = value;
@@ -1795,7 +1803,8 @@ static void checkpoint_start(void)
  * before it), and on arm64 a block this unit mallocs is in every state. */
 static struct {
     int active;                     /* running to the target */
-    int landed;                     /* landed, not yet said to the channel (Recorder_SeekLanded) */
+    int landed;                     /* landed (1) or cut short (-1), not yet said to the channel (Recorder_SeekLanded) */
+    char cut_by[160];               /* what cut it short: a host action ended the play while it ran (seek_cut) */
     unsigned target, from_frame;    /* where it goes, and the frame of the point it was asked at */
     int rate;                       /* the clock rate it was asked at: it lands at it, paused when 0 */
     int loaded;                     /* it loaded seek_from */
@@ -1924,6 +1933,22 @@ static void seek_land(unsigned index, unsigned frame)
                 frame, index, ms_since(&seek.began), frame - seek.from_frame, seek.from_frame,
                 paused ? "; paused, as it was" : "", playing ? "" : "; the replay is at its end");
     }
+}
+
+/* A host action ended the play while a seek ran to its target (F7's load, a menu row that ends replays, the mods
+ * window): Recorder_Point returns before its landing test from now on, so the seek ends here, where the play
+ * stopped: the viewer's rate back, the device fed again, and the channel told it was cut short. */
+static void seek_cut(const char *what)
+{
+    seek.active = 0;
+    seek.landed = -1;
+    seek.landed_frame = point_frame;
+    seek.landed_index = point_index;
+    snprintf(seek.cut_by, sizeof(seek.cut_by), "%s", what);
+    Platform_SetClockRate(seek.rate);
+    Platform_SetFastForward(0);
+    fprintf(stderr, "memories-pc: replay: seek to frame %u cut short at frame %u VBlank %u: %s ended the replay\n", seek.target,
+            point_frame, point_index, what);
 }
 
 /* Load checkpoint `slot`: the recorder's statics are set to its record first (the load does not return), with the play
@@ -2354,6 +2379,7 @@ int Recorder_Seek(unsigned target, char *why, size_t why_size)
         return -1;
     }
     if (play_has_end && target > play_end_frame) target = play_end_frame;
+    if (target == UINT_MAX) target = UINT_MAX - 1u;   /* a file with no end line: `target + 1` below must not wrap to 0 */
     /* At the end the game is the viewer's and may have run on past the last point: nothing is "here", every target loads. */
     source = ReplaySeek_Source(target, playing ? point_frame : target + 1, point_index, &slot);
     if (source == REPLAY_SEEK_NONE) {
@@ -2388,13 +2414,18 @@ int Recorder_Seek(unsigned target, char *why, size_t why_size)
 
 int Recorder_SeekRunning(void) { return seek.active; }
 
-int Recorder_SeekLanded(unsigned *frame, unsigned *vblank)
+int Recorder_SeekLanded(unsigned *frame, unsigned *vblank, char *why, size_t why_size)
 {
-    if (!seek.landed) return 0;
+    const int landed = seek.landed;
+    if (!landed) return 0;
     seek.landed = 0;
     if (frame) *frame = seek.landed_frame;
     if (vblank) *vblank = seek.landed_index;
-    return 1;
+    if (landed < 0 && why && why_size) {
+        snprintf(why, why_size, "the jump to frame %u was cut short at frame %u: %s ended the replay", seek.target,
+                 seek.landed_frame, seek.cut_by);
+    }
+    return landed;
 }
 
 /* Recording from here: the virtual clock and the stepped mixer from this
@@ -2570,6 +2601,7 @@ int Recorder_BootRestart(char *why, size_t why_size)
 
 void Recorder_HostAction(const char *what)
 {
+    if (seek.active) seek_cut(what);
     if (recording && player_record) {
         char saved[sizeof(zip_path)];
         snprintf(saved, sizeof(saved), "%s", zip_path);

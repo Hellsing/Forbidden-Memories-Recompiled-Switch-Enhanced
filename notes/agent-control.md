@@ -351,8 +351,10 @@ build with the old combination; the eight smoke cases unchanged.
     checkpoints off; the play not begun; and, from boot, a target before the first checkpoint (the
     restart that reaches it is not in yet: the reason names the earliest frame a jump reaches). A seek
     while the clock is paused (rate 0) lands paused; from the end (`MEMORIES_REPLAY_END_PAUSE=1` holds the
-    end for a client, as a window's end is held) it plays again. `yfm_control.Game.seek(F)` gives
-    `{"frame", "vblank"}`.
+    end for a client, as a window's end is held) it plays again. A host action in the window while it
+    runs (F7's load, a menu row that ends replays, the mods window) ends the play and the jump
+    with it: the answer is `err the jump to frame F was cut short at frame G: ... ended the replay`, the
+    clock back at its rate. `yfm_control.Game.seek(F)` gives `{"frame", "vblank"}`.
   - `info`: `ok frame F vblank V mode M build B jumps J clock C replay R` (M the raw
     mode byte `D_8009B26C`, B the build id in hex, J the jumps taken so far,
     step 6, C `virtual` or `real`, the clock running, and R, last, `none`, `playing`
