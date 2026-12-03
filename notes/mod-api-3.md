@@ -177,6 +177,10 @@ mod order; keep that backup if the original set is uncertain.
 at most 1 MiB. Keep the allocation alive until shutdown; store values/indices,
 not pointers. Bump the version whenever the layout changes. A failed registration
 returns zero. Use SAVE/LOAD events for packing or rebuilding richer state.
+A jump in a replay is a state load: the mod gets its buffer back, `reset` and
+`LOAD/AFTER` as with F7, and a mod whose picture-changing state lives elsewhere
+makes the frames after a jump differ from the recording
+([replays.md](replays.md#jumping-in-a-replay)).
 
 Before changing game memory, loading checks the active mod identities, manifests,
 loaded code hashes, actual activation order, effective declared options and stored

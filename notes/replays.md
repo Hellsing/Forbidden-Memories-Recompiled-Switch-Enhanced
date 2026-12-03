@@ -697,9 +697,9 @@ on its own thread.
 
 Part 3 of #523 lets a player jump to another moment of a replay they are playing. The way is **checkpoints**: while a player's
 replay plays, the game keeps its own whole state in memory every few seconds of game time, and a jump loads the nearest one
-before the target and runs on to it. This section is the checkpoint part, which has landed with no jump yet (the knob is off by
-default, so a player sees no change). The jump itself, the files a jump must put back and its verification are added to this
-section as they come.
+before the target and runs on to it. The checkpoints and the jump on the control channel (`seek F`) are in; the files a jump must
+put back (progress and mod-data), the restart for a jump before the first checkpoint of a play from boot, the jump's
+verification and the player's keys and strip (S3) are added to this section as they come.
 
 **What is taken, and when** (`src/pc/debug/replay_seek.c`, called from `Recorder_Point`):
 
@@ -711,8 +711,16 @@ section as they come.
   `MEMORIES_PLAY` of a recording.txt), not after the play ended or was stopped by a host action. It is the last thing a point does,
   after the hash check, the `A` and `P` lines and the end test, so a state that resumes in its VSync's caller never runs a
   point's lines twice.
-- Every `MEMORIES_REPLAY_CHECKPOINT_EVERY` VBlanks (default **0, off**; the seek's change turns it on). The first is taken at the
+- Every `MEMORIES_REPLAY_CHECKPOINT_EVERY` VBlanks: by default **600** (10 s of game time) on the Windows game (i686 and x64)
+  and the Linux game, where the seek's gate runs; **0, off**, on macOS arm64 (untested: a load under the arm64 heap rule has never
+  run there) and Android (A1 sets its number). 0 turns them off anywhere, and with them the seek. The first is taken at the
   first point that can take one. A point that cannot (below) does not count: the next one is due again.
+- A play **from here** has its start state (`start.state`, unpacked in `.playing/`) as its first checkpoint, read into the store
+  at the play's first point (counted in the budget, never thinned, its pages shared with the next one's) with what the
+  recorder is before that point: the next is due `every` VBlanks after it.
+- After a seek that went back, none is taken until the play has passed the newest kept one by an interval: the list stays in
+  the order of its VBlanks (the thinning and the seek's choice count on it), and the ground in between has its checkpoints
+  already (a play that resumes from one reaches the same states again).
 - **Not** taken:
   - while the STR movie streams (`LibDs_MovieStreaming`, libds's `st_active`): a state saved during the opening movie did not resume
     pixel for pixel (agent-control.md);
@@ -741,7 +749,7 @@ a later moment:
 - the tests' knobs: which `MEMORIES_REPLAY_SET_AT`, `HOLD_AT` and `SAVE_AT` entries had fired;
 - the safe point the recorder last passed.
 
-Not held yet: the progress and mod-data files a play writes (a seek before a save must put them back: the jump's change).
+Not held yet: the progress and mod-data files a play writes (a seek before a save must put them back: S2c).
 
 **The budget.** `MEMORIES_REPLAY_CHECKPOINT_MB` counts the unique bytes of the pages (`StatePages_UniqueBytes`), not the images: 128 MiB
 where a pointer is 32 bits (the same address space holds the picture's buffers), 256 MiB on a 64-bit desktop, 64 MiB on Android.
@@ -758,10 +766,73 @@ this is lent to a mod (`NOT_LENT_TO_MODS`).
 
 **Seeing it.** One line when the play stops, only when the checkpoints are on: `replay: checkpoints: N kept of T taken (K thinned, L left
 out), the first at VBlank A and the newest at VBlank B, U MiB unique of M MiB, every E VBlanks; on the game's thread X ms median, Y ms
-longest`. `MEMORIES_TRACE=state` adds one line for each (`replay checkpoint N: VBlank I frame F mode M, ...`). The control channel's
-`checkpoints` says how many are kept, their bytes and the newest one's frame (agent-control.md). When the play stops (its end, a
-host action that ended it, a restart of the game, its exit) they are freed, with the buffer they were serialized in. A play that starts again starts a new
-store. (The jump will keep them at a windowed end, where the replay is over and the game waits, so that a jump back finds them.)
+longest`. `MEMORIES_TRACE=state` adds one line for each (`replay checkpoint N: VBlank I frame F mode M, ...`; the start state's
+ends `(the start state)`). The control channel's `checkpoints` says how many are kept, their bytes and the newest one's frame
+(agent-control.md). The end of the play keeps them, so that a jump back from there finds them; a host action that ended the
+play, a restart of the game and its exit free them, with the buffer they were serialized in. A play that starts again starts a
+new store.
+
+**The jump** (`seek F` on the control channel, agent-control.md; `Recorder_Seek`, recorder.c). F is a frame of the replay's own
+numbering, the `H` lines'. The reply is `ok frame F vblank V` where it landed, in that numbering: the first point at or after F
+(the longest gap between two points is 5 VBlanks), or the end's frame for a target past the end. The steps:
+
+1. **Refused**, with the reason in the `err`: no player's replay playing (a plain `recording.txt` play included); the play is also
+   recorded (`MEMORIES_RECORD`, `replay.py --update`: the recording would have a hole); a host action stopped it, or its start state
+   did not load ("play it again to jump in it"); the checkpoints are off (`EVERY=0`); the play has not begun (its start state is
+   not in yet); and a target before the first checkpoint of a play from boot, which needs a restart (S2c), with the earliest
+   frame a jump reaches in the reason.
+2. **The source** (`ReplaySeek_Pick`, a pure function `pc_replay_seek_unit` drives): a target ahead runs from here unless the
+   newest checkpoint before it is at least an interval of VBlanks ahead (ground already visited: loading is quicker); a target
+   behind loads the newest checkpoint before it. "Before" is strict: a checkpoint resumes in its VSync's caller, past its own
+   point, so the first point after it is the next frame's; the start state resumes before the play's first point, so it is
+   before every target. A forward jump into ground not yet played never loads, so it is exact with any mod (D5). At the end
+   (paused, the game the viewer's) every target loads.
+3. **The restore**, before the load, which does not return (the recorder's statics are set first, and the game resumes in the
+   checkpoint's VSync caller): the presented-frame base (`start_frame` = the process's presented count minus the checkpoint's
+   frame: a state does not carry the count); the I lines' cursor, found again by a binary search over the pad changes
+   (`ReplaySeek_FirstAfter`; the record's own cursor is the same, and a difference is said in the log and the record's kept),
+   with the bits the last VBlank was given; the A and P lines' cursor; the settings overlay, laid back through
+   `Settings_Override` with its observers (the sound's volumes, the picture's scale; the aspect moves the window), the ones
+   the record does not hold going back to the viewer's; the test knobs' done flags; and the out-of-step check's cursors, the
+   check file put back at its byte offset (it is read in binary) and opened again if the end had closed it. A jump back before
+   a part clears it and checks again; the out-of-step notice is told at most once a process. The start state as source puts the
+   recorder back to before the play's first point, which begins the counts again where they began. A load that is refused
+   puts every static back as it was and says why.
+4. **The run** to the target: the clock uncapped (rate -1), presenting at most at the display's refresh (the existing frame cap),
+   the audio device given none of the frames the game mixes (`Platform_SetFastForward`: what it had queued is dropped,
+   `AudioFifo_Drop`, and it fades out on its dry queue), checkpoints taken on the way, the out-of-step check on. The control
+   channel reads nothing until it lands, as during a `step`: a second `seek` cannot come while one runs, so there is no target
+   to move (D6's coalescing waits for S3's keys).
+5. **The landing**, at the end of the first point at or after the target (after its check, its lines and its checkpoint) or at the
+   end: the viewer's rate back (paused when it was asked paused: it lands paused), the device fed again (it primes and fades in),
+   the pacer's grid from now (as after a pause). On x86 a load already restarted a replacement song (state.c's apply,
+   `AudioReplace_StateLoaded`; the translated arm64 backend's apply does not call it, as for F7 there); a run from here kept
+   the one that played on with the game. One line in the log says where it
+   landed, how long it took, what it loaded (with the assembly, the load's checks and its apply) and how many frames it ran.
+   A jump back from the end plays again: the play is on (`playing`), the overlay laid again, the check open again, the mods'
+   "over" undone, and the next end is told as the first.
+
+A jump while the clock is paused in a window (the pause's wait, `serve_paused`) waits for the pause to end, as `step` does: the
+channel answers only what reads the game there.
+
+**What a jump does not restore exactly** (D5): a jump is a state load, so a code mod gets what F7 gives it: its `register_state`
+buffer back, its `reset`, the `LOAD/AFTER` event. A mod whose state that changes the picture or the game is all in its buffer, or
+recomputed from the game, jumps exactly; one that keeps more (animation clocks, caches drawn into the picture) may make the
+frames after a jump differ, which the out-of-step check tells. A forward jump into ground not yet played never loads, so it is
+exact with any mod. The progress and mod-data files a play wrote after the checkpoint are not put back yet (S2c): a jump back
+past a save at the shop leaves the save there.
+
+**Tests.** `tests/pc/replay_seek_test.py` (CTest `pc_replay_seek`), every jump on a play without `MEMORIES_RECORD`, each landing's
+hash and the frames stepped after it compared with the recording's `H` lines by the client's `hash`, and the game's own check on
+through every run: §3's cases 2 and 3 (from frame 2500 back to 1200, forward over visited ground with a load and into new
+ground with none), 5 (across an `A` line and `P` lines, to the end as recorded), 6 from here (a jump before the first
+checkpoint taken loads the start state), a jump while paused, back from the end, back before a part (it parts there again,
+told once), a play from here recorded in the opening movie (no checkpoint until the movie is over), each refusal, and the hard
+gate across a duel
+(`animated_battle_inputs` from boot with no mod, back across the battle and forward again, to the end as recorded). The same
+jumps on each `mod-*` set are printed, not gated (§3 case 9 is S2c's). `MEMORIES_REPLAY_END_PAUSE=1` (tests) pauses the end as in
+a window, headless or with a client, so that a client can jump back from it. `pc_replay_seek_unit` holds the I lines' search,
+the source and the ordering rule.
 
 **Why a play with checkpoints and no seek must not change.** The serializer holds the SPU and tells every mod its `SAVE/BEFORE` event: a mod
 whose handler changes its own state would change the play. The control is `MEMORIES_REPLAY_CHECKPOINT_EVERY=60` and no seek:
@@ -786,6 +857,26 @@ frames, which is 5.4 minutes of game time, the campaign's opening and its first 
 
 The first checkpoint of a play from boot is at frame 823 (the mode byte is 0 until then), and never in the movie. Checkpoints cost
 about 0.3 % of the game's time at one a second, and 0.03 % at one every ten.
+
+**The jump, measured** (2026-12-02, the same machine and game, headless, below-normal priority, `pc_replay_seek`; times from the
+landing line, the command to the landing):
+
+| | |
+|---|---|
+| back from frame 2500 to 1200 (a load of the checkpoint at 823, then 377 frames run) | 830-920 ms |
+| forward over visited ground (a load, 10 frames run) | 32-42 ms |
+| forward 400 frames on new ground (no load) | 0.9-2.2 s |
+| across a duel: back to 6781 (a load, 30 frames run); forward to 19899 (a load, 568 frames run) | 50-160 ms; 1.3-1.6 s |
+| the load itself: the pages put together; the checks; the apply | 1.1-2.6 ms; under 0.01 ms; 1.3-1.9 ms |
+| the load's own copy of the image (`malloc` and `memcpy` of 8.0 MB, cold; a standalone benchmark, not the game) | 2.1 ms (i686), 1.6 ms (x64) |
+| the default interval (600) over the 20,499-frame play from boot to a battle | 32 checkpoints, 26.0 MiB unique, 3.4-5.1 ms median and 9.5-11.8 ms longest |
+
+The run goes at about 400 frames a second headless with the check on, so a jump costs about a second for each 400 frames it runs:
+at most one interval (600 VBlanks) when it loads. The copy the load makes of an assembled image is not avoided: the load is about
+5 to 6 ms with it (put together, copied, applied) and 3 to 4 ms without, a third of the load but a few milliseconds against the
+tens or hundreds of the run; and handing the store's buffer to the load would have the backend free a block of the host's heap
+with the guest's `free` on arm64 (state.h's rule that only the save, the pages and `Memories_StateImageFree` own an image's
+buffer). A window's frames a second during a jump are not measured yet: it cannot be taken headless.
 
 ## Which kind to share
 
