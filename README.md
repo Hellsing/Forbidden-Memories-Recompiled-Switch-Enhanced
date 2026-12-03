@@ -17,7 +17,7 @@ maintained by Hellsing. Problems with the Switch build belong here, not upstream
 - Up to 4x internal resolution, widescreen and HD text
 - **3D Monsters**, **AI Hard Mode**, **Hand Camera**, **Yamyi Mods** and a **StarChip multiplier** built in
 - Data mods, the **Forbidden Memories HD** pack included (redrawn cards, frames and portraits)
-- Save slots, save states, fusion helper, card drop rates, fast forward
+- Save slots, save states, fusion and guardian star helpers, card drop rates, fast forward
 - **Game > Language**: the European releases' own English, French, German, Italian and Spanish
 
 ![HD Free Duel portraits](docs/screenshots/portraits.jpg)

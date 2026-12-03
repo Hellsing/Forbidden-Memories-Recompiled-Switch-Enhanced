@@ -1541,7 +1541,7 @@ move, Enter activates, Esc closes (with no menu open it is Exit game, asking fir
 | File | Save/load state, slots 1-4, screenshot, reload settings, confirm before quitting, exit |
 | Audio | Master/music/SFX sliders, mute and focus-loss mute, Gaussian (console) or cubic (sharper) voice interpolation (`audio_interpolation`) |
 | Video | Window scale and Menu size submenus, window mode, scaling/aspect/filter/VSync choices |
-| View | Fusion helper (`fusion_helper`, [notes/fusion-helper.md](fusion-helper.md)), Card passwords, Library: show every card, Free Duel progress (see [View > Free Duel progress](#view--free-duel-progress)); Duel rank submenu: Off, Rank, Rank and score (`rank_meter` 0/1/2, see [Duel rank](#duel-rank)); Opponent's name for COM; Japanese buttons |
+| View | Fusion helper (`fusion_helper`, [notes/fusion-helper.md](fusion-helper.md)), Guardian star helper (`guardian_star_helper`, [notes/guardian-star-helper.md](guardian-star-helper.md)), Card passwords, Library: show every card, Free Duel progress (see [View > Free Duel progress](#view--free-duel-progress)); Duel rank submenu: Off, Rank, Rank and score (`rank_meter` 0/1/2, see [Duel rank](#duel-rank)); Opponent's name for COM; Japanese buttons |
 | Game | Game speed, Frame rate and Cheats submenus (see [Cheats](#cheats)), Card drops, Deck slots, card browsing, Restart game |
 | Mods | opens the mods window, which lists every mod found in `mods/` beside the executable, in the player's mods folder if they chose one, and in the user directory (`notes/modding.md`) |
 | Debug | HUD levels, pause/step, frame and VRAM dumps |
@@ -4643,6 +4643,30 @@ reads the real `game/DATA/WA_MRG.MRG` (skipped without it), checks the
 glyphs against the hand decode above in all seven colors and draws counts
 through `FontArt_Draw`; `MEMORIES_FONT_ART_SHEET=<file.ppm>` saves them.
 Not done: a frame on the portraits of opponents whose cards are all owned.
+
+### View > Guardian star helper
+
+View > Guardian star helper (`guardian_star_helper`,
+`MEMORIES_GUARDIAN_STAR_HELPER=1`, off by default) marks which of the two
+names in the **SELECT A GUARDIAN STAR** box (`func_8001B170.c`, string
+`0x21`) is the better star to summon against the opponent's played monsters:
+the better one is green (text ramp 3), the worse red (ramp 6), an even pair
+white (or a mod's `card_text_colors` colour). The score is
+`sum(Bonus(star, enemy) - Bonus(enemy, star))` over those monsters, the same
+arithmetic as the `"choice": "best"` summon pick, and `Stars_Bonus` keeps a
+mod's `guardian_stars` table in charge.
+
+The opponent's **monster row** is read from `D_801A7AD8` (records
+`side * 15 + 5` to `side * 15 + 9`; `notes/duel-card-record.md`, "Which row
+the two object collectors read"), not its hand (`0-4`) or its spells and
+traps (`10-14`). Face-down monsters count too: the record still has the star
+the monster was given, and the choice is made against what the opponent has
+played. `Stars_PickForCard` shares that collector; it used to read the hand
+for `"choice": "best"`, which `v0.1.0-dev.3` fixes. The colour is written
+through `CardTextColors_Apply`'s guardian-star part and restored as the game
+restores every text colour, so no later text keeps it. `pc_stars_duel`
+(`tests/pc/stars_duel_test.c`) pins the rows, the side and the face-down and
+type rules; `pc_stars` covers the net score and the better-star comparison.
 
 ### Duel rank
 
