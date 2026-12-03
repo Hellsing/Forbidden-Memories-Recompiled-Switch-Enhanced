@@ -22,8 +22,8 @@ python tools/agent/preflight.py
 ```
 
 If preflight says the local build is unavailable, do not improvise a Windows
-cross-build. Use the CI artifact: `ubuntu-24.04` for a pull request, `macos-26`
-for a tag.
+cross-build. Use the CI artifact: `ubuntu-24.04` builds both branches and tags
+(a macOS Apple Silicon build with the same sources also works).
 
 ## Build and package
 

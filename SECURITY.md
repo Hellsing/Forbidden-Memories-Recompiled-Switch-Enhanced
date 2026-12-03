@@ -2,8 +2,9 @@
 
 ## Supported versions
 
-Only the latest published `vX.Y.Z-switch.N` release is supported. Fixes go into
-the next `N`; published releases and tags are never rewritten.
+Only the latest published `vX.Y.Z-switch.N` release is supported. A
+`vX.Y.Z-dev.N` build is a pre-release for testing and is not a support target.
+Fixes go into the next `N`; published releases and tags are never rewritten.
 
 ## Reporting a vulnerability
 

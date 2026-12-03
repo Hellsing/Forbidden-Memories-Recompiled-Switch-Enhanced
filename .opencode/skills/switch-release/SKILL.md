@@ -14,19 +14,22 @@ releases", and `.github/workflows/switch-release.yml`.
 ## 0. Pick the version
 
 ```text
-vX.Y.Z-switch.N
+vX.Y.Z-switch.N      a Switch build of upstream vX.Y.Z (full release)
+vX.Y.Z-dev.N         a fork milestone (GitHub pre-release; never /releases/latest)
 ```
 
-- `X.Y.Z` is the upstream release the fork is based on.
-- `N` starts at `1` for that upstream release, then increments for Switch-only
-  fixes.
-- Never reuse or move a tag. Never publish a `dev-*` build.
+- `X.Y.Z` is the upstream release the fork is based on; a `-dev.N` release
+  names that base in its notes.
+- `N` starts at `1` for that upstream release or milestone, then increments
+  for Switch-only fixes.
+- Never reuse or move a tag. A dev build is published as a **pre-release**, not
+  as a full release.
 
 Check drift:
 
 ```sh
 python tools/agent/upstream_status.py
-git tag --list "vX.Y.Z-switch.*" --sort=-version:refname
+git tag --list "v*" --sort=-version:refname
 ```
 
 ## 1. Preflight
@@ -47,7 +50,7 @@ Requirements:
 
 ## 2. Build
 
-On macOS Apple Silicon with devkitPro, or via the `macos-26` tag workflow:
+On `ubuntu-24.04` (the tag workflow; macOS Apple Silicon works too) with devkitPro:
 
 ```sh
 export MEMORIES_VERSION=vX.Y.Z-switch.N
@@ -118,6 +121,7 @@ Publish the draft only after the console pass. Then verify from the public side:
 ## 7. Fix forward
 
 - Switch-only fix: commit on `master`, tag `vX.Y.Z-switch.(N+1)`.
+- Fork milestone: commit on `master`, tag `vX.Y.Z-dev.N` as a pre-release.
 - Upstream fix: merge the upstream release, tag `vX.Y.Z-switch.1`.
 - Published tag is immutable. If the wrong artifact shipped, publish a new `N`
   and mark the old release notes as superseded.

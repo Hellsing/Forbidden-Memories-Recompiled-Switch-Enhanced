@@ -17,7 +17,7 @@ console behavior.
 | 1. Rules | `python tools/agent/rules_check.py` | local + CI |
 | 2. Unit | `python -m unittest discover -s tools/agent/tests` | local + CI |
 | 3. Native tests | CMake/CTest target for the touched code | Linux/macOS/CI |
-| 4. Build | Switch CI build (`ubuntu-24.04` PR / `macos-26` tag) or local Apple Silicon build | release authority on macOS |
+| 4. Build | Switch CI build (`ubuntu-24.04`, PR and tag) or local Apple Silicon build | release authority (ADR 0005) |
 | 5. Console | `switch-port` acceptance checklist | acceptance authority |
 | 6. Security | secret/path diff review, workflow permissions | local + CI |
 | 7. Diff | `git diff --check`, staged-file review | local |
@@ -41,7 +41,7 @@ Local:
   Diff:        PASS (7 files)
 
 Build:
-  macos-26:    NOT PERFORMED (no CI run yet)
+  ubuntu-24.04: NOT PERFORMED (no CI run yet)
   Artifact:    n/a
   SHA-256:     n/a
 

@@ -15,8 +15,8 @@ body:
     id: version
     attributes:
       label: Build version
-      description: The release or .nro you ran (for example v0.3.0-switch.2).
-      placeholder: vX.Y.Z-switch.N
+      description: The release or .nro you ran (for example v0.3.0-switch.2, or a dev pre-release such as v0.1.0-dev.1).
+      placeholder: vX.Y.Z-switch.N or vX.Y.Z-dev.N
     validations:
       required: true
 

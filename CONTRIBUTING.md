@@ -1,7 +1,7 @@
 # Contributing
 
 This repository is the **Switch homebrew fork** of
-[Yu-Gi-Oh! Forbidden Memories Recompiled](https://github.com/Unchiga/Yu-Gi-Oh-Forbidden-Memories-Recompiled).
+[Yu-Gi-Oh! Forbidden Memories Recompiled](https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled).
 It follows upstream stable releases by merging them into `master`; it never
 rebases `master`.
 
@@ -48,7 +48,7 @@ locally. The build itself needs no disc.
 | --- | --- |
 | Docs, rules, agent tooling | `python tools/agent/rules_check.py` + unit tests |
 | Native port C | Portable CMake tests (see `AGENTS.md` §4) + CI |
-| Switch platform C | Switch CI build (`ubuntu-24.04` PR, `macos-26` tag) + console smoke |
+| Switch platform C | Switch CI build (`ubuntu-24.04`, PR and tag) + console smoke |
 | Matching/decomp | `make match` to the retail SHA-256 |
 | Release | Full checklist in `docs/agent/rules/50-release.md` |
 
@@ -84,9 +84,13 @@ Releases are cut from tags, not from feature branches:
 
 ```text
 vX.Y.Z-switch.N
+vX.Y.Z-dev.N
 ```
 
 `N` starts at 1 for an upstream release and increments for Switch-only fixes.
+A `-dev.N` tag is a fork milestone pre-release, not a release of an upstream
+version: it names the upstream base it builds on and is never the
+`/releases/latest` download.
 A tag run drafts a GitHub release; it is published only after a console pass.
 See `docs/agent/rules/50-release.md`.
 
