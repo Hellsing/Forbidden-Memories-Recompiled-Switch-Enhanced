@@ -756,9 +756,15 @@ def main():
     global NM
     import switch_deps
 
-    llvm = toolchain()
     target = TARGETS["switch"]
+    # Check the supported host and devkitPro before touching the LLVM cache:
+    # a Windows checkout should get the supported-host message, not a
+    # traceback from the toolchain lookup.
     dependencies = switch_deps.ensure(link=not args.compile_only)
+    try:
+        llvm = toolchain()
+    except RuntimeError as error:
+        raise SystemExit(str(error))
     host_flags = switch_deps.compile_flags()
     cc = str(llvm / "bin/clang")
     NM = switch_deps.nm()
