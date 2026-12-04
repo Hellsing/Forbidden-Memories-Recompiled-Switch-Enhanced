@@ -1,9 +1,12 @@
+#define _POSIX_C_SOURCE 200809L /* mkdir and rmdir under -std=c11 on glibc */
 #include "pc/compat/fs.h"
 #include "pc/debug/replay_seek.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>   /* mkdir (fs.h's on Windows) */
+#include <unistd.h>     /* rmdir */
 
 /* The checkpoints of a replay in play (replay_seek.h): the thinning's order, which never drops the first or the
  * newest, the budget, the way out when the store runs out of memory, and the interval. The states are made up. */
@@ -177,6 +180,8 @@ static ReplayCheckpointInfo where(unsigned index)
     return info;
 }
 
+static ReplayFolders *add_files;   /* the listing the next add hands over (the_files) */
+
 static int add(unsigned index, uint8_t seed, size_t size)
 {
     Builder state = make(size, seed);
@@ -190,7 +195,8 @@ static int add(unsigned index, uint8_t seed, size_t size)
     cursors.settings[0].id = 3;
     cursors.settings[0].value = (int)index;
     cursors.check_offset = (long)index * 10;
-    result = ReplaySeek_Add(state.data, state.used, &info, &cursors);
+    result = ReplaySeek_Add(state.data, state.used, &info, &cursors, add_files);
+    add_files = NULL;
     free(state.data);
     return result;
 }
@@ -431,8 +437,8 @@ static void the_start_state(void)
     memset(&cursors, 0, sizeof(cursors));
     cursors.check_offset = 42;
     ReplaySeek_Configure("60", "1");
-    assert(ReplaySeek_AddStart("no such file.state", &info, &cursors) == -1 && ReplaySeek_Count() == 0);
-    assert(ReplaySeek_AddStart(path, &info, &cursors) == 0 && ReplaySeek_Count() == 1);
+    assert(ReplaySeek_AddStart("no such file.state", &info, &cursors, NULL) == -1 && ReplaySeek_Count() == 0);
+    assert(ReplaySeek_AddStart(path, &info, &cursors, NULL) == 0 && ReplaySeek_Count() == 1);
     assert(ReplaySeek_At(0)->info.start && ReplaySeek_At(0)->cursors.check_offset == 42);
     assert(!ReplaySeek_Due(0) && !ReplaySeek_Due(59) && ReplaySeek_Due(60));
     for (i = 1; i <= 6; i++) assert(add(60 * i, (uint8_t)(i + 1), 300000) == 0);   /* over the budget: thinned */
@@ -474,6 +480,199 @@ static void the_knobs(void)
     ReplaySeek_Configure(NULL, NULL);
 }
 
+/* --- the play's files (replay_folders.h, D4) ------------------------------------------------------------------- */
+
+static void folder_put(const char *root, const char *name, const void *bytes, size_t size)
+{
+    char path[1300];
+    FILE *file;
+    size_t at;
+    snprintf(path, sizeof(path), "%s/%s", root, name);
+    for (at = strlen(root) + 1; path[at]; at++) {   /* the folders between */
+        if (path[at] != '/') continue;
+        path[at] = '\0';
+        mkdir(path, 0777);
+        path[at] = '/';
+    }
+    file = fopen(path, "wb");
+    assert(file && (!size || fwrite(bytes, 1, size, file) == size) && !fclose(file));
+}
+
+static void folder_text(const char *root, const char *name, const char *text) { folder_put(root, name, text, strlen(text)); }
+
+/* The file's bytes are `text`; NULL: no such file. */
+static int folder_holds(const char *root, const char *name, const char *text)
+{
+    char path[1300], got[256];
+    FILE *file;
+    size_t size;
+    snprintf(path, sizeof(path), "%s/%s", root, name);
+    file = fopen(path, "rb");
+    if (!file) return text == NULL;
+    size = fread(got, 1, sizeof(got), file);
+    fclose(file);
+    return text && size == strlen(text) && !memcmp(got, text, size);
+}
+
+static int remove_file(const char *path, const char *name, void *context)
+{
+    (void)name, (void)context;
+    remove(path);
+    return 0;
+}
+
+static int remove_folder(const char *path, const char *name, void *context)
+{
+    (void)name;
+    ReplayFolders_Each(path, remove_file, remove_folder, context);
+    rmdir(path);
+    return 0;
+}
+
+static void remove_tree(const char *path)
+{
+    ReplayFolders_Each(path, remove_file, remove_folder, NULL);
+    rmdir(path);
+}
+
+static double folder_ms(unsigned us) { return us / 1000.0; }
+
+/* A listing of two roots (the progress, a mod's data), shared when nothing changed, a file's bytes shared when it did not;
+ * put back over a changed, a new, a deleted and an unchanged file, one with a name that is not ASCII; a file that cannot be
+ * put back (a folder in the way; on Windows a file another holds open) is counted and the others are put back all the same;
+ * the store counts the listings in its budget and thins with them; and what a listing costs with a few MB of mod data. */
+static void the_files(void)
+{
+    static const char root[] = "replay_seek_test.folders-\xc3\xa9t\xc3\xa9";   /* UTF-8: fs.h opens it on Windows too */
+    static const char accented[] = "mod-a/\xc3\xb1" "and\xc3\xba \xe6\x9d\xb1.txt";
+    static unsigned char card[131072], big[1 << 20];
+    char progress[300], data[300], path[600];
+    const char *roots[REPLAY_FOLDERS_ROOTS];
+    ReplayFolders *first, *again, *changed;
+    ReplayFoldersPut put;
+    size_t total, i;
+    unsigned us;
+    remove_tree(root);
+    assert(!mkdir(root, 0777));
+    snprintf(progress, sizeof(progress), "%s/progress", root);
+    snprintf(data, sizeof(data), "%s/mod-data", root);
+    roots[0] = progress;
+    roots[1] = data;
+    assert(!mkdir(progress, 0777) && !mkdir(data, 0777));
+    for (i = 0; i < sizeof(card); i++) card[i] = (unsigned char)(i * 7 + i / 300);
+    folder_put(progress, "memcard1.mcd", card, sizeof(card));
+    folder_text(progress, "saves/slot01.sav", "slot one");
+    folder_text(progress, "decks/DEADBEEF.txt", "deck");
+    folder_text(data, "mod-a/config.ini", "a=1");
+    folder_text(data, accented, "accents");
+    total = sizeof(card) + 8 + 4 + 3 + 7;
+
+    first = ReplayFolders_Take(roots, NULL, &us);
+    assert(first && ReplayFolders_Files(first) == 5 && ReplayFolders_Size(first) == total && ReplayFolders_Bytes() == total);
+    again = ReplayFolders_Take(roots, first, NULL);
+    assert(again == first && ReplayFolders_Bytes() == total);   /* nothing changed: the same listing */
+    ReplayFolders_Release(again);
+
+    /* A changed file, a new one, a deleted one, an unchanged one (the card), the accented one changed. */
+    folder_text(progress, "saves/slot01.sav", "slot one, saved again");
+    folder_text(progress, "saves/slot02.sav", "slot two");
+    snprintf(path, sizeof(path), "%s/decks/DEADBEEF.txt", progress);
+    assert(!remove(path));
+    folder_text(data, accented, "other letters");
+    changed = ReplayFolders_Take(roots, first, NULL);
+    assert(changed && changed != first && ReplayFolders_Files(changed) == 5);
+    assert(ReplayFolders_Bytes() == total + 21 + 8 + 13);   /* the card and config.ini are kept once */
+
+    assert(ReplayFolders_Restore(first, roots, &put) == 0);
+    assert(put.written == 3 && put.removed == 1 && put.failed == 0 && !put.first_failure[0]);
+    assert(folder_holds(progress, "saves/slot01.sav", "slot one") && folder_holds(progress, "saves/slot02.sav", NULL));
+    assert(folder_holds(progress, "decks/DEADBEEF.txt", "deck") && folder_holds(data, accented, "accents"));
+    assert(folder_holds(data, "mod-a/config.ini", "a=1"));
+    again = ReplayFolders_Take(roots, first, NULL);
+    assert(again == first);   /* the folders are the listing's again */
+    ReplayFolders_Release(again);
+    /* And forward to the later listing: put back the other way. */
+    assert(ReplayFolders_Restore(changed, roots, &put) == 0 && put.written == 3 && put.removed == 1);
+    assert(folder_holds(progress, "saves/slot02.sav", "slot two") && folder_holds(progress, "decks/DEADBEEF.txt", NULL));
+    ReplayFolders_Release(changed);
+    assert(ReplayFolders_Bytes() == total);
+
+    /* A folder in the way of a file the listing has: that one fails, the others are put back. */
+    snprintf(path, sizeof(path), "%s/saves/slot01.sav", progress);
+    assert(!remove(path) && !mkdir(path, 0777));
+    assert(ReplayFolders_Restore(first, roots, &put) == -1);
+    assert(put.failed == 1 && strstr(put.first_failure, "slot01.sav") && put.removed == 1 && put.written == 2);
+    assert(folder_holds(progress, "decks/DEADBEEF.txt", "deck") && folder_holds(data, accented, "accents"));
+    assert(!rmdir(path));
+    assert(ReplayFolders_Restore(first, roots, &put) == 0 && put.written == 1 && folder_holds(progress, "saves/slot01.sav", "slot one"));
+#ifdef _WIN32
+    {
+        /* A file another holds open (a mod's open_data): Windows refuses to remove it. Counted, left, the rest put back. */
+        FILE *held;
+        folder_text(progress, "saves/slot03.sav", "held");
+        folder_text(progress, "saves/slot01.sav", "changed");
+        snprintf(path, sizeof(path), "%s/saves/slot03.sav", progress);
+        held = fopen(path, "rb");
+        assert(held);
+        assert(ReplayFolders_Restore(first, roots, &put) == -1 && put.failed == 1 && strstr(put.first_failure, "slot03.sav"));
+        assert(folder_holds(progress, "saves/slot01.sav", "slot one") && folder_holds(progress, "saves/slot03.sav", "held"));
+        fclose(held);
+        assert(ReplayFolders_Restore(first, roots, &put) == 0 && put.removed == 1);
+    }
+#endif
+
+    /* The store: a checkpoint's listing is counted in the budget, and the thinning drops it with the checkpoint. Three
+     * checkpoints of a small state with 700 KB of files each, all different, in a 1 MiB budget: the first and the newest stay. */
+    ReplaySeek_Configure("60", "1");
+    for (i = 0; i < 3; i++) {
+        memset(big, (int)(i + 1), 700000);
+        folder_put(data, "mod-b/big.bin", big, 700000);
+        add_files = ReplayFolders_Take(roots, ReplaySeek_Count() ? ReplaySeek_At(ReplaySeek_Count() - 1)->files : NULL, NULL);
+        assert(add_files && add((unsigned)(60 * i), (uint8_t)(i + 1), 2000) == 0);
+        assert(ReplaySeek_At(ReplaySeek_Count() - 1)->files);
+    }
+    assert(ReplaySeek_Count() == 2 && ReplaySeek_At(0)->info.index == 0 && ReplaySeek_At(1)->info.index == 120);
+    assert(ReplaySeek_UniqueBytes() >= ReplayFolders_Bytes() && ReplayFolders_Bytes() >= 2 * 700000u);
+    ReplaySeek_Free();
+    assert(ReplayFolders_Bytes() == total && ReplaySeek_UniqueBytes() == total);   /* `first` alone is left */
+    ReplayFolders_Release(first);
+    assert(ReplayFolders_Bytes() == 0);
+
+    /* The cost: a progress folder (the card, a few slots), then mod data of a few MB (four files of 1 MiB), each listed anew
+     * and then again unchanged (shared). On stdout, for the notes. */
+    snprintf(path, sizeof(path), "%s/mod-b/big.bin", data);
+    remove(path);
+    {
+        unsigned anew, unchanged;
+        first = ReplayFolders_Take(roots, NULL, &anew);
+        again = ReplayFolders_Take(roots, first, &unchanged);
+        assert(again == first);
+        printf("Replay seek: the play's files: a progress folder and a mod's ini, %u files, %lu bytes, listed and hashed in %.3f ms "
+               "anew, %.3f ms unchanged\n", ReplayFolders_Files(first), (unsigned long)ReplayFolders_Size(first), folder_ms(anew),
+               folder_ms(unchanged));
+        ReplayFolders_Release(again);
+        ReplayFolders_Release(first);
+    }
+    for (i = 0; i < 4; i++) {
+        char name[64];
+        memset(big, (int)(i * 31 + 5), sizeof(big));
+        snprintf(name, sizeof(name), "mod-c/part%u.bin", (unsigned)i);
+        folder_put(data, name, big, sizeof(big));
+    }
+    {
+        unsigned anew, unchanged;
+        first = ReplayFolders_Take(roots, NULL, &anew);
+        again = ReplayFolders_Take(roots, first, &unchanged);
+        assert(again == first);
+        printf("Replay seek: with 4 MiB of mod data: %u files, %lu bytes, listed and hashed in %.3f ms anew, %.3f ms unchanged\n",
+               ReplayFolders_Files(first), (unsigned long)ReplayFolders_Size(first), folder_ms(anew), folder_ms(unchanged));
+        ReplayFolders_Release(again);
+        ReplayFolders_Release(first);
+    }
+    assert(ReplayFolders_Bytes() == 0);
+    remove_tree(root);
+}
+
 int main(void)
 {
     thinning_order();
@@ -483,6 +682,7 @@ int main(void)
     the_search();
     the_source();
     the_start_state();
+    the_files();
     puts("Replay seek: thinning order, the first and newest kept, the budget, running out of memory, the interval, the order "
          "after a seek back, the I lines' search, the source of a seek and the start state passed");
     return 0;

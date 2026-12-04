@@ -231,6 +231,15 @@ int Memories_StateLoadFromMemory(const MemoriesStateImage *in, char *why, size_t
     return -1;
 }
 
+int Memories_StateAtBoundary(void)
+{
+#ifdef MEMORIES_TRANSLATED
+    return Memories_NativeStateAtBoundary();
+#else
+    return 0;
+#endif
+}
+
 void Memories_StateLastTimes(unsigned *serialize_us, unsigned *checks_us, unsigned *apply_us)
 {
 #ifdef MEMORIES_TRANSLATED

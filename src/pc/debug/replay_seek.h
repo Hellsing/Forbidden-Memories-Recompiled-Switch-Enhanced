@@ -15,6 +15,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "pc/guest/state_pages.h"
+#include "replay_folders.h"
 
 /* The game settings a replay lays over the viewer's (Settings_Override): about 16 of them. */
 #define REPLAY_SEEK_SETTINGS 32
@@ -51,6 +52,8 @@ typedef struct ReplayCursors {
     unsigned check_count, check_skipped;
     int parted;
     unsigned parted_frame;
+    /* What libmcrd keeps of the cards outside a state (LibMcrd_Announced): given back with the play's files. */
+    unsigned memcard_announced;
 } ReplayCursors;
 
 /* Where and when a checkpoint was taken. */
@@ -68,12 +71,13 @@ typedef struct ReplayCheckpointInfo {
 typedef struct ReplayCheckpoint {
     ReplayCheckpointInfo info;
     StateImage *image;
-    int bad;            /* a seek found that this one did not resume exactly (S2c): not used for a seek */
+    int bad;            /* never set (D7's bad checkpoint is not built): ReplaySeek_Pick still skips one */
     ReplayCursors cursors;
+    ReplayFolders *files;   /* the play's progress and mod-data folders then (replay_folders.h); NULL: not listed */
 } ReplayCheckpoint;
 
 /* MEMORIES_REPLAY_CHECKPOINT_EVERY (VBlanks, 0 is off) and MEMORIES_REPLAY_CHECKPOINT_MB (the budget, counted in the
- * unique bytes of the pages: StatePages_UniqueBytes), as the strings of the environment (NULL or empty: the
+ * unique bytes of the pages, StatePages_UniqueBytes, and of the play's files the checkpoints keep, ReplayFolders_Bytes), as the strings of the environment (NULL or empty: the
  * default). A value that is no number says so on stderr and is the default (EVERY: off).
  * Defaults: EVERY is REPLAY_SEEK_EVERY_DEFAULT, 600 (10 s) where the seek's gate ran (the Windows game, i686 and x64,
  * and the Linux game), 0 elsewhere (macOS arm64, Android: a load there has not been run yet). The budget is 128 MiB where
@@ -99,8 +103,9 @@ int ReplaySeek_Due(unsigned index);
 /* The start state of a play from here (its start.state, unpacked) as the first checkpoint: read whole into the store
  * (counted in the budget, never thinned: the first stays), with `info->start` set. Its record is what the recorder
  * was before the play's first point. 0 kept, -1 (with a line on stderr) when the file cannot be read or kept. Due is
- * counted from it: the next checkpoint is `every` VBlanks after the play's first point. */
-int ReplaySeek_AddStart(const char *path, const ReplayCheckpointInfo *info, const ReplayCursors *cursors);
+ * counted from it: the next checkpoint is `every` VBlanks after the play's first point. `files` is the play's folders as it
+ * began (handed over as ReplaySeek_Add's; released when the file cannot be read). */
+int ReplaySeek_AddStart(const char *path, const ReplayCheckpointInfo *info, const ReplayCursors *cursors, ReplayFolders *files);
 
 /* The seek (notes/replays.md, "Jumping in a replay").
  *
@@ -129,18 +134,21 @@ int ReplaySeek_Source(unsigned target, unsigned frame, unsigned index, size_t *s
  * gets what it took. */
 int ReplaySeek_Image(size_t slot, const uint8_t **data, size_t *size, unsigned *assemble_us);
 
-/* Keep the state `data` (`size` bytes; copied) with its record. Over the budget, every second checkpoint of the
+/* Keep the state `data` (`size` bytes; copied) with its record and the listing of the play's files `files` (one reference
+ * handed over, released with the checkpoint, or at once when it is left out; may be NULL). Over the budget, every second checkpoint of the
  * older half is dropped, oldest first, until it holds; the first checkpoint and the newest are never dropped. When
  * the store cannot take it (memory) the older half is thinned the same way, to half what the store holds, and it
  * is tried once more; then the checkpoint is left out and the failure said on stderr. Never crashes. 0 kept, -1
  * left out (the next is due `every` VBlanks on). */
-int ReplaySeek_Add(const uint8_t *data, size_t size, const ReplayCheckpointInfo *info, const ReplayCursors *cursors);
+int ReplaySeek_Add(const uint8_t *data, size_t size, const ReplayCheckpointInfo *info, const ReplayCursors *cursors,
+                   ReplayFolders *files);
 
 /* A checkpoint that was due and could not be made at all (the serializer ran out of memory): counted and said on
  * stderr as one left out, and the next is due `every` VBlanks on. */
 void ReplaySeek_LeftOut(const ReplayCheckpointInfo *info, const char *why);
 
-/* What there is: how many are kept, the unique bytes of their pages, the newest one's frame (0 with none). */
+/* What there is: how many are kept, the unique bytes of their pages and files (what the budget counts), the newest one's
+ * frame (0 with none). */
 size_t ReplaySeek_Count(void);
 size_t ReplaySeek_UniqueBytes(void);
 int ReplaySeek_Newest(unsigned *frame, unsigned *index);

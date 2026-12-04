@@ -990,6 +990,8 @@ static int from_game_code(void)
     return caller >= (uintptr_t)__start_game_text && caller < (uintptr_t)__stop_game_text;
 }
 
+int Memories_StateAtBoundary(void) { return from_game_code(); }
+
 int Memories_StateStartupDone(void) { return requests.startup_done; }
 int Memories_StateStartupFailed(void) { return requests.startup_failed; }
 

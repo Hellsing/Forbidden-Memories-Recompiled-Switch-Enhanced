@@ -35,5 +35,8 @@ void ControlNet_RefuseOthers(const char *reply);
 int ControlNet_Gone(void);
 /* Close the client's connection; the listener stays. */
 void ControlNet_Drop(void);
+/* Close the listener (ControlNet_Listen opens it again): before a restart whose new game listens on the same port, so that a
+ * client connecting again reaches the new game and never this one, which accepts no more. */
+void ControlNet_StopListening(void);
 
 #endif

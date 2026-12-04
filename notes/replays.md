@@ -697,9 +697,9 @@ on its own thread.
 
 Part 3 of #523 lets a player jump to another moment of a replay they are playing. The way is **checkpoints**: while a player's
 replay plays, the game keeps its own whole state in memory every few seconds of game time, and a jump loads the nearest one
-before the target and runs on to it. The checkpoints and the jump on the control channel (`seek F`) are in; the files a jump must
-put back (progress and mod-data), the restart for a jump before the first checkpoint of a play from boot, the jump's
-verification and the player's keys and strip (S3) are added to this section as they come.
+before the target and runs on to it. The checkpoints, the jump on the control channel (`seek F`), the play's files a jump puts
+back (progress and mod-data), the restart for a jump before the first checkpoint of a play from boot and the jump's verification
+are in; the player's keys and strip (S3) are added to this section when they come.
 
 **What is taken, and when** (`src/pc/debug/replay_seek.c`, called from `Recorder_Point`):
 
@@ -749,9 +749,11 @@ a later moment:
 - the tests' knobs: which `MEMORIES_REPLAY_SET_AT`, `HOLD_AT` and `SAVE_AT` entries had fired;
 - the safe point the recorder last passed.
 
-Not held yet: the progress and mod-data files a play writes (a seek before a save must put them back: S2c).
+- the play's own files: a listing of its progress and mod-data folders (below, "The play's files");
+- what libmcrd keeps of the memory cards outside a state: which card's "new card" the game has acknowledged.
 
-**The budget.** `MEMORIES_REPLAY_CHECKPOINT_MB` counts the unique bytes of the pages (`StatePages_UniqueBytes`), not the images: 128 MiB
+**The budget.** `MEMORIES_REPLAY_CHECKPOINT_MB` counts the unique bytes of the pages (`StatePages_UniqueBytes`), not the images, and
+the bytes of the play's files the listings keep, each file once (`ReplayFolders_Bytes`): 128 MiB
 where a pointer is 32 bits (the same address space holds the picture's buffers), 256 MiB on a 64-bit desktop, 64 MiB on Android.
 When a checkpoint goes over it, the older half is thinned, every second checkpoint of it, oldest first, until it holds, as one pass
 at a time (each pass is the older half of what is left). The first checkpoint is never dropped, nor the newest: a budget under one
@@ -766,8 +768,8 @@ this is lent to a mod (`NOT_LENT_TO_MODS`).
 
 **Seeing it.** One line when the play stops, only when the checkpoints are on: `replay: checkpoints: N kept of T taken (K thinned, L left
 out), the first at VBlank A and the newest at VBlank B, U MiB unique of M MiB, every E VBlanks; on the game's thread X ms median, Y ms
-longest`. `MEMORIES_TRACE=state` adds one line for each (`replay checkpoint N: VBlank I frame F mode M, ...`; the start state's
-ends `(the start state)`). The control channel's `checkpoints` says how many are kept, their bytes and the newest one's frame
+longest`. `MEMORIES_TRACE=state` adds one line for each (`replay checkpoint N: VBlank I frame F mode M, ...`, ending with the
+play's files it listed: how many, their bytes and the time; the start state's says `(the start state; ...)`). The control channel's `checkpoints` says how many are kept, their bytes and the newest one's frame
 (agent-control.md). The end of the play keeps them, so that a jump back from there finds them; a host action that ended the
 play, a restart of the game and its exit free them, with the buffer they were serialized in. A play that starts again starts a
 new store.
@@ -779,8 +781,8 @@ numbering, the `H` lines'. The reply is `ok frame F vblank V` where it landed, i
 1. **Refused**, with the reason in the `err`: no player's replay playing (a plain `recording.txt` play included); the play is also
    recorded (`MEMORIES_RECORD`, `replay.py --update`: the recording would have a hole); a host action stopped it, or its start state
    did not load ("play it again to jump in it"); the checkpoints are off (`EVERY=0`); the play has not begun (its start state is
-   not in yet); and a target before the first checkpoint of a play from boot, which needs a restart (S2c), with the earliest
-   frame a jump reaches in the reason.
+   not in yet); and, in a play from here whose start state could not be kept, a target before the first checkpoint. In a play
+   from boot such a target restarts the play (below, "Before the first checkpoint").
 2. **The source** (`ReplaySeek_Pick`, a pure function `pc_replay_seek_unit` drives): a target ahead runs from here unless the
    newest checkpoint before it is at least an interval of VBlanks ahead (ground already visited: loading is quicker); a target
    behind loads the newest checkpoint before it. "Before" is strict: a checkpoint resumes in its VSync's caller, past its own
@@ -788,7 +790,7 @@ numbering, the `H` lines'. The reply is `ok frame F vblank V` where it landed, i
    before every target. A forward jump into ground not yet played never loads, so it is exact with any mod (D5). At the end
    (paused, the game the viewer's) every target loads.
 3. **The restore**, before the load, which does not return (the recorder's statics are set first, and the game resumes in the
-   checkpoint's VSync caller): the presented-frame base (`start_frame` = the process's presented count minus the checkpoint's
+   checkpoint's VSync caller): the play's files (below), the presented-frame base (`start_frame` = the process's presented count minus the checkpoint's
    frame: a state does not carry the count); the I lines' cursor, found again by a binary search over the pad changes
    (`ReplaySeek_FirstAfter`; the record's own cursor is the same, and a difference is said in the log and the record's kept),
    with the bits the last VBlank was given; the A and P lines' cursor; the settings overlay, laid back through
@@ -822,21 +824,107 @@ channel answers only what reads the game there.
 **What a jump does not restore exactly** (D5): a jump is a state load, so a code mod gets what F7 gives it: its `register_state`
 buffer back, its `reset`, the `LOAD/AFTER` event. A mod whose state that changes the picture or the game is all in its buffer, or
 recomputed from the game, jumps exactly; one that keeps more (animation clocks, caches drawn into the picture) may make the
-frames after a jump differ, which the out-of-step check tells. A forward jump into ground not yet played never loads, so it is
-exact with any mod. The progress and mod-data files a play wrote after the checkpoint are not put back yet (S2c): a jump back
-past a save at the shop leaves the save there.
+frames after a jump differ, which the out-of-step check tells, and the notice says a jump did it (below, "Verification"). A
+forward jump into ground not yet played never loads, so it is exact with any mod.
+
+**The play's files** (D4; `src/pc/debug/replay_folders.c`). A play writes its own folders, never the viewer's: its progress
+(`replays/.playing/progress/`: the memory cards, the save slots and what is kept beside them by token) and its code mods' own data
+(`.playing/mod-data/<id>/`, what `open_data` writes). A jump back past a save must find them as they were then, or the next load
+screen reads the future.
+
+- **At each checkpoint** both folders are listed (four folders deep at most, links left out) and every file is read and hashed
+  (FNV-1a, 64 bits, with its size). A listing equal to the newest checkpoint's is that one (shared, a reference more); a file that
+  did not change keeps the bytes the one before kept (refcounted); only the bytes of a changed or new file are new. They count in
+  the budget, and a checkpoint thinned away releases its listing. A play from here lists its folders when it begins (as the game
+  starts, the mods' data unpacked, before any of its code ran), which is its start state's listing. A file that cannot be read is
+  listed with no bytes and never touched by a jump.
+- **On a jump that loads**, before the load (the load does not return, and the game runs between its resume and the next point):
+  the folders as they are now are listed, then put back as the checkpoint's listing has them (a file that is missing or not the
+  same is written back, a file the listing does not have is removed; folders are left), and libmcrd's acknowledgment of each card
+  goes back to the checkpoint's (`LibMcrd_ProgressChanged`: the card image itself is read from its file at every access, so there
+  is no image to drop). The other owners of progress files hold nothing a jump leaves stale: the save slot menu's list and the deck
+  slots' draft are in the state (they are read from the files when the menu opens or a save loads), the packs, the tower, the
+  added cards and duelists read their files when a save loads. A file is written beside its place and renamed over it, so a write
+  that fails part way (a full disk) leaves the file as it was. The common refusal, a jump asked where no state can load (a VSync
+  from native code: "step and try again"), is asked before any file is touched (`Memories_StateAtBoundary`); a load refused after
+  that (out of memory, the checks) puts the folders back as they were before the jump, from that listing, and when the folders
+  could not be listed first (out of memory) a jump leaves them as they are. The log says what was done: `replay: seek: the play's files are put back as the checkpoint at frame F had
+  them: W written, R removed (T ms)`. A jump that runs on (no load) touches no file: the game writes what it writes.
+- **A file that cannot be put back** (Windows refuses to remove a file another holds open, and a mod may hold one from
+  `open_data`; a folder in the way of a file's name) is left as it is, the others are put back, and the jump goes on: refusing it
+  would leave the player unable to jump back past that point for as long as the mod holds the file. The log names the first such
+  file (`..., N could not be (<path> could not be removed (<why>)): the jump goes on, and the play may part where the game reads
+  one`), and the control channel's answer ends ` files_not_put_back N`. If the game reads that file the play parts, and the notice
+  says it came after a jump.
+- **Which shipped mods write mod-data during a play:** only yamyi-mods (its card-name colours write a default
+  `card_name_color.ini` when they load their config and find none; `write_default_ini`). In the battle file's play (§3 case 9)
+  it writes nothing while the play runs straight (nothing asks for its config), but after a jump's load its `reset`
+  (`on_state_loaded`) establishes the config, the first time in that process, and writes the ini,
+  a file the linear play never had; the next jump back removes it (case 9 on yamyi: `0 written, 1 removed`), and the play matches
+  either way. That is the mod-data half's only game test; `pc_replay_seek_unit` is its full one (a changed, a new, a deleted and
+  an unchanged file, one with a name that is not ASCII, a file a folder stands in the way of, and on Windows a file held open).
+- **Costs** (the i686 Windows game's unit test, a cold disk cache aside): the progress folder of a play (a 128 KiB card, the slots
+  and a mod's ini, five files) is listed and hashed in about 3.5 ms (3.2 ms unchanged); with 4 MiB of mod data, nine files, 8.4 ms
+  (6.6 ms unchanged). Most of it is opening each file. In the game's plays (`MEMORIES_TRACE=state`, the play's files at each
+  checkpoint) one or two progress files are listed in about 1 ms. A checkpoint every 10 s makes it about 0.01 to 0.03 % of the
+  game's time.
+
+**Before the first checkpoint** (D6). In a play from here the start state is checkpoint 0. In a play from boot there is no state
+before the first checkpoint (about frame 820, once the game is past the logos and the movie), so a target before it **restarts the
+play**: replays/next.txt names the replay with a third line `seek <frame>` (`ReplayFile_SetNextSeek`), the game restarts as File >
+Play replay... does, and the new game plays the file from boot, runs uncapped to the frame and lands there as any jump does (the
+log: `replay: seek: landed at frame F VBlank V in T ms: the play restarted from boot for it, then ran F frames`), at the viewer's
+rate of the new game (the restart does not carry a pause: a jump asked while paused lands paused only when it needs no restart). It costs a
+process start (2 to 3 s on desktop) and at most about 820 frames. The restart is not refused in a tower's duel as File > Play
+replay...'s is: the play is the replay's, in its own folder, not the player's run. A marker is two lines, or three where the third is exactly
+`seek <decimal>` (under 4,294,967,295); anything else is dropped as a stale one is, and next-record.txt takes no third line.
+`MEMORIES_PLAY` wins over next.txt, as before, unless both name the same file: then the restarted game (which still has
+`MEMORIES_PLAY` in its environment, as the tests start plays) plays it with the jump. The control channel follows the restart
+(agent-control.md, `seek`): the answer is `ok restart frame F`, the client connects again to the new game, which kept
+`MEMORIES_CONTROL`, and asks `seek F` once more. "To the start" (S3's key) is the same restart with no `seek` line
+(`Recorder_SeekRestart(-1, ...)`). The new game is a fresh play: its files are the replay's, as File > Play replay... has them.
+
+**Verification** (D7, the part that was built).
+
+- **The high-water mark** is the highest frame the play has matched (`H` line by `H` line, as the check compares). A frame at or
+  below it was reached once and was as recorded.
+- **A part at or below the mark, after a jump,** is the jump's: what the load did not restore. The play goes on parted (the red
+  mark, `info`'s `replay parted F`), the log says so and names the checkpoint loaded (`replay: seek: the play parted at frame F, at
+  or below the highest frame it had matched (M): the jump caused it (it loaded the checkpoint at frame C)`, with the code mods that
+  registered no state), and the notice gives D5's reason: "From frame F the game no longer matches the recording, after a jump: a
+  mod (<ids of the active code mods that registered no state>) keeps something a jump cannot restore. Play the replay again from
+  its start to see it exactly." With no such mod it says the jump did not resume the game exactly.
+- **A part above the mark** is an ordinary one (the play is on ground it never matched); after a jump in the play the notice adds
+  "after a jump", and the log names the checkpoint the last jump loaded.
+- **When nothing can be verified** (`MEMORIES_REPLAY_CHECK_EVERY=0`, texture packs or images that are not the recording's, `H` lines
+  out of order, a recording with none) jumps work as ever, with no mark, and the log says once, at the first jump: `replay: seek:
+  the jumps are not verified (<why>)`.
+- **Not built** (decided 03/12): D7's retry from the checkpoint before the one used, the dropping of a bad checkpoint, its test knob
+  (`MEMORIES_REPLAY_CHECKPOINT_SPOIL`) and §3's case 7. Every load in the seek's gates resumed exactly on three builds (the i686 and
+  x64 Windows games and the Linux game), nothing in the store lets a checkpoint go bad on its own (its pages are compared and
+  shared, never written after they are kept), and a mod that a load cannot restore ends in the same parted notice with a retry or
+  without one: the retry would only have spent a second jump to say so.
 
 **Tests.** `tests/pc/replay_seek_test.py` (CTest `pc_replay_seek`), every jump on a play without `MEMORIES_RECORD`, each landing's
 hash and the frames stepped after it compared with the recording's `H` lines by the client's `hash`, and the game's own check on
 through every run: §3's cases 2 and 3 (from frame 2500 back to 1200, forward over visited ground with a load and into new
-ground with none), 5 (across an `A` line and `P` lines, to the end as recorded), 6 from here (a jump before the first
-checkpoint taken loads the start state), a jump while paused, back from the end, back before a part (it parts there again,
-told once), a play from here recorded in the opening movie (no checkpoint until the movie is over), each refusal, and the hard
-gate across a duel
-(`animated_battle_inputs` from boot with no mod, back across the battle and forward again, to the end as recorded). The same
-jumps on each `mod-*` set are printed, not gated (§3 case 9 is S2c's). `MEMORIES_REPLAY_END_PAUSE=1` (tests) pauses the end as in
-a window, headless or with a client, so that a client can jump back from it. `pc_replay_seek_unit` holds the I lines' search,
-the source and the ordering rule.
+ground with none), 4 (back across the save at the shop of a play from here: the play's `progress/` is as it was at the landing,
+the slot the save wrote gone, the save made again, the end as recorded, the viewer's saves untouched), 5 (across an `A` line and
+`P` lines, to the end as recorded), 6 from here (a jump before the first checkpoint taken loads the start state) and from boot
+(the restart, followed by the client, with the crash monitor and on Windows without it: the client owns the new process, and
+`quit` ends it), 8 (16 MiB over the battle file: thinned, the first and the newest kept, the jumps as recorded), 9 (the jumps
+across the battle on each `mod-*` set, a gate), D7's notices (a part above the mark and one under it, after a jump; the check off
+says the jumps are not verified), a jump while paused, back from the end, back before a part (it parts there again, told once),
+a play from here recorded in the opening movie (no checkpoint until the movie is over), each refusal, and the hard gate across a
+duel (`animated_battle_inputs` from boot with no mod, back across the battle and forward again, to the end as recorded).
+`MEMORIES_REPLAY_END_PAUSE=1` (tests) pauses the end as in a window, headless or with a client, so that a client can jump back
+from it. `pc_replay_seek_unit` holds the I lines' search, the source, the ordering rule and the play's files (sharing, the budget,
+putting back); `pc_replay_pack` the marker's third line.
+
+Case 4's save is in the save slot menu, which the port draws over the picture: the frame hash does not see the slot list, and a
+slot that is there when the menu opens asks the same questions as an empty one, so S2b's game, which put no file back, also
+played that file to its end as recorded. What tells the files put back from not is the play's `progress/` at the landing, which
+S2b's game left with the slot the save had written.
 
 **Why a play with checkpoints and no seek must not change.** The serializer holds the SPU and tells every mod its `SAVE/BEFORE` event: a mod
 whose handler changes its own state would change the play. The control is `MEMORIES_REPLAY_CHECKPOINT_EVERY=60` and no seek:

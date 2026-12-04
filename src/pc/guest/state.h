@@ -140,6 +140,9 @@ int Memories_StateLoadHere(const char *path, char *why, size_t why_size);
  * buffer is kept). A load copies the image: `in` is not touched. */
 int Memories_StateSaveToMemory(MemoriesStateImage *out);
 int Memories_StateLoadFromMemory(const MemoriesStateImage *in, char *why, size_t why_size);
+/* Nonzero when a load could happen here (the VSync came from the game's own code): where a load from memory gives -2,
+ * this gives 0. A caller with work to do before a load (a replay's jump puts its files back) asks first. */
+int Memories_StateAtBoundary(void);
 /* The microseconds the last SaveToMemory spent in the serializer, and the last
  * load in its checks and its apply (up to the jump back into the game); 0 for
  * a time not taken yet. */
@@ -168,6 +171,11 @@ void LibGpu_State(MemoriesState *state);
 void LibGte_State(MemoriesState *state);
 void LibPress_State(MemoriesState *state);
 void LibMcrd_State(MemoriesState *state);
+/* What libmcrd keeps of the cards outside a state: which card's "new card" was acknowledged (a bit per card; the image
+ * itself is read from its file at every access). A replay's checkpoint keeps it, and a seek that put the play's progress
+ * files back as a checkpoint had them gives it back (LibMcrd_ProgressChanged), as it was then. */
+unsigned LibMcrd_Announced(void);
+void LibMcrd_ProgressChanged(unsigned announced);
 void SaveMenu_State(MemoriesState *state);
 void DeckMenu_ShopState(MemoriesState *state);
 void TitleJump_State(MemoriesState *state);

@@ -304,52 +304,15 @@ def stale_markers(work: Path) -> None:
 
 
 def process_table() -> dict[int, tuple[int, str]]:
-    """{pid: (parent pid, executable name)} of the running processes. Windows only: elsewhere a restart
-    execs the same process, which is the one the test started."""
-    if os.name != "nt":
-        return {}
-    import ctypes
-    from ctypes import wintypes
-
-    class Entry(ctypes.Structure):
-        _fields_ = [("size", wintypes.DWORD), ("usage", wintypes.DWORD), ("pid", wintypes.DWORD),
-                    ("heap", ctypes.c_size_t), ("module", wintypes.DWORD), ("threads", wintypes.DWORD),
-                    ("parent", wintypes.DWORD), ("priority", wintypes.LONG), ("flags", wintypes.DWORD),
-                    ("exe", ctypes.c_char * 260)]
-
-    kernel = ctypes.WinDLL("kernel32")
-    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-    kernel.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
-    kernel.Process32First.argtypes = kernel.Process32Next.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
-    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-    snapshot = kernel.CreateToolhelp32Snapshot(2, 0)   # TH32CS_SNAPPROCESS
-    table: dict[int, tuple[int, str]] = {}
-    entry = Entry()
-    entry.size = ctypes.sizeof(Entry)
-    ok = kernel.Process32First(snapshot, ctypes.byref(entry))
-    while ok:
-        table[entry.pid] = (entry.parent, entry.exe.decode("mbcs", "replace").lower())
-        ok = kernel.Process32Next(snapshot, ctypes.byref(entry))
-    kernel.CloseHandle(snapshot)
-    return table
+    """yfm_control's (a seek's restart follows the game the same way)."""
+    return yfm_control.process_table()
 
 
 def restarted_games(root: int) -> set[int]:
-    """The game processes that descend from `root`, the process the test started, and are still running.
-    A Windows restart is the crash monitor starting the game again (a child of the monitor, which is root) or,
-    with no monitor, a new process started by the one that ends: its parent id is that dead process's. The
-    test never started either itself, so it finds them here, by their parent chain and the executable's
-    name, and ends them by pid only."""
-    table = process_table()
-    family = {root}
-    grown = True
-    while grown:
-        grown = False
-        for pid, (parent, name) in table.items():
-            if parent in family and pid not in family and name == EXE.name.lower():
-                family.add(pid)
-                grown = True
-    return {pid for pid in family if pid in table}
+    """The game processes that descend from `root`, the process the test started, and are still running (yfm_control's
+    descendants: a Windows restart is the crash monitor starting the game again, or with no monitor a new process started by
+    the one that ends). The test never started either itself, so it finds them there and ends them by pid only."""
+    return yfm_control.descendants(root, EXE.name)
 
 
 def end_restarted_games(root: int) -> None:
@@ -1367,7 +1330,8 @@ def a_play_that_stops_keeps_the_replays_mods(work: Path, file: Path) -> None:
     log_path = work / "keep" / "game.log"
     try:
         game.step(300)
-        before = log_path.read_text(encoding="utf-8", errors="replace")
+        # The game's output reaches the file through the crash monitor's relay, a little after the channel's reply.
+        before = log_until(log_path, lambda text: "2 mods and " in text and "follow the recording" in text)
         assert "2 mods and " in before and "follow the recording" in before and "replay is over" not in before
         assert settings_file.read_bytes() == settings_bytes, "the game saved the replay's mods during the play"
         try:
@@ -2184,7 +2148,7 @@ def main() -> int:
         mod_data_from_here(work)
         mod_data_hostile_ini(work)
     except BaseException:
-        print(f"player_replay_test: kept {work}")
+        print(f"player_replay_test: kept {str(work).encode('ascii', 'backslashreplace').decode()}")   # the console may not take the path
         raise
     shutil.rmtree(work, ignore_errors=True)
     print("player_replay_test: passed")

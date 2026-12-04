@@ -442,6 +442,8 @@ refused:
 }
 /* From memory (state.h): the image is copied, as apply() frees what it
  * applies, and no tower is asked. */
+int Memories_NativeStateAtBoundary(void) { return boundary(); }
+
 int Memories_NativeStateLoadFromMemory(const MemoriesStateImage *in, char *why, size_t size)
 {
     uint8_t *image;
