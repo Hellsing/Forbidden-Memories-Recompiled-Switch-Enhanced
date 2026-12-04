@@ -109,6 +109,9 @@ Linux and macOS Apple Silicon are supported. Windows uses WSL2 or the
 a host LLVM 21 build of the guest IR pass. The pinned LLVM is fetched into
 `tmp/switch`; no system LLVM is required.
 
+On Windows, [WSL2 build host](wsl2.md) records the Ubuntu 24.04 setup and the
+checks it must pass.
+
 1. Install devkitPro's pacman
    ([devkitPro's guide](https://devkitpro.org/wiki/Getting_Started)), then:
 
