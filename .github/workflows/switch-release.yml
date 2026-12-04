@@ -123,7 +123,7 @@ jobs:
           # portable host tests of the shared runtime. Before the Switch build,
           # so a failure names the tests rather than the cross build.
           sudo apt-get install -y --no-install-recommends cmake libpng-dev
-          cmake -S . -B tmp/switch/cmake-test -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B tmp/switch/cmake-test -DBUILD_TESTING=ON
           cmake --build tmp/switch/cmake-test -j 4
           ctest --test-dir tmp/switch/cmake-test --output-on-failure
       - name: Build the Switch homebrew without a disc
