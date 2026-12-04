@@ -4,7 +4,7 @@
 - **Amended by:** [0007](0007-fusion-borders-are-printed.md) — the shipped
   purple list is the printed Fusion Monster set, not the game's fusion results
 - **Date:** 2026-12-03
-- **Deciders:** fork maintainer
+- **Deciders:** project maintainer
 - **Related:** `notes/modding.md` → "Card frames", `notes/more-cards.md` →
   "Frame color", `mods/card-borders`, `src/pc/cards/cards.c`,
   `src/game/duel_card.h`

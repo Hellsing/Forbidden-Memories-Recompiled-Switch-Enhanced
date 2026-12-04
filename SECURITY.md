@@ -34,16 +34,19 @@ In scope:
 
 Out of scope:
 
-- the upstream PC/macOS/Android ports (report upstream);
+- the original project's PC/macOS/Android ports, FM Editor, mod SDK and
+  matching tools (report upstream);
 - Konami's game, assets, or emulator behavior;
 - piracy, ROM distribution, or modified-console setup guides;
 - physical console compromise unrelated to this homebrew.
 
 ## Handling secrets
 
-`SYNC_TOKEN` is a fine-grained GitHub token stored only as a repository secret.
-If it is exposed: revoke it, rotate it, audit recent workflow runs, and open a
-private advisory. Never paste a token into an issue, log, commit, or chat.
+This repository needs no long-lived secret. CI uses the workflow token with
+`contents: read`, and a release job uses GitHub's own token for the draft.
+If a credential is ever exposed: revoke it, rotate it, audit recent workflow
+runs, and open a private advisory. Never paste a token into an issue, log,
+commit, or chat.
 
 ## Response
 

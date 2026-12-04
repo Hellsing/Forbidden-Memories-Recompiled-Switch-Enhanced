@@ -14,21 +14,20 @@ releases", and `.github/workflows/switch-release.yml`.
 ## 0. Pick the version
 
 ```text
-vX.Y.Z-switch.N      a Switch build of upstream vX.Y.Z (full release)
-vX.Y.Z-dev.N         a fork milestone (GitHub pre-release; never /releases/latest)
+vX.Y.Z-switch.N      a Switch release (full release)
+vX.Y.Z-dev.N         a development milestone (GitHub pre-release; never /releases/latest)
 ```
 
-- `X.Y.Z` is the upstream release the fork is based on; a `-dev.N` release
-  names that base in its notes.
-- `N` starts at `1` for that upstream release or milestone, then increments
-  for Switch-only fixes.
+- `X.Y.Z` is the release line's base version; a `-dev.N` release says what it is
+  based on in its notes.
+- `N` starts at `1` for that line or milestone, then increments for Switch-only
+  fixes.
 - Never reuse or move a tag. A dev build is published as a **pre-release**, not
   as a full release.
 
-Check drift:
+Check existing tags:
 
 ```sh
-python tools/agent/upstream_status.py
 git tag --list "v*" --sort=-version:refname
 ```
 
@@ -43,19 +42,20 @@ git status --short --branch
 
 Requirements:
 
-- `master` is the intended commit and includes the upstream merge;
-- `merge.ours.driver` is `true`;
+- `master` is the intended commit;
 - no retail data, secrets, `tmp/` or `dist/` is staged;
 - the working tree is clean before tagging.
 
 ## 2. Build
 
-On `ubuntu-24.04` (the tag workflow; macOS Apple Silicon works too) with devkitPro:
+On `ubuntu-24.04` (the tag workflow; Linux and macOS Apple Silicon work too)
+with devkitPro:
 
 ```sh
 export MEMORIES_VERSION=vX.Y.Z-switch.N
-python3 tools/pc/build.py --target switch
-python3 tools/pc/package_switch.py --version "$MEMORIES_VERSION"
+python3 tools/switch/build.py
+python3 tools/switch/package_switch.py --version "$MEMORIES_VERSION"
+python3 tools/switch/test_package.py --version "$MEMORIES_VERSION"
 ```
 
 Record:
@@ -88,7 +88,7 @@ Checks:
 ## 4. Tag and draft
 
 ```sh
-git tag -a vX.Y.Z-switch.N -m "vX.Y.Z-switch.N: the Switch homebrew on upstream vX.Y.Z"
+git tag -a vX.Y.Z-switch.N -m "vX.Y.Z-switch.N"
 git push origin vX.Y.Z-switch.N
 ```
 
@@ -116,12 +116,13 @@ Publish the draft only after the console pass. Then verify from the public side:
 - assets download and checksums match;
 - the README install steps still describe the ZIP correctly;
 - `user/` survives an upgrade from the previous release;
-- the release notes name the upstream base and the Switch changes.
+- the release notes describe the source commit and the Switch changes.
 
 ## 7. Fix forward
 
 - Switch-only fix: commit on `master`, tag `vX.Y.Z-switch.(N+1)`.
-- Fork milestone: commit on `master`, tag `vX.Y.Z-dev.N` as a pre-release.
-- Upstream fix: merge the upstream release, tag `vX.Y.Z-switch.1`.
+- Development milestone: commit on `master`, tag `vX.Y.Z-dev.N` as a pre-release.
+- An imported original-project change: an ordinary reviewed port commit, tag the
+  next `N`.
 - Published tag is immutable. If the wrong artifact shipped, publish a new `N`
   and mark the old release notes as superseded.

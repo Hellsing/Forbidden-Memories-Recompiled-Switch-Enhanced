@@ -1,26 +1,28 @@
 # Contributing
 
-This repository is the **Switch homebrew fork** of
+This repository is the **Nintendo Switch homebrew** build of
 [Yu-Gi-Oh! Forbidden Memories Recompiled](https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled).
-It follows upstream stable releases by merging them into `master`; it never
-rebases `master`.
+It is a standalone Switch project: it does not merge upstream releases, and it
+ships no PC, macOS or Android build.
 
 ## Where a change belongs
 
 | Change | Repository |
 | --- | --- |
-| Decompilation, matching, PC/macOS/Android behavior | Upstream |
+| Decompilation, matching, PC/macOS/Android behavior, FM Editor, mod SDK | [Original project](https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled) |
 | Switch platform, libnx, `.nro` packaging, Switch UI/input, Switch releases | Here |
-| A fix that benefits every platform | Upstream first, then merge here |
+| A fix that benefits every platform | Upstream first, then an ordinary port decision here |
 
-Switch-only problems belong in this fork's issues. PC/macOS/Android problems
-belong upstream.
+Switch-only problems belong in this repository's issues. PC/macOS/Android
+problems and tooling questions belong upstream.
 
 ## Setup
 
-Requirements: Git, Python 3.9+, and — only for a real Switch build — macOS on
-Apple Silicon with devkitPro (`switch-dev`, `switch-sdl2`, `switch-mesa`,
-`switch-freetype`, `switch-libpng`, `switch-zlib`, `switch-harfbuzz`).
+Requirements: Git, Python 3.9+, CMake for the host tests, and — only for a real
+Switch build — Linux or macOS Apple Silicon with devkitPro (`switch-dev`,
+`switch-sdl2`, `switch-mesa`, `switch-freetype`, `switch-libpng`,
+`switch-zlib`, `switch-harfbuzz`). On Windows, run the build and host tests
+under WSL2 or use CI.
 
 ```sh
 python tools/agent/setup_repo.py
@@ -29,9 +31,8 @@ python tools/agent/rules_check.py
 python -m unittest discover -s tools/agent/tests
 ```
 
-`setup_repo.py` configures the local clone: hooks path, `merge.ours` driver for
-the fork-owned files, `rerere`, merge-not-rebase pulls, and the commit template.
-Run it once per clone.
+`setup_repo.py` configures the local clone: hooks path, `rerere`,
+merge-not-rebase pulls, and the commit template. Run it once per clone.
 
 ## The one rule that matters most
 
@@ -39,17 +40,17 @@ Run it once per clone.
 `SLUS_014.11`, memory cards or save states. The pre-commit hook and CI enforce
 this; do not bypass them.
 
-You need your own legally obtained USA disc image to run or build the game
-locally. The build itself needs no disc.
+You need your own legally obtained USA disc image to run the game locally. The
+build itself needs no disc.
 
 ## Verification
 
 | What you changed | What to run |
 | --- | --- |
 | Docs, rules, agent tooling | `python tools/agent/rules_check.py` + unit tests |
-| Native port C | Portable CMake tests (see `AGENTS.md` §4) + CI |
+| Shared runtime C | `tests/host/` target via CMake/CTest (WSL2 or CI) + CI |
 | Switch platform C | Switch CI build (`ubuntu-24.04`, PR and tag) + console smoke |
-| Matching/decomp | `make match` to the retail SHA-256 |
+| Matching/decomp | A local private-disc match; this repository has no matching workflow |
 | Release | Full checklist in `docs/agent/rules/50-release.md` |
 
 A local Windows checkout cannot produce the authoritative Switch build. Say
@@ -67,16 +68,17 @@ How: consume the toggle before the guest input mapping.
 Verify: switch CI build + console smoke (firmware 19.0.1, Atmosphère 1.8.0)
 ```
 
-Merge commits from upstream keep their generated message.
+Merge commits keep their generated message.
 
 ## Pull requests
 
-- Keep the diff focused. Fork-owned files are listed in `AGENTS.md` §3.
+- Keep the diff focused. Project-owned files are listed in `AGENTS.md` §3.
 - Include the verification you actually ran, and name what you could not run.
 - For a Switch behavior change, attach `log.txt` excerpts and, when relevant,
   before/after screenshots at 1x and the resolution you tested.
 - Do not include personal saves, retail files, or `tmp/` output.
-- Upstream merges are separate PRs titled `Merge upstream vX.Y.Z`.
+- Do not reintroduce PC build targets, PC test trees, upstream-sync workflows,
+  the FM Editor or the mod SDK.
 
 ## Releases
 
@@ -87,16 +89,16 @@ vX.Y.Z-switch.N
 vX.Y.Z-dev.N
 ```
 
-`N` starts at 1 for an upstream release and increments for Switch-only fixes.
-A `-dev.N` tag is a fork milestone pre-release, not a release of an upstream
-version: it names the upstream base it builds on and is never the
+`N` starts at 1 for a release line and increments for Switch-only fixes.
+A `-dev.N` tag is a development milestone pre-release and is never the
 `/releases/latest` download.
 A tag run drafts a GitHub release; it is published only after a console pass.
 See `docs/agent/rules/50-release.md`.
 
 ## License
 
-The port code (`src/pc/`, `tools/pc/`, `tests/pc/`, `mods/`, `examples/` and the
-build/play scripts) is MIT. Keep the copyright notice and link back to the
-upstream. The game and its assets belong to Konami; nothing here grants rights
-to them.
+The Switch port and its tooling (`src/pc/`, `tools/switch/`, `tests/host/`,
+`mods/`, `CMakeLists.txt` and the release scripts) are MIT. Keep the copyright
+notice and link back to the original project. The original decompilation and
+PC ports remain their authors' MIT work; the game and its assets belong to
+Konami, and nothing here grants rights to them.

@@ -6,7 +6,7 @@ makes, what each opponent drops, and what each opponent's deck is dealt
 from. The rules sit in `mod.json` beside everything else, name cards the
 way a person would, and combine with other mods' rules instead of
 overwriting them. The worked example is
-[`examples/mods/rule-tables`](../examples/mods/rule-tables/mod.json).
+[`examples/mods/rule-tables`](UPSTREAM.md).
 What each guardian star gets against each other, and the stars themselves,
 are `guardian_stars` ([Mods](modding.md#guardian-stars-names-icons-new-stars-and-matchups)).
 

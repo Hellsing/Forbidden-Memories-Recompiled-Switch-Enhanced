@@ -173,7 +173,7 @@ extern s32 D_8009B118;
  * The array spelling is a lever, not a size. Every one of the four is
  * compiled and assembled at -G8, where a byte-sized global would otherwise be
  * reached %gp_rel, and an array is what escapes that -- the table in
- * notes/build.md, second row. All four already write the same incomplete-array
+ * the original build notes, second row. All four already write the same incomplete-array
  * form, so this declaration reproduces it exactly and no arm is needed.
  *
  * It is only ever indexed at [0], in all four files, so nothing here claims

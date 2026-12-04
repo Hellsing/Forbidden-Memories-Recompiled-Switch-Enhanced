@@ -1,6 +1,10 @@
-# macOS ARM64 runtime
+# Translated ARM64 runtime
 
-The macOS target runs the game's existing 32-bit PS1 address model in a
+> The translated memory model described here is the one the Switch build
+> uses. The macOS build itself lives in the
+> [original repository](https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled).
+
+The translated runtime runs the game's existing 32-bit PS1 address model in a
 64-bit ARM process. Guest pointers stored by the game remain 32-bit tokens;
 native host pointers remain 64-bit. The runtime registers PS1 address ranges independently of their host
 allocations and resolves guest data accesses into native memory. It also resolves

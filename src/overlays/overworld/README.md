@@ -34,7 +34,7 @@ function inventories are therefore identical, and one matching source can
 serve both modules through an entry in each module's `_matching_c.json`.
 
 Module-scoped symbol evidence is kept in
-[`notes/research/Unchiga_Symbols/modules/overworld.txt`](../../../notes/research/Unchiga_Symbols/modules/overworld.txt).
+[`notes/research/Unchiga_Symbols/modules/overworld.txt`](../../../notes/UPSTREAM.md).
 
 Both variants now have accepted Splat layouts under
 `config/slus_01411/overlays/` and share the matching sources in this directory.
@@ -51,7 +51,7 @@ other variable the game C leaves undefined, so the port reads the 1056 bytes
 the overworld package delivers from the disc there, as the console does. With
 the retail disc they are the initializer's bytes (the map's frames are the
 same, pixel for pixel); a mod's `data` patch of them (the FM Editor's Map tab,
-[`tools/pc/fm_editor`](../../../tools/pc/fm_editor/README.md)) changes the
+[`tools/pc/fm_editor`](../../../notes/UPSTREAM.md)) changes the
 map. The package is `WA_MRG.MRG` sectors `8153` (before the coup) or `8311`
 (after, flag `0x47`), and the table starts `0x11A8` bytes into either. The
 alternate table at `0x1E54` holds the same bytes; no reader of it has been

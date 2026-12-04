@@ -15,12 +15,6 @@
 /tmp/
 /dist/
 
-# Locally installed or downloaded tool dependencies
-/tools/downloads/
-/tools/environments/
-/tools/toolchains/
-/tools/vendor/
-
 # Tool-generated language caches
 **/__pycache__/
 *.py[cod]

@@ -1,4 +1,4 @@
-# AGENTS.md — Yu-Gi-Oh! Forbidden Memories Recompiled (Nintendo Switch)
+﻿# AGENTS.md — Yu-Gi-Oh! Forbidden Memories Recompiled (Nintendo Switch)
 
 This is the operating contract for every AI agent working in this repository.
 It does not replace the project's own documentation. It says which document wins,
@@ -7,10 +7,10 @@ how work is planned, and what evidence a change must carry.
 Read in this order:
 
 1. `.github/copilot-instructions.md` — decompilation, matching, metadata and C
-   conventions. Authoritative for `src/game/`, `config/`, `tools/project/`.
+   conventions. Authoritative for `src/game/`, `config/`.
 2. `notes/switch.md` — Switch port, toolchain, memory layout, mods, packaging.
-   Authoritative for `src/pc/platform/switch*`, `tools/pc/switch*`.
-3. `docs/agent/rules/` — fork-specific rules, summarized here.
+   Authoritative for `src/pc/platform/switch*`, `tools/switch/`.
+3. `docs/agent/rules/` — repository rules, summarized here.
 4. `docs/adr/` — decisions that are expensive to reverse.
 
 If this file and a linked document disagree about platform behavior, the linked
@@ -22,8 +22,9 @@ document wins. Update this file in the same change that invalidates it.
 
 **What it is.** A native decompilation/recompilation of *Yu-Gi-Oh! Forbidden
 Memories* (PS1, USA, SLUS-01411), built as a `.nro` homebrew for a Nintendo
-Switch 1 running Atmosphère. The upstream project runs on Windows, Linux, macOS
-and Android; this fork adds and maintains the Switch port and releases it.
+Switch 1 running Atmosphère. This is a standalone Switch project based on the
+original Yu-Gi-Oh! Forbidden Memories Recompiled work; it is not a fork that
+tracks upstream releases.
 
 **What ships.** `yfm-redecomp-<version>-switch.nro` and
 `yfm-redecomp-<version>-switch.zip`, with SHA-256 files, built from a tag on
@@ -34,7 +35,7 @@ images, or any user save. The player supplies their own legally obtained disc.
 
 **Success.** A player can install the ZIP over an older release, start the
 homebrew in place of a game, play with their existing save, use the built-in
-mods and menus, and update to the next upstream release without losing data.
+mods and menus, and update to the next Switch release without losing data.
 
 ---
 
@@ -45,14 +46,14 @@ These are hard rules. A change that violates one is rejected even if it works.
 1. **No retail data.** Never commit, read for convenience, upload, or attach
    `game/`, `*.bin`, `*.cue`, `*.iso`, `*.chd`, `*.pbp`, `SLUS_014.11`, memory
    cards, or save states. `game/` is ignored and immutable. BYO disc.
-2. **No secrets in the tree.** `SYNC_TOKEN` exists only as a GitHub repository
-   secret. Never print it, echo it, commit it, or pass it on a command line.
-3. **Fork history is merge-only.** Never rebase, amend, or force-push `master`.
-   Never rewrite a published tag. Upstream merges are real merge commits.
-4. **Fork-owned surface is protected.** `AGENTS.md`, `.opencode/**`,
-   `.githooks/**`, `tools/agent/**`, `docs/agent/**` and
-   `.github/workflows/agent-rules.yml` are `merge=ours` in `.gitattributes`.
-   Do not "fix" an upstream merge by deleting them.
+2. **No secrets in the tree.** No credentials, tokens, keys, or `.env` files.
+   A credential is never printed, echoed, committed, or passed on a command line.
+3. **Switch-only surface.** The PC builds, matching/decompilation tools, FM
+   Editor, mod SDK, Android and macOS products do not live here. Their home is
+   the original repository linked from `README.md`. Do not reintroduce PC build
+   targets, PC test trees, or PC workflows.
+4. **Published history is not rewritten.** No rebase, amend, or force-push of
+   `master`. Never rewrite a published tag. Fix forward with a new commit.
 5. **Switch code mods are link-time only.** Horizon gives homebrew no executable
    memory. Never add `dlopen`/`mmap(PROT_EXEC)` loading of mod code on Switch.
    Code mods ship inside the `.nro`; data mods load from the SD card.
@@ -61,43 +62,44 @@ These are hard rules. A change that violates one is rejected even if it works.
    pass.
 7. **No silent dependency growth.** A new runtime dependency, vendored tool, or
    network call in the build needs an ADR and a license/size review.
-8. **Only fork workflows run.** `switch-release.yml`,
-   `switch-sync-upstream.yml` and `agent-rules.yml` are active. Upstream
-   workflows stay in the tree but disabled; do not re-enable them.
-9. **Matching is byte-exact.** For `src/game/` and `tools/project/`, functional
+8. **Only the Switch workflows run.** `switch-release.yml` and
+   `agent-rules.yml` are active. Do not add PC, matching, or upstream-sync
+   workflows.
+9. **Matching is byte-exact.** For `src/game/` and `config/`, functional
    equivalence is not enough. Preserve instruction bytes, relocations, object
    order, section placement, size and the final SHA-256. Do not simplify
    intentionally odd source to make it prettier.
 10. **"Verified" names its environment.** Local Windows analysis is not a build.
     A green CI build is not console acceptance. State which one you actually did.
+11. **Attribution stays.** The original authors' MIT notice and credits stay in
+    `README.md`, the packaged README and `LICENSE`. Do not imply endorsement.
 
 ---
 
 ## 3. Repository map
 
-| Path | Owns | Merge behavior |
+| Path | Owns | Change rule |
 | --- | --- | --- |
-| `src/game/`, `config/`, `tools/project/` | Upstream decompilation and matching | Upstream wins |
-| `src/pc/` | Native port, including the Switch platform layer | Merge carefully |
-| `tools/pc/` | PC/Switch build, packaging, tool descriptors | Merge carefully |
-| `tests/pc/` | Native unit, contract and smoke tests | Merge carefully |
-| `mods/` | Built-in code mods and data mods | Merge carefully |
-| `languages/` | European text packs used by the port | Upstream wins |
-| `notes/` | Durable research and workflows | Upstream wins |
-| `AGENTS.md`, `.opencode/`, `docs/agent/`, `tools/agent/`, `.githooks/` | Fork agent operating system | Fork wins |
-| `docs/adr/`, `docs/product/` | Fork decisions and product quality bar | Fork-owned, resolve manually if upstream adds |
-| `.github/workflows/switch-*` | Switch build, release and upstream sync | Fork wins |
-| `.github/workflows/agent-rules.yml` | Repository invariant checks | Fork wins |
+| `src/game/`, `config/` | Decompilation and matching | Retail bytes win |
+| `src/pc/` | Shared native runtime, including the Switch platform layer | Edit carefully |
+| `tools/switch/` | Switch build, packaging, guest IR pass, package smoke test | Project-owned |
+| `tests/host/`, `CMakeLists.txt` | Portable host tests (save, state, mod, memory) | Project-owned |
+| `mods/` | Built-in code mods and data mods | Edit carefully |
+| `languages/` | European text packs used by the port | Retail bytes win |
+| `notes/` | Durable research and workflows | Edit carefully |
+| `AGENTS.md`, `.opencode/`, `docs/agent/`, `tools/agent/`, `.githooks/` | Agent operating system | Project-owned |
+| `docs/adr/`, `docs/product/` | Decisions and product quality bar | Project-owned |
+| `.github/workflows/switch-*`, `agent-rules.yml` | Switch build, release and invariants | Project-owned |
 
 Rules for the map:
 
 - Read `notes/switch.md` before touching any Switch-specific file.
-- Read the relevant `notes/` document and `.github/copilot-instructions.md`
-  before touching matching code.
+- Read `.github/copilot-instructions.md` before touching matching code.
 - Keep scratch work under `tmp/`; it is ignored. Never use paths outside the
   repository for build output, probes or logs.
-- Generated output under `tmp/splat/` and `tmp/generated/` is never edited or
-  committed.
+- Generated output under `tmp/` is never edited or committed.
+- `src/pc/` keeps its historical name: it is the shared runtime, not a PC
+  product. Do not rename it.
 
 ---
 
@@ -107,9 +109,9 @@ There are four environments. They are not interchangeable.
 
 | Environment | Can do | Cannot do | Authority |
 | --- | --- | --- | --- |
-| Windows workstation (this checkout) | Docs, rules, Python tooling, static review, git work, and the native CTest tree with the pinned llvm-mingw (`tools/pc/check_pc_windows.py`) | Authoritative Switch build, console run | Analysis and native-test host |
+| Windows workstation | Docs, rules, Python tooling, static review, git work, and the portable host tests under WSL2 | Native Switch build, console run | Analysis and rules host |
 | `ubuntu-24.04` GitHub runner | Rules, portable CMake tests, and the Switch release build (pinned LLVM 21 + devkitA64) | Real console behavior | Release-build and regression authority |
-| macOS Apple Silicon (local) | The same Switch build with devkitPro | CI automation | Supported build host (ADR 0005) |
+| macOS Apple Silicon | The same Switch build with devkitPro (supported local host) | CI automation | Supported build host (ADR 0005) |
 | Switch 1 + Atmosphère | Boot, memory layout, input, rendering, saves, performance | Reproducible clean build | Acceptance authority |
 
 ### Commands
@@ -120,22 +122,18 @@ python tools/agent/preflight.py
 python tools/agent/rules_check.py
 python -m unittest discover -s tools/agent/tests
 
-# Portable native tests (Linux/macOS; needs the project toolchain)
-cmake -S . -B tmp/pc/cmake-test -DBUILD_TESTING=ON
-cmake --build tmp/pc/cmake-test
-ctest --test-dir tmp/pc/cmake-test --output-on-failure
+# Portable host tests (Linux/macOS; runs under WSL2 on Windows)
+cmake -S . -B tmp/switch/cmake-test -DBUILD_TESTING=ON
+cmake --build tmp/switch/cmake-test
+ctest --test-dir tmp/switch/cmake-test --output-on-failure
 
-# Native test gate on Windows: fetches the pinned llvm-mingw, CMake, Ninja and
-# static libraries into tmp/pc the first time, then configures, builds, runs
-# CTest and the Windows-only gates. MSVC is not a supported compiler.
-python tools/pc/check_pc_windows.py
-
-# Switch build (macOS Apple Silicon + devkitPro only)
-MEMORIES_VERSION=vX.Y.Z-switch.N python3 tools/pc/build.py --target switch
-python3 tools/pc/package_switch.py --version vX.Y.Z-switch.N
+# Switch build (Linux or macOS Apple Silicon; CI on ubuntu-24.04)
+MEMORIES_VERSION=vX.Y.Z-switch.N python3 tools/switch/build.py
+python3 tools/switch/package_switch.py --version vX.Y.Z-switch.N
+python3 tools/switch/test_package.py --version vX.Y.Z-switch.N
 
 # Deploy to a networked console
-nxlink -s tmp/pc/switch/memories.nro
+nxlink -s tmp/switch/memories.nro
 ```
 
 `python tools/agent/verify.py` runs the checks that are possible here, marks the
@@ -148,10 +146,9 @@ rest `NOT PERFORMED`, and writes a JSON report under `.ecc/reports/`.
 | Docs / rules only | `rules_check.py` passes; links resolve; no build claim |
 | `tools/agent/**` | Unit tests pass; `rules_check.py` passes |
 | Switch platform C | Switch verification build passes (`ubuntu-24.04`, for a PR and for a tag); console smoke or a named owner + issue for the missing console run |
-| Native port C | Relevant `tests/pc/` target passes (`python tools/pc/check_pc_windows.py` on Windows); CI build passes |
-| Upstream merge | Clean merge, `ubuntu-24.04` tag build, console smoke, new `-switch.N` tag |
+| Shared runtime C | Relevant `tests/host/` target passes (WSL2 or CI); CI build passes |
 | Release | Console acceptance, SHA-256, draft release notes, upgrade-over-old test |
-| Matching/decomp | Clean `make match` reaches the retail SHA-256 on the upstream tree or a local private-disc run; this fork's matching workflows are disabled |
+| Matching/decomp | A local private-disc match; this repository has no matching workflow |
 
 Never write "tested" or "works" without naming the environment and the command.
 Never turn a missing check into a pass.
@@ -175,7 +172,7 @@ Every row also ends on `origin`: committed on the working branch and pushed
 
 ### 5.2 Red → Green → Refactor
 
-- Prefer a failing test first. For C behavior, add or extend a `tests/pc/`
+- Prefer a failing test first. For C behavior, add or extend a `tests/host/`
   case; run it and capture the failure.
 - For matching work, the "red" state is a candidate that does not reproduce the
   bytes; the "green" state is the full-executable match.
@@ -242,56 +239,37 @@ Report the **pushed** commit hash and the remote branch. `git status --short`
 is empty and the branch is level with its upstream. Leave work local only when
 the user explicitly asked for a review, a diff, or a checkpoint without a
 commit, or when the push is impossible (no credentials, remote rejected): say
-so and name exactly what is left unpushed. Never force-push, never push
-`upstream`, and never publish a release before its console acceptance
-(`docs/agent/rules/50-release.md`). A credential is never printed, echoed or
-passed on a command line.
+so and name exactly what is left unpushed. Never force-push and never publish a
+release before its console acceptance (`docs/agent/rules/50-release.md`). A
+credential is never printed, echoed or passed on a command line.
 
 A missing check does not block the commit: record `Verify: NOT PERFORMED +
 owner` and keep the gap visible.
 
 ---
 
-## 6. Upstream sync
+## 6. The original project
 
-The fork follows upstream stable releases. `master` is upstream plus the Switch
-port, kept up by merges — never a rebase.
+This repository does not merge from upstream. The PC, macOS and Android builds,
+the matching/decompilation tooling, the FM Editor and the mod SDK live in the
+original project:
 
-```sh
-python tools/agent/upstream_status.py          # read-only drift report
-git fetch upstream tag vX.Y.Z
-git switch master
-git merge vX.Y.Z
-```
+- `https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled`
+- `https://github.com/krystalgamer/memories-decomp`
 
-Conflict protocol:
-
-1. Stop if the conflict touches matching code you do not understand.
-2. `src/game/`, `config/`, `tools/project/`, `notes/`: take upstream unless the
-   Switch port genuinely needs a change.
-3. `src/pc/`, `tools/pc/`, `tests/pc/`, `mods/`: preserve both intents; run the
-   native tests and the Switch build.
-4. `README.md`: ours (`merge=ours`). `AGENTS.md` and fork-owned paths: ours.
-5. `.github/workflows/`: keep upstream files for future merges, but they must
-   remain disabled; only `switch-*` and `agent-rules` run.
-6. Abort rather than guess: `git merge --abort`, then open an issue listing the
-   conflicting files.
-
-After a successful merge: build on `ubuntu-24.04`, smoke on console, tag
-`vX.Y.Z-switch.1`, push the tag, test the draft, publish. A Switch-only fix gets
-the next `N` (`vX.Y.Z-switch.N+1`).
-
-Full procedure: `docs/agent/rules/20-fork-and-upstream.md` and
-`notes/switch.md` → "Fork releases".
+An upstream change is imported only as an ordinary, reviewed port decision: read
+the change, decide whether the Switch needs it, and carry the smallest part that
+does. There is no sync workflow, no `upstream` remote requirement, and no
+merge-driver machinery. Published tags and releases are never rewritten.
 
 ---
 
 ## 7. Releases
 
-- Tag formats: `v<upstream>.<minor>.<patch>-switch.<N>` for a Switch build of
-  an upstream release (e.g. `v0.3.0-switch.3`), and
-  `v<X>.<Y>.<Z>-dev.<N>` for a fork milestone (e.g. `v0.1.0-dev.1`), which is
-  a GitHub **pre-release** and never `/releases/latest`.
+- Tag formats: `v<X>.<Y>.<Z>-switch.<N>` for a Switch release (e.g.
+  `v0.3.0-switch.3`), and `v<X>.<Y>.<Z>-dev.<N>` for a development milestone
+  (e.g. `v0.1.0-dev.1`), which is a GitHub **pre-release** and never
+  `/releases/latest`.
 - `switch-release.yml` builds every push and PR; a tag drafts a release.
 - **A draft is not a release.** Publish only after a console pass.
 - Every release carries the `.nro`, the SD-card ZIP, and `.sha256` files.
@@ -328,20 +306,18 @@ Details: `docs/agent/rules/40-security-legal.md`.
   `docs/adr/` and durable operations in `docs/agent/`.
 - Compact at phase boundaries (research → plan → implementation → release), not
   mid-implementation.
-- Before a long session, check `python tools/agent/preflight.py`; after a
-  release, run `config-gc` / `skill-stocktake` if the local ECC setup changed.
+- Before a long session, check `python tools/agent/preflight.py`.
 
 ---
 
 ## 10. ECC routing
 
-The local ECC installation provides the generic skills. This repo adds five
+The local ECC installation provides the generic skills. This repo adds four
 project skills that take precedence by ID:
 
 | Task | Use |
 | --- | --- |
 | Build, deploy, diagnose the Switch port | `switch-port` |
-| Merge an upstream release | `upstream-sync` |
 | Cut a Switch release | `switch-release` |
 | Review C, ABI, memory, libnx | `c-review` |
 | Produce a verification report | `evidence-verify` |
@@ -372,7 +348,8 @@ Full map with entry points: `docs/agent/ECC-SKILL-MAP.md`.
 Stop and ask a human when:
 
 - A change would touch retail data, secrets, tags, or published releases.
-- An upstream merge conflicts in matching code, memory layout, or save format.
+- A change would reintroduce a PC build target, matching tool, FM Editor, mod
+  SDK, or an upstream-sync workflow.
 - A test can only pass by weakening the build-ID check, memory guard, or
   licensing boundary.
 - A release is about to be published without a console run.

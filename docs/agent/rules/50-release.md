@@ -6,28 +6,25 @@ is not a release. A CI green check is not a console pass.
 ## Version
 
 ```text
-vX.Y.Z-switch.N      a Switch build of the upstream release vX.Y.Z (full release)
-vX.Y.Z-dev.N         a fork milestone (GitHub pre-release; never /releases/latest)
+vX.Y.Z-switch.N      a Switch release (full release)
+vX.Y.Z-dev.N         a development milestone (GitHub pre-release; never /releases/latest)
 ```
 
-- `X.Y.Z` is the stable upstream release this fork is based on. A `-dev.N`
-  release names that base in its notes even when the milestone is not a
-  rebuild of a newer upstream tag.
+- `X.Y.Z` is the release line's base version. A `-dev.N` release says what it
+  is based on in its notes.
 - `N` starts at 1 and increments for Switch-only fixes or the next milestone.
 - No reuse and no moved tags. A published release is immutable; fix forward.
 
 ## Preflight
 
 ```sh
-python tools/agent/upstream_status.py
 python tools/agent/preflight.py
 python tools/agent/rules_check.py
 python -m unittest discover -s tools/agent/tests
 git status --short --branch
 ```
 
-- `master` contains the intended upstream merge.
-- `merge.ours.driver` is `true`.
+- `master` contains the intended change.
 - The tree is clean; no `tmp/`, `dist/`, retail data or secret is staged.
 - The tag does not already exist locally or remotely.
 
@@ -35,8 +32,9 @@ git status --short --branch
 
 ```sh
 export MEMORIES_VERSION=vX.Y.Z-switch.N
-python3 tools/pc/build.py --target switch
-python3 tools/pc/package_switch.py --version "$MEMORIES_VERSION"
+python3 tools/switch/build.py
+python3 tools/switch/package_switch.py --version "$MEMORIES_VERSION"
+python3 tools/switch/test_package.py --version "$MEMORIES_VERSION"
 ```
 
 Record:
@@ -74,7 +72,8 @@ Record firmware, Atmosphère, install method, resolution, HD pack and mods.
 
 Only after the console pass:
 
-1. Confirm the draft is not a pre-release and its notes name the upstream base.
+1. Confirm the draft has the right release kind and its notes describe the
+   change.
 2. Publish.
 3. Download the public assets and verify checksums.
 4. Verify the README install steps still match the ZIP.
@@ -84,7 +83,8 @@ Only after the console pass:
 ## Fix forward
 
 - Switch-only fix: new commit on `master`, next `N`.
-- Upstream fix: merge the upstream release, `-switch.1`.
+- An imported original-project change: an ordinary reviewed port commit, next
+  `N`.
 - Wrong artifact shipped: publish a new `N`; mark the old release notes as
   superseded. Never move the tag.
 

@@ -332,7 +332,8 @@ extern s32 D_8009B130;
  * Without it the load hoists above the store and fills that slot itself, the
  * nop goes, and the function ends four bytes earlier -- which is the whole of
  * the size difference, 0x1d07fc against 0x1d0800. The same pinning is already
- * recorded for D_8009B0F4 in notes/decompilation-workflow.md; it is the
+ * recorded for D_8009B0F4 by the original project's decompilation notes
+ * (notes/UPSTREAM.md); it is the
  * ordinary consequence of a volatile access sitting between a store and a
  * dependent load.
  *

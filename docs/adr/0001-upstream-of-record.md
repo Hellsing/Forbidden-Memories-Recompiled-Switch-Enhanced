@@ -1,7 +1,7 @@
 # 0001 — The upstream of record is krystalgamer
 
 Date: 2026-12-02
-Status: Accepted
+Status: Superseded by [ADR 0008](0008-switch-only-repository.md)
 
 ## Context
 

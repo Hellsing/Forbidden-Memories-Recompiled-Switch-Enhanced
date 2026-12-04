@@ -1,19 +1,20 @@
-# 0005 — Fork versioning: upstream releases and dev pre-releases
+# 0005 — Release versioning: switch releases and dev pre-releases
 
-- **Status:** Accepted
+- **Status:** Accepted; terminology amended by
+  [0008](0008-switch-only-repository.md)
 - **Date:** 2026-12-03
-- **Deciders:** fork maintainer
+- **Deciders:** project maintainer
 - **Related:** `.github/workflows/switch-release.yml`, `.github/workflows/agent-rules.yml`,
   `tools/agent/rules_check.py`, `docs/adr/0002-build-verification-topology.md`,
-  `notes/switch.md` → "Fork releases"
+  `notes/switch.md` → "Releases"
 
 ## Context
 
-The fork used one tag family, `vX.Y.Z-switch.N`, for a Switch build of the
-upstream release `vX.Y.Z`. It has started to ship its own milestones (the
+The project originally used one tag family, `vX.Y.Z-switch.N`, for a Switch
+build based on version `X.Y.Z`. It has started to ship its own milestones (the
 controller-driven panels, the fusion field badge), which are not a rebuild of a
-new upstream release. Numbering those as another `-switch.N` would claim an
-upstream base they do not have.
+newer base. Numbering those as another `-switch.N` would claim a base they do
+not have.
 
 GitHub marks a release as a pre-release with a flag, and `/releases/latest`
 ignores pre-releases. The tag itself carries no such meaning; the workflow must.
@@ -31,14 +32,12 @@ Two tag families, both immutable once pushed:
 
 | Tag | Meaning | GitHub release |
 | --- | --- | --- |
-| `vX.Y.Z-switch.N` | a Switch build of upstream release `vX.Y.Z`; `N` counts Switch-only fixes | full release, `/releases/latest` |
-| `vX.Y.Z-dev.N` | a fork milestone, not an upstream rebuild | **pre-release**, never `/releases/latest` |
+| `vX.Y.Z-switch.N` | a Switch release; `X.Y.Z` is the base version and `N` counts Switch-only fixes | full release, `/releases/latest` |
+| `vX.Y.Z-dev.N` | a development milestone, not a rebuild of a newer base | **pre-release**, never `/releases/latest` |
 
 Rules:
 
-1. A `-dev.N` tag names the upstream base it builds on in its release notes
-   (`UPSTREAM_BASE` in the workflow until a dev line follows a newer upstream
-   release).
+1. A `-dev.N` tag describes the base it builds on in its release notes.
 2. Both families are validated by `tools/agent/rules_check.py` and by the
    workflow's "Release tag" step; a tag that matches neither fails the run.
 3. A tag run drafts a GitHub release; it is published only after a console
@@ -54,7 +53,7 @@ Rules:
 
 Good:
 
-- A milestone can ship without pretending to be an upstream release.
+- A milestone can ship without pretending to be a rebuild of a newer base.
 - Pre-release status is explicit and `/releases/latest` stays a stable build.
 - Releases no longer depend on a single, currently unreliable runner pool.
 
@@ -67,10 +66,10 @@ Costs:
 
 ## Alternatives considered
 
-- **Reuse `-switch.N` for milestones.** Rejected: it claims an upstream base
+- **Reuse `-switch.N` for milestones.** Rejected: it claims a base
   the build does not have.
 - **Wait for macOS capacity.** Rejected as a release gate; the same tree and
   toolchain versions build on Linux and the output is verified by the portable
   suite.
 - **Publish dev builds as full releases.** Rejected: they would become
-  `/releases/latest` and displace the stable upstream-based build.
+  `/releases/latest` and displace the stable release.

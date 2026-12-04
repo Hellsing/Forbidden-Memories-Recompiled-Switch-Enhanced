@@ -61,15 +61,6 @@ class SecretScanTests(unittest.TestCase):
         kinds = [kind for _, kind in rc.scan_text_for_secrets(text)]
         self.assertIn("private-key", kinds)
 
-    def test_sync_token_literal(self) -> None:
-        text = "SYNC_TOKEN=" + token("a", 32)
-        kinds = [kind for _, kind in rc.scan_text_for_secrets(text)]
-        self.assertIn("sync-token-value", kinds)
-
-    def test_secret_reference_is_not_a_value(self) -> None:
-        text = "SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}"
-        self.assertEqual(rc.scan_text_for_secrets(text), [])
-
     def test_plain_prose_is_clean(self) -> None:
         text = "The token is provided through repository secrets."
         self.assertEqual(rc.scan_text_for_secrets(text), [])
@@ -104,14 +95,25 @@ class AttributeTests(unittest.TestCase):
     def test_parse_and_find(self) -> None:
         text = """
         # comment
-        README.md merge=ours
-        .opencode/** merge=ours
         *.sh text eol=lf
+        languages/*.txt text eol=lf
         """
         entries = rc.parse_attributes(text)
-        self.assertTrue(rc.has_attribute(entries, "README.md", "merge=ours"))
-        self.assertTrue(rc.has_attribute(entries, ".opencode/**", "merge=ours"))
-        self.assertFalse(rc.has_attribute(entries, ".opencode/**", "text"))
+        self.assertTrue(rc.has_attribute(entries, "*.sh", "text"))
+        self.assertTrue(rc.has_attribute(entries, "languages/*.txt", "eol=lf"))
+        self.assertFalse(rc.has_attribute(entries, "*.sh", "merge=ours"))
+
+
+class SwitchOnlySurfaceTests(unittest.TestCase):
+    def test_removed_pc_surfaces_are_named(self) -> None:
+        self.assertIn("tests/pc", rc.REMOVED_SURFACES)
+        self.assertIn("tools/pc", rc.REMOVED_SURFACES)
+        self.assertIn("tools/project", rc.REMOVED_SURFACES)
+        self.assertIn(".github/workflows/switch-sync-upstream.yml", rc.REMOVED_SURFACES)
+
+    def test_the_switch_build_is_not_removed(self) -> None:
+        self.assertNotIn("tools/switch", rc.REMOVED_SURFACES)
+        self.assertNotIn("tools/switch/build.py", rc.REMOVED_SURFACES)
 
 
 class ModManifestTests(unittest.TestCase):

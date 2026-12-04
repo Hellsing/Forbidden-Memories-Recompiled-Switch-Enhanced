@@ -8,9 +8,9 @@ reduction, not novelty.
 
 ### 1. Agent operating system and executable rules
 
-- **Why:** the fork has hard invariants that a generic agent can violate.
-- **Done when:** `AGENTS.md`, five project skills, `tools/agent/` checks, hooks
-  and `agent-rules.yml` are merged; a deliberate rule violation fails locally
+- **Why:** the project has hard invariants that a generic agent can violate.
+- **Done when:** `AGENTS.md`, four project skills, `tools/agent/` checks, hooks
+  and `agent-rules.yml` are in place; a deliberate rule violation fails locally
   and in CI.
 - **Evidence:** `rules_check.py`, unit tests, one red/green hook demo.
 
@@ -25,10 +25,11 @@ reduction, not novelty.
 
 ### 3. Release preflight automation
 
-- **Why:** a release depends on tag format, upstream base, build ID, hashes and
-  a console pass; manual checks drift.
-- **Done when:** `upstream_status.py` + `verify.py` + the release checklist
-  produce one report with every gate marked PASS / FAIL / NOT PERFORMED.
+- **Why:** a release depends on tag format, build ID, hashes and a console
+  pass; manual checks drift.
+- **Done when:** `verify.py` + `tools/switch/test_package.py` + the release
+  checklist produce one report with every gate marked PASS / FAIL / NOT
+  PERFORMED.
 - **Evidence:** a dry run against the current `v0.3.0-switch.2`.
 
 ### 4. Save-integrity smoke
@@ -62,7 +63,7 @@ reduction, not novelty.
 - **Why:** data mods are untrusted input; a malformed manifest or path escape
   should fail cleanly.
 - **Done when:** the loader validates paths, sizes, types and required fields,
-  and the behavior is covered by a `tests/pc/` case.
+  and the behavior is covered by a `tests/host/` case.
 - **Evidence:** malformed-mod fixtures and a passing test.
 
 ### 8. Reproducible package manifest
@@ -91,17 +92,16 @@ reduction, not novelty.
 
 ### 11. HD pack one-step install
 
-- **Why:** the current flow requires finding the upstream release, unpacking
-  `assets-hd`, and choosing a higher internal resolution.
+- **Why:** the current flow requires finding the original project's release,
+  unpacking `assets-hd`, and choosing a higher internal resolution.
 - **Done when:** the README and in-app guidance make the path unambiguous, or a
   verified installer copies it safely without touching `user/`.
 
-### 12. Upstream contribution pipeline
+### 12. Original-project contribution pipeline
 
-- **Why:** Switch fixes that benefit every platform should not live only in the
-  fork.
-- **Done when:** a Switch fix is prepared as a minimal upstream PR, with the
-  fork's merge path documented, and at least one fix lands upstream.
+- **Why:** Switch fixes that benefit every platform should not live only here.
+- **Done when:** a Switch fix is prepared as a minimal PR to the original
+  project, and at least one fix lands there.
 
 ## Explicit non-goals
 

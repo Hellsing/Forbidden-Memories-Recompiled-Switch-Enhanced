@@ -89,18 +89,11 @@ message instead of loading it and silently showing no colors.
 
 ## Regenerating the table
 
-The ids are generated, not hand-written:
-
-```sh
-python tools/pc/card_border_frames.py
-python tools/pc/card_border_frames.py --check
-python -m unittest tools.agent.tests.test_card_border_frames
-```
-
-`mod.json` is the source of truth once generated; the test fails when the
-committed table and `notes/` disagree. The purple ids come from the committed
-research file, not from the fusion tables; regenerating *that* needs network
-access and is described in `notes/research/card-types/README.md`.
+The ids are generated, not hand-written. The generator lives in the original
+project (`notes/UPSTREAM.md`); this repository ships the generated table.
+`mod.json` is the source of truth once generated. The purple ids come from the
+committed research file, not from the fusion tables; regenerating *that* needs
+network access and is described in `notes/research/card-types/README.md`.
 
 Version 1.1 dropped the 92 ordinary monsters that 1.0 colored purple and added
 19 printed Fusion Monsters. The setting key, its default and the mod API level

@@ -9,20 +9,18 @@ Never commit, upload, attach or paste:
 - memory cards (`*.mcr`, `*.mcd`, `*.srm`, `*.gme`, `*.mcs`, `*.psv`);
 - save states or user settings from a real console.
 
-The player supplies their own disc. CI may use a private URL to the retail
-executable for the upstream matching build; that secret belongs to upstream's
-workflow, not this fork's Switch build. The Switch build needs no disc.
+The player supplies their own disc. The Switch build needs no disc, and this
+repository has no matching workflow that would need one.
 
 ## Secrets
 
-- `SYNC_TOKEN` is a fine-grained GitHub token for this repository only:
-  Contents, Workflows, Actions and Issues read/write. It lives in repository
-  secrets, never in the tree, logs, issues or chat.
+- This repository needs no long-lived secret. CI uses the workflow token with
+  `contents: read`; the release job uses GitHub's own token for the draft.
 - Workflows must not print secrets. A command that echoes an environment
   variable is a finding.
 - If a secret leaks: revoke, rotate, audit runs, and open a private advisory.
-- Do not add a second long-lived token if the workflow's `GITHUB_TOKEN` with the
-  right permissions can do the job.
+- Do not add a long-lived token if the workflow's `GITHUB_TOKEN` with the right
+  permissions can do the job.
 
 ## GitHub Actions
 
@@ -32,8 +30,8 @@ workflow, not this fork's Switch build. The Switch build needs no disc.
 - Pin third-party actions to a reviewed major version or commit; do not add an
   action that executes unpinned remote code.
 - A workflow that pushes must say why the default token is insufficient.
-- Fork PRs do not receive secrets; a job that needs one must fail clearly, not
-  silently skip the check.
+- Pull requests from forks do not receive secrets; a job that needs one must
+  fail clearly, not silently skip the check.
 
 ## Runtime
 
@@ -51,14 +49,16 @@ workflow, not this fork's Switch build. The Switch build needs no disc.
   devkitPro portlibs and SDL2 shim already in use.
 - Do not vendor a toolchain, binary blob or generated archive without recording
   its source, version, hash and license.
-- Keep downloaded tools under `tools/downloads/` (ignored), never in the tree.
+- Keep downloaded tools under `tmp/switch/tools/` (ignored), never in the tree.
 - A build that fetches from the network must fail closed and verify a hash.
 
 ## Licensing
 
-- The port (`src/pc/`, `tools/pc/`, `tests/pc/`, `mods/`, `examples/`, build and
-  play scripts) is MIT. Keep the copyright notice and link to the upstream.
-- The decompilation builds on `memories-decomp`; preserve its attribution.
+- The Switch port and tooling (`src/pc/`, `tools/switch/`, `tests/host/`,
+  `mods/`, `CMakeLists.txt`, release scripts) is MIT. Keep the copyright notice
+  and link to the original project.
+- The original decompilation and PC ports build on `memories-decomp` and the
+  Recompiled project; preserve their attribution.
 - Yu-Gi-Oh! and Forbidden Memories belong to Konami. The MIT license does not
   grant rights to the game, its art, music, text or trademarks.
 - The European text packs are existing project data. Do not expand their scope,

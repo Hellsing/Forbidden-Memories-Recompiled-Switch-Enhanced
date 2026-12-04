@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Configure this clone for the fork's git workflow.
+"""Configure this clone for the Switch repository's git workflow.
 
-Idempotent. Changes only local git config and, if missing, the `upstream`
-remote. Never touches tracked files, history, tags or remotes other than
-upstream.
+Idempotent. Changes only local git config and the executable bits of the
+hooks. Never touches tracked files, history, tags or remotes.
 
     python tools/agent/setup_repo.py
     python tools/agent/setup_repo.py --check
@@ -19,12 +18,10 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
 ROOT = Path(__file__).resolve().parents[2]
-UPSTREAM_URL = "https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled.git"
 
 CONFIG: Dict[str, str] = {
     "core.hooksPath": ".githooks",
     "core.autocrlf": "false",
-    "merge.ours.driver": "true",
     "rerere.enabled": "true",
     "pull.rebase": "false",
     "fetch.prune": "true",
@@ -74,12 +71,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         missing.append((key, expected))
         print("WARN  %s = %r (want %r)" % (key, current, expected))
 
-    remote = git("remote", "get-url", "upstream")
-    if remote.returncode == 0:
-        print("PASS  remote upstream = %s" % remote.stdout.strip())
-    else:
-        missing.append(("remote.upstream", UPSTREAM_URL))
-        print("WARN  remote upstream is missing")
+    if git("remote", "get-url", "origin").returncode != 0:
+        print("WARN  remote origin is missing")
 
     if args.check:
         print()
@@ -90,18 +83,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
 
     for key, expected in missing:
-        if key == "remote.upstream":
-            added = git("remote", "add", "upstream", expected)
-            if added.returncode != 0:
-                print("FAIL  could not add upstream: %s" % added.stderr.strip(), file=sys.stderr)
-                return 1
-            print("SET   remote upstream = %s" % expected)
-        else:
-            changed = git("config", "--local", key, expected)
-            if changed.returncode != 0:
-                print("FAIL  could not set %s: %s" % (key, changed.stderr.strip()), file=sys.stderr)
-                return 1
-            print("SET   %s = %s" % (key, expected))
+        changed = git("config", "--local", key, expected)
+        if changed.returncode != 0:
+            print("FAIL  could not set %s: %s" % (key, changed.stderr.strip()), file=sys.stderr)
+            return 1
+        print("SET   %s = %s" % (key, expected))
 
     if os.name != "nt":
         for hook in HOOKS:

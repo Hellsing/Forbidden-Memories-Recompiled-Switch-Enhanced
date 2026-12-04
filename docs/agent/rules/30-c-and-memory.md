@@ -1,7 +1,7 @@
 # 30 — C, memory and the Switch
 
-This is the fork-specific checklist. `.github/copilot-instructions.md` remains
-authoritative for upstream matching and naming. `notes/switch.md` is
+This is the project-specific checklist. `.github/copilot-instructions.md`
+remains authoritative for matching and naming. `notes/switch.md` is
 authoritative for the platform.
 
 ## Types and conventions
@@ -95,13 +95,12 @@ Rules:
 
 | Area | Check |
 | --- | --- |
-| Guest/translated runtime | `tests/pc/translated_*`, `state_*`, `native_call_marshalling_test` |
-| Memory/pointers | `tests/pc/libmcrd_arm64_test`, `state_native_memory_test`, `g32` check |
-| Mods | `mods_*`, `mod_import_test`, `object_loader_test`, `mods_builtin_test` |
-| Save states | `state_io_test`, `state_remap_test`, `state_translated_test` |
-| Controls/menu | `controls_*`, `menu_*`, `button_layout_test` |
-| Rendering | `render_smoke`, `soft_gpu_test`, `libgs_*`, `pgxp_test` |
-| Platform | `macos-15` build + console smoke; no local substitute |
+| Guest/translated runtime | `tests/host/state_*`, `tests/host/core_test.c` |
+| Memory/pointers | `tests/host/core_test.c`; review of `G32` placement |
+| Mods | `tests/host/mods_test.c`, `tests/host/json_test.c` |
+| Save files | `tests/host/save_slots_test.c`, `tests/host/save_menu_test.c` |
+| Platform | Switch build + console smoke; no local substitute |
 
 The list is a map, not a guarantee. Run the targets that match the change and
-say which ones you ran.
+say which ones you ran. The wider PC test inventory was removed with the PC
+builds; its home is the original repository.

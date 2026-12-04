@@ -15,8 +15,6 @@
     { "action": "edit", "resource": ".git/*", "effect": "deny" },
     { "action": "shell", "resource": "git push --force*", "effect": "deny" },
     { "action": "shell", "resource": "git push -f*", "effect": "deny" },
-    { "action": "shell", "resource": "git push upstream*", "effect": "deny" },
-    { "action": "shell", "resource": "git remote set-url upstream*", "effect": "deny" },
     { "action": "shell", "resource": "git filter-branch*", "effect": "deny" },
     { "action": "shell", "resource": "git filter-repo*", "effect": "deny" },
     { "action": "shell", "resource": "git reset --hard*", "effect": "ask" },

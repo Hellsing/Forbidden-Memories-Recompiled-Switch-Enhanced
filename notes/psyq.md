@@ -88,7 +88,7 @@ executable must remain unchanged.
 ## Psy-Q signature sweep
 
 Tier 1 evidence used to be gathered one function at a time. It is now produced
-in bulk by [`tools/project/psyq_signatures.py`](../tools/project/psyq_signatures.py),
+in bulk by [`tools/project/psyq_signatures.py`](UPSTREAM.md),
 which matches lab313ru's Psy-Q 4.6 `psx_psyq_signatures` catalogue against the
 payload. The catalogue is a third-party download rather than a vendored file,
 so the tool takes a path to it and fetches nothing:
@@ -346,7 +346,7 @@ the zero at record offset `+0x00` is a literal null value. The complete
 executable remains byte-identical.
 
 The comparison
-[symbol catalogue](research/Unchiga_Symbols/known_functions.md) proposed
+[symbol catalogue](UPSTREAM.md) proposed
 `__SN_ENTRY_POINT`, `__main`, and `__do_global_dtors` for these addresses, and
 that was tier 5 evidence -- a catalogue with nothing local behind it -- so the
 inventory kept its own names.
@@ -1730,7 +1730,7 @@ families also retain marker encodings. Register-transfer helpers such as
 `gte_stopz` instead contain ordinary COP2 assembly directly.
 
 Do not assume those command markers are already drop-in native PSX words.
-The [historical end-to-end probe](research/matching-evidence.md#no-gte-command-instruction-can-currently-be-emitted-from-c)
+The [historical end-to-end probe](UPSTREAM.md)
 shows that profiles without a translation preserve the marker unchanged.
 The accepted `gcc_2_8_1_g8_split_psyq_rtps` profile now uses
 `tools/project/normalize_psyq_rtps.py` to translate only the RTPS marker to

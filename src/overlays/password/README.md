@@ -17,7 +17,7 @@ their final data sector, so they must not be treated as one interchangeable
 module image.
 
 Module-scoped symbol evidence is kept in
-[`notes/research/Unchiga_Symbols/modules/password.txt`](../../../notes/research/Unchiga_Symbols/modules/password.txt).
+[`notes/research/Unchiga_Symbols/modules/password.txt`](../../../notes/UPSTREAM.md).
 
 The verified executable phase is tracked in
 [`config/slus_01411/overlays.json`](../../../config/slus_01411/overlays.json).

@@ -23,7 +23,7 @@ its resident load banks.
   module bytes without building the module; see below.
 - [`../mrg-files.md`](../mrg-files.md) documents the MRG container evidence and
   development-path strings.
-- [`../research/Unchiga_Symbols/modules.md`](../research/Unchiga_Symbols/modules.md)
+- [`../research/Unchiga_Symbols/modules.md`](../UPSTREAM.md)
   is an external reference for screen-module identities and per-module symbol
   files.
 
@@ -77,7 +77,7 @@ compiler profile. Require the complete overlay match after the change.
 The qualified kind distinguishes different functions at the same reused
 virtual address. Do not register an overlay function as an unqualified
 resident `function` merely because its name is known. See
-[`../semantic-naming-pass.md`](../semantic-naming-pass.md#module-scoped-function-records)
+[`../semantic-naming-pass.md`](../UPSTREAM.md)
 for validation and duplicate rules.
 
 ## Getting the archives

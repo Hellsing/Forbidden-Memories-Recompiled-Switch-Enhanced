@@ -12,7 +12,7 @@ demand by a skill, a command, or a reviewer.
 | Rules | `docs/agent/rules/` | When a skill or reviewer points here |
 | Procedures | `.opencode/skills/` | When the task matches the skill description |
 | Entry points | `.opencode/commands/` | When a human types `/verify`, `/release`, etc. |
-| Executable checks | `tools/agent/` | Preflight, rules, verification, upstream drift |
+| Executable checks | `tools/agent/` | Preflight, rules, verification |
 | Local guards | `.githooks/` | Commit and push |
 | Remote guards | `.github/workflows/agent-rules.yml` | PR and `master` push |
 | Decisions | `docs/adr/` | When a choice is expensive to reverse |
@@ -28,10 +28,10 @@ demand by a skill, a command, or a reviewer.
    mechanical invariants.
 3. **Evidence names its environment.** Local, CI, and console are different
    claims. `evidence-verify` enforces the distinction.
-4. **Fork-owned surface is small and protected.** The agent system lives in
-   paths upstream does not touch, and those paths are `merge=ours`.
-5. **No silent automation.** Tools report; they do not rewrite history, merge
-   upstream, tag releases, or publish. Those are explicit human decisions.
+4. **Project-owned surface is small.** The agent system is ordinary repository
+   content; it needs no merge attributes or special remote.
+5. **No silent automation.** Tools report; they do not rewrite history, tag
+   releases, or publish. Those are explicit human decisions.
 
 ## Common entry points
 
@@ -39,13 +39,11 @@ demand by a skill, a command, or a reviewer.
 python tools/agent/preflight.py       # what can this machine do?
 python tools/agent/rules_check.py     # repository invariants
 python tools/agent/verify.py          # local verification report
-python tools/agent/upstream_status.py # read-only upstream drift
-python tools/agent/setup_repo.py      # hooks, merge driver, commit template
+python tools/agent/setup_repo.py      # hooks, pull strategy, commit template
 python -m unittest discover -s tools/agent/tests
 ```
 
-Slash commands: `/preflight`, `/verify`, `/review-c`, `/sync-upstream`,
-`/release`.
+Slash commands: `/preflight`, `/verify`, `/review-c`, `/release`.
 
 ## Changing the system
 
@@ -66,7 +64,7 @@ is not enforced is a wish.
 
 | Cadence | Action |
 | --- | --- |
-| Each upstream merge | Verify active workflows, merge driver, tag naming, `notes/switch.md` accuracy |
+| Each release line | Verify active workflows, tag naming, `notes/switch.md` accuracy |
 | Each release | Run the full `evidence-verify` report and the console checklist |
 | Monthly | `config-gc` for local ECC bloat; review `tmp/agent/` leftovers |
 | Quarterly | `skill-stocktake` on project skills; remove stale commands or rules |
@@ -74,6 +72,7 @@ is not enforced is a wish.
 
 ## Scope boundary
 
-This system is for the Switch fork. Upstream decompilation work still follows
-`.github/copilot-instructions.md` and the upstream review process. Do not send
-fork-only agent rules upstream unless they are genuinely useful there.
+This system is for the Switch project. Matching work still follows
+`.github/copilot-instructions.md`. The original project's PC, macOS, Android and
+matching work has its own review process; do not move these repository rules
+there unless they are genuinely useful.

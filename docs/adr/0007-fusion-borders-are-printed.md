@@ -2,10 +2,9 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-03
-- **Deciders:** fork maintainer
+- **Deciders:** project maintainer
 - **Related:** [0006](0006-card-frames.md), `mods/card-borders`,
-  `tools/pc/card_border_frames.py`,
-  `notes/research/card-types/README.md`
+  `notes/research/card-types/README.md`, `notes/UPSTREAM.md`
 
 ## Context
 

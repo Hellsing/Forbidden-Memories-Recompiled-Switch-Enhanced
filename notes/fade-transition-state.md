@@ -231,7 +231,7 @@ rather than add anything, so they keep their addresses until a caller
 distinguishes them.
 
 These are code-derived conclusions, not a new emulator result. The older
-[screen-fade observations, F87-F92](research/Unchiga_Symbols/findings.md#screen-fade-to-black-circle-out-of-free-duel-x-back-in----session-2026-09-02)
+[screen-fade observations, F87-F92](UPSTREAM.md)
 describe particular menu runs; their eight-unit step and approximate
 48-frame duration are not universal API guarantees. The frame-sync producer
 now bounds its published `D_8009B0D8` values to `1` or `2` as described

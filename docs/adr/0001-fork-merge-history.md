@@ -1,6 +1,6 @@
 # 0001 — Merge-only fork history
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR 0008](0008-switch-only-repository.md)
 - **Date:** 2026-12-02
 - **Deciders:** fork maintainer
 - **Related:** `notes/switch.md` → "Fork releases", `.gitattributes`,

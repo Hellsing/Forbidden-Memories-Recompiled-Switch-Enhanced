@@ -1,12 +1,9 @@
 name: Switch release
 
-# This fork's own build (notes/switch.md, "Fork releases"). Every push to
-# master and every pull request builds the homebrew as a check; a
-# vX.Y.Z-switch.N tag (pushed by hand, or by switch-sync-upstream.yml after an
-# upstream release) or a vX.Y.Z-dev.N fork milestone also makes a draft release
-# with the .nro and the ZIP, to test on a Switch and publish. The upstream's
-# workflows stay in the tree, so its changes merge cleanly, but are disabled on
-# this repository.
+# The repository's only release build (notes/switch.md, "Releases"). Every
+# push to master and every pull request builds the homebrew as a check; a
+# vX.Y.Z-switch.N tag, or a vX.Y.Z-dev.N milestone, also makes a draft release
+# with the .nro and the ZIP, to test on a Switch and publish.
 
 on:
   push:
@@ -29,10 +26,10 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && !inputs.tag }}
 
 jobs:
-  # tools/pc/package_switch.py: the .nro on its own, and a ZIP to unpack onto
-  # the SD card's root. The pinned LLVM 21 and the guest IR pass come from the
-  # host's toolchain (macos_toolchain.json, linux_toolchain.json), with
-  # devkitPro's devkitA64, libnx and portlibs for linking.
+  # tools/switch/package_switch.py: the .nro on its own, and a ZIP to unpack
+  # onto the SD card's root. The pinned LLVM 21 and the guest IR pass come
+  # from the host's toolchain (macos_toolchain.json, linux_toolchain.json),
+  # with devkitPro's devkitA64, libnx and portlibs for linking.
   #
   # A tag builds the release artifact on ubuntu-24.04: the same pinned LLVM 21
   # and devkitA64 that pass the portable suite, and the pool that is reliably
@@ -82,11 +79,11 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: |
-            tmp/pc/llvm-macos
-            tmp/pc/llvm-linux
-            tmp/pc/tools/macos
-            tmp/pc/macos-deps
-          key: llvm21.1.8-${{ runner.os }}-${{ hashFiles('tools/pc/macos_toolchain.json', 'tools/pc/linux_toolchain.json', 'tools/pc/macos_deps.py', 'tools/pc/dependency_archives.py', 'tools/pc/fetch_tools.py') }}
+            tmp/switch/llvm-macos
+            tmp/switch/llvm-linux
+            tmp/switch/tools
+            tmp/switch/macos-deps
+          key: llvm21.1.8-${{ runner.os }}-${{ hashFiles('tools/switch/macos_toolchain.json', 'tools/switch/linux_toolchain.json', 'tools/switch/macos_deps.py', 'tools/switch/dependency_archives.py', 'tools/switch/fetch_tools.py') }}
       - name: Prepare the devkitPro cache folder
         if: runner.os == 'Linux'
         run: sudo mkdir -p /opt/devkitpro && sudo chown "$USER" /opt/devkitpro
@@ -95,16 +92,7 @@ jobs:
         with:
           path: /opt/devkitpro
           key: devkitpro-switch-v1
-      - name: devkitPro (devkitA64, libnx, Switch portlibs)
-        if: runner.os == 'macOS'
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/devkitpro-pacman.pkg" https://github.com/devkitPro/pacman/releases/latest/download/devkitpro-pacman-installer.pkg
-          sudo installer -pkg "$RUNNER_TEMP/devkitpro-pacman.pkg" -target /
-          sudo /opt/devkitpro/pacman/bin/pacman -Sy --noconfirm --needed switch-dev switch-sdl2 switch-mesa switch-freetype switch-libpng switch-zlib switch-harfbuzz
-          command -v pkg-config || brew install pkgconf
-          echo "DEVKITPRO=/opt/devkitpro" >> "$GITHUB_ENV"
       - name: devkitPro and LLVM's system libraries (devkitA64, libnx, portlibs)
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config zlib1g-dev libzstd-dev libxml2-dev
@@ -128,37 +116,31 @@ jobs:
             sudo /opt/devkitpro/pacman/bin/pacman -S --noconfirm --needed switch-dev switch-sdl2 switch-mesa switch-freetype switch-libpng switch-zlib switch-harfbuzz
           fi
           echo "DEVKITPRO=/opt/devkitpro" >> "$GITHUB_ENV"
-      - name: Portable tests (ubuntu)
+      - name: Host tests (ubuntu)
         if: runner.os == 'Linux'
         run: |
-          # The native port's own tests, which no workflow else runs on this
-          # fork (upstream's are disabled). Before the Switch build, so a
-          # failure names the tests rather than the cross build. The game's own
-          # units and the mod loader build 32-bit (gcc -m32) and the mod
-          # lifecycle test links a 32-bit -lpng for the pictures a mod reads;
-          # the disabled pc-build.yml installed the same for them.
-          sudo dpkg --add-architecture i386
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake libpng-dev libpng-dev:i386 \
-            zlib1g-dev:i386 gcc-multilib lld
-          cmake -S . -B tmp/pc/cmake-test -DBUILD_TESTING=ON
-          cmake --build tmp/pc/cmake-test -j 4
-          ctest --test-dir tmp/pc/cmake-test --output-on-failure
+          # Save files, save states, the mod loader and guest memory: the
+          # portable host tests of the shared runtime. Before the Switch build,
+          # so a failure names the tests rather than the cross build.
+          sudo apt-get install -y --no-install-recommends cmake libpng-dev
+          cmake -S . -B tmp/switch/cmake-test -DBUILD_TESTING=ON
+          cmake --build tmp/switch/cmake-test -j 4
+          ctest --test-dir tmp/switch/cmake-test --output-on-failure
       - name: Build the Switch homebrew without a disc
-        run: MEMORIES_VERSION="$PACKAGE_VERSION" python tools/pc/build.py --target switch
+        run: MEMORIES_VERSION="$PACKAGE_VERSION" python tools/switch/build.py
       - name: Keep the logs of a failed build
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: switch-build-logs
-          path: tmp/pc/switch/logs
+          path: tmp/switch/logs
           if-no-files-found: ignore
           retention-days: 7
       - name: Show why the build failed
         if: failure()
         run: |
-          if [ -d tmp/pc/switch/logs ]; then
-            files=$(grep -l -i 'error' tmp/pc/switch/logs/*.log 2>/dev/null || true)
+          if [ -d tmp/switch/logs ]; then
+            files=$(grep -l -i 'error' tmp/switch/logs/*.log 2>/dev/null || true)
             for log in $files; do
               echo "::group::$log"
               tail -n 40 "$log"
@@ -166,7 +148,9 @@ jobs:
             done
           fi
       - name: Package the .nro and the SD card archive
-        run: python tools/pc/package_switch.py --version "$PACKAGE_VERSION"
+        run: python tools/switch/package_switch.py --version "$PACKAGE_VERSION"
+      - name: Verify the package
+        run: python tools/switch/test_package.py --version "$PACKAGE_VERSION"
       - name: Upload the Switch homebrew
         uses: actions/upload-artifact@v4
         with:
@@ -197,16 +181,14 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.build.outputs.tag }}
           PRERELEASE: ${{ needs.build.outputs.prerelease }}
-          UPSTREAM: krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled
-          UPSTREAM_BASE: v0.3.0
         run: |
           case "$RELEASE_TAG" in
-            *-switch.*) base="${RELEASE_TAG%-switch.*}"; kind="release" ;;
-            *-dev.*) base="$UPSTREAM_BASE"; kind="fork dev pre-release" ;;
+            *-switch.*) kind="release" ;;
+            *-dev.*) kind="development pre-release" ;;
             *) echo "::error::$RELEASE_TAG has no known family"; exit 1 ;;
           esac
           cat > notes.md <<EOF
-          Nintendo Switch homebrew ($kind), based on the upstream release [$base](https://github.com/$UPSTREAM/releases/tag/$base) (its changes are listed there).
+          Nintendo Switch homebrew ($kind) for \`$RELEASE_TAG\`.
 
           **Install:** unpack \`yfm-redecomp-$RELEASE_TAG-switch.zip\` onto the SD card's root (or copy the \`.nro\` alone into \`sdmc:/switch/\`), put your USA disc's \`.bin\` in \`sdmc:/switch/yfm-redecomp/game/\` and start the homebrew **in place of a game** (hold **R** while starting any game). See the [README](https://github.com/$GH_REPO#readme).
 

@@ -1,4 +1,10 @@
-# Native PC foundation
+# Port architecture (shared runtime)
+
+> This note documents the shared native runtime that the Switch build
+> compiles. Its PC build and release instructions are historical: the PC,
+> macOS and Android builds and their tooling live in the
+> [original repository](https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled).
+> For the shipped target, see [Nintendo Switch](switch.md).
 
 The port is not playable. Two native builds exist:
 
@@ -6169,7 +6175,7 @@ adb install -r tmp/pc/android-x86/memories-x86.apk
   The variables, the release key (held by Unchiga, in the repository's
   secrets; releases are signed only by CI) and `package.py android-arm64`
   (`dist/yfm-redecomp-<version>-android-arm64.apk`, release key only) are
-  in [PC release](pc-release.md), "Android signing". `versionCode` and
+  in [PC release](UPSTREAM.md), "Android signing". `versionCode` and
   `versionName` come from the build's version (pc-release.md, "Version":
   `v0.3.0-preview.1` is 30041, `0.3.0-preview.1`). The release APK does not
   install over a debug-signed one (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`):
@@ -6990,7 +6996,7 @@ The probe checks GTE signed triangle area and native ordering-table pointers.
 It does not render a frame or boot the game. It must call `ResetGraph` to install
 the SDK's native callbacks before using `ClearOTagR`. PSY-Z logs its unimplemented
 `ResetCallback` during initialization; this remains a known integration gap.
-See [SDK evaluation](pc-sdk-evaluation.md) for the remaining coverage gaps.
+See [SDK evaluation](UPSTREAM.md) for the remaining coverage gaps.
 
 ## Retail GPU packet render test
 
@@ -7025,7 +7031,7 @@ have not been validated by this test.
 Packet traversal also has asset-independent sanitizer tests covering empty
 entries, split commands, cyclic/unaligned/out-of-range links, insufficient buffer
 space, terminal payloads and unsupported/truncated commands. See
-[frontend contracts](pc-frontend-contracts.md) for the recovered LIBGS/LIBDS and
+[frontend contracts](UPSTREAM.md) for the recovered LIBGS/LIBDS and
 frame-service requirements.
 
 ## Reference inputs and build

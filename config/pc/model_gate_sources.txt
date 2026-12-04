@@ -1,5 +1,5 @@
-# The C files of each native variant module (tools/pc/model_gate.py port writes this from
-# the upstream layouts; tools/pc/build_config.py compiles them). Paths from the repository root.
+# The C files of each native variant module (generated from the original project's
+# layouts; tools/switch/build_config.py compiles them). Paths from the repository root.
 [model_primary_38]
 src/native_overlays/spanish_model_primary/copy.c
 [model_primary_38_slot1]

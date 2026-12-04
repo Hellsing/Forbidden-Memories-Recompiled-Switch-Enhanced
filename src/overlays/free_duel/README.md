@@ -14,7 +14,7 @@ Verified boundaries:
 The package also contains phases loaded elsewhere; the five-sector executable
 phase is not a complete inner-file manifest. Module-scoped symbol evidence is
 kept in
-[`notes/research/Unchiga_Symbols/modules/free_duel.txt`](../../../notes/research/Unchiga_Symbols/modules/free_duel.txt).
+[`notes/research/Unchiga_Symbols/modules/free_duel.txt`](../../../notes/UPSTREAM.md).
 
 The verified executable phase is tracked in
 [`config/slus_01411/overlays.json`](../../../config/slus_01411/overlays.json).
