@@ -74,7 +74,8 @@ Mods
 ----
 Turn mods on and off in the Mods menu. The ones in
 sdmc:/switch/yfm-redecomp/mods/ come with this release; their code
-(3D Monsters, AI Hard Mode, Hand Camera, Yamyi Mods) is part of the .nro.
+(3D Monsters, AI Hard Mode, Hand Camera, Yamyi Mods, StarChip multiplier)
+is part of the .nro.
 Data mods (texture packs, card and drop changes) work: put each one's
 folder in the same mods/ folder. Other mods that contain code do not run
 on the Switch.
