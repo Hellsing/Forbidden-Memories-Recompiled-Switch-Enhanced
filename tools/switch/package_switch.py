@@ -82,12 +82,15 @@ on the Switch.
 
 Credits
 -------
-Switch port and this release: Hellsing. The original Yu-Gi-Oh! Forbidden
-Memories Recompiled project and its PC, macOS and Android ports are by Jose
-Silva (krystalgamer) and contributors, including MaChInEgUn3 and Cody
-(Unchiga), with Yamyi, Syzzle07 and others (MIT); the decompilation builds on
-memories-decomp. 3D Monsters, AI Hard Mode, Hand Camera and Yamyi Mods are
-their authors' mods.
+Switch port and this release: Hellsing. The Switch port this build started
+from is Yu-Gi-Oh! Forbidden Memories Recompiled for Nintendo Switch by
+Hitalo Loose (hitaloose):
+https://github.com/hitaloose/Yu-Gi-Oh-Forbidden-Memories-Recompiled
+The original Yu-Gi-Oh! Forbidden Memories Recompiled project and its PC,
+macOS and Android ports are by Jose Silva (krystalgamer) and contributors,
+including MaChInEgUn3 and Cody (Unchiga), with Yamyi, Syzzle07 and others
+(MIT); the decompilation builds on memories-decomp. 3D Monsters, AI Hard
+Mode, Hand Camera and Yamyi Mods are their authors' mods.
 
 The PC, macOS and Android builds, the FM Editor, the mod SDK and the
 matching tools live in the original repository:

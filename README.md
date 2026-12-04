@@ -7,10 +7,14 @@ data is included except the text of the European translations.
 This is the standalone **Switch Enhanced** build based on
 [Yu-Gi-Oh! Forbidden Memories Recompiled](https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled),
 which rebuilt the game from C that matches the original byte for byte and
-ported it to Windows, Linux, macOS and Android. This repository ships the
-Switch homebrew and nothing else. It is not affiliated with or endorsed by the
-original authors or Konami. Problems with the Switch build belong in this
-repository's [issues](https://github.com/Hellsing/Forbidden-Memories-Recompiled-Switch-Enhanced/issues).
+ported it to Windows, Linux, macOS and Android. The Switch port this build
+started from is
+[Yu-Gi-Oh! Forbidden Memories Recompiled for Nintendo Switch](https://github.com/hitaloose/Yu-Gi-Oh-Forbidden-Memories-Recompiled)
+by Hitalo Loose ([hitaloose](https://github.com/hitaloose)). This repository
+ships the Switch homebrew and nothing else. It is not affiliated with or
+endorsed by the original authors or Konami. Problems with the Switch build
+belong in this repository's
+[issues](https://github.com/Hellsing/Forbidden-Memories-Recompiled-Switch-Enhanced/issues).
 
 ![Your field at 4x resolution with 3D Monsters](docs/screenshots/field.jpg)
 
@@ -123,6 +127,10 @@ They are not maintained in this repository.
 ## Credits
 
 - **Switch port and releases:** Hellsing
+- **Original Switch port:** Hitalo Loose
+  ([hitaloose](https://github.com/hitaloose)), whose
+  [Yu-Gi-Oh! Forbidden Memories Recompiled for Nintendo Switch](https://github.com/hitaloose/Yu-Gi-Oh-Forbidden-Memories-Recompiled)
+  is the port this build started from
 - **Original project and PC/macOS/Android ports:** Jose Silva
   ([krystalgamer](https://github.com/krystalgamer)) and the Yu-Gi-Oh!
   Forbidden Memories Recompiled contributors, including MaChInEgUn3, Cody
