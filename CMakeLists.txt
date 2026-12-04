@@ -225,6 +225,10 @@ if(BUILD_TESTING)
     if(WIN32)
         target_link_libraries(memories_replay_seek_test PRIVATE memories_pc_fs)   # the start state's path is UTF-8
     endif()
+    # The replay remote's pure parts (replay_remote.h): its presses, MEMORIES_REPLAY_REMOTE_AT, the play's clock, the
+    # strip's layout.
+    add_executable(memories_replay_remote_test tests/pc/replay_remote_test.c src/pc/debug/replay_remote.c)
+    target_compile_definitions(memories_replay_remote_test PRIVATE MEMORIES_REPLAY_REMOTE_PURE)
     add_executable(memories_translated_state_symbols_test tests/pc/translated_state_symbols_test.c
                    src/pc/guest/translated_state_symbols.c)
     add_executable(memories_control_protocol_test tests/pc/control_protocol_test.c src/pc/debug/control_protocol.c)
@@ -238,7 +242,7 @@ if(BUILD_TESTING)
         target_link_libraries(memories_symbols_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
     foreach(target memories_deck_shop_test memories_entry_layout_test memories_state_remap_test
-            memories_state_io_test memories_state_pages_test memories_replay_seek_test memories_control_protocol_test memories_control_net_test memories_symbols_test
+            memories_state_io_test memories_state_pages_test memories_replay_seek_test memories_replay_remote_test memories_control_protocol_test memories_control_net_test memories_symbols_test
             memories_translated_state_symbols_test memories_dead_stack_test)
         target_include_directories(${target} PRIVATE src)
         if(NOT MSVC)
@@ -255,6 +259,7 @@ if(BUILD_TESTING)
     add_test(NAME pc_state_io COMMAND memories_state_io_test)
     add_test(NAME pc_state_pages COMMAND memories_state_pages_test)
     add_test(NAME pc_replay_seek_unit COMMAND memories_replay_seek_test)
+    add_test(NAME pc_replay_remote_unit COMMAND memories_replay_remote_test)
     # Save states across translated builds: carried right or refused.
     add_test(NAME pc_translated_state_symbols COMMAND memories_translated_state_symbols_test)
     add_test(NAME pc_control_protocol COMMAND memories_control_protocol_test)
@@ -1494,6 +1499,13 @@ if(Python3_Interpreter_FOUND)
             COMMAND "${Python3_EXECUTABLE}" tests/pc/replay_seek_test.py
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
         set_tests_properties(pc_replay_seek PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200)
+        # The replay remote (notes/replays.md, "Jumping in a replay"): MEMORIES_REPLAY_REMOTE_AT's presses land where they
+        # should and the play matches its recording after them, the restart with and without a client, a press never lost,
+        # the refusals told once. Needs the game and MEMORIES_DISC.
+        add_test(NAME pc_replay_remote
+            COMMAND "${Python3_EXECUTABLE}" tests/pc/replay_remote_test.py
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        set_tests_properties(pc_replay_remote PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 3600)
         # A control client is answered while the game is paused: info, step 0, peek
         # and quit; the rest waits (notes/agent-control.md). Needs the game and
         # MEMORIES_DISC; skipped without them, as on CI.

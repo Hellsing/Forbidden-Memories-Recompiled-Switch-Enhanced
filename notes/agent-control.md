@@ -391,6 +391,18 @@ build with the old combination; the eight smoke cases unchanged.
     monitor, waiting for a new process that does not come, connects again to the same game after 10 s. Under the Windows monitor the game has ended before the
     restart is tried, and the monitor takes the marker back. "To the start" (S3's
     key) is this restart with no `seek` line (`Recorder_SeekRestart(-1, ...)`).
+
+    **A restart the client did not ask for.** The replay remote (notes/replays.md, "The remote": its L2, or
+    its jump before the first checkpoint of a play from boot, pressed on the window's pad, from File > Replay or
+    by `MEMORIES_REPLAY_REMOTE_AT`) restarts the play the same way (`Control_RestartPlay`): the game stops
+    listening, keeps its port for the new game, and lets the client go with no line, so a command in flight
+    (a `step`) sees the connection end (`ControlError`, or `OSError` on Windows). `Game.follow_restart(timeout)`
+    then connects again as `seek` does after its own restart (on Windows without the crash monitor the new game
+    is a new process, which the Game adopts; which kind it is was learnt when the Game connected) and returns the
+    new game's `info`. The new game plays from boot and waits for the client at its first frame
+    (`MEMORIES_CONTROL_WAIT`), as after `seek`'s restart; a jump's restart then runs to its frame once resumed,
+    and lands with no answer owed (nobody asked it). A restart that fails listens again on the same port, and
+    `follow_restart` finds the same game after a while.
   - `info`: `ok frame F vblank V mode M build B jumps J clock C replay R` (M the raw
     mode byte `D_8009B26C`, B the build id in hex, J the jumps taken so far,
     step 6, C `virtual` or `real`, the clock running, and R, last, `none`, `playing`

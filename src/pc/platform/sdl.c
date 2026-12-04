@@ -38,6 +38,7 @@
 #include "pc/debug/crash_test.h"
 #include "pc/debug/control.h"
 #include "pc/debug/hud.h"
+#include "pc/debug/replay_remote.h"
 #include "pc/guest/state.h"
 #include "save_icon.h"
 #include "touch_pad.h"
@@ -2683,6 +2684,8 @@ static void pump(void)
     }
     Gamepad_Poll(current_frame);
     if (HostActions_Run(&quit)) menu_dirty = 1;
+    /* While a player's replay plays, the pad is its remote (replay_remote.h), unless a menu, a notice or a panel has it. */
+    if (ReplayRemote_Poll(Menu_IsOpen() || Menu_NoticeShown() || Panel_Shown())) menu_dirty = 1;
     /* A notice answers a controller and keeps the game's input at rest. */
     ControlsRuntime_Hold(Menu_NoticeShown());
     if (Menu_NoticePad(ControlsRuntime_TakePadPresses() | TouchPad_TakePresses(), &quit)) menu_dirty = 1;
@@ -3778,6 +3781,12 @@ uint16_t Platform_Pad(int port)
 uint16_t Platform_PadFixedBits(int port)
 {
     return port == 0 ? (uint16_t)((ControlsRuntime_Blocked()?0:(mouse_bits | wheel_now | touch_bits)) | scripted_bits) : scripted_bits2;
+}
+
+uint16_t Platform_DevicePad(void)
+{
+    /* Not the mouse's bits: a click in a paused window would step it (Cross), a wheel jump about. */
+    return (uint16_t)(ControlsRuntime_Keyboard() | (ControlsRuntime_Blocked() ? 0 : touch_bits) | Gamepad_Bits(0));
 }
 
 int Platform_PadConnected(int port) { return port == 0 || Gamepad_Connected(port) || Platform_ScriptedPad2(); }

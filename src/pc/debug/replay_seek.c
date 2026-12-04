@@ -392,3 +392,39 @@ void ReplaySeek_Free(void)
     have_last = over_told = reported = 0;
     last_index = taken = thinned = skipped = 0;
 }
+
+/* The play's clock (replay_seek.h): grown by half again each time, so the H lines of an hour of play (about 216,000) are a
+ * few dozen reallocations. */
+static uint32_t (*clock_pairs)[2];
+static unsigned clock_count, clock_room;
+
+int ReplaySeek_ClockAdd(uint32_t vblank, uint32_t frame)
+{
+    if (clock_count == clock_room) {
+        unsigned grown = clock_room ? clock_room + clock_room / 2 : 4096u;
+        uint32_t (*more)[2] = grown > clock_room ? realloc(clock_pairs, (size_t)grown * sizeof(*clock_pairs)) : NULL;
+        if (!more) {
+            ReplaySeek_ClockFree();
+            return -1;
+        }
+        clock_pairs = more;
+        clock_room = grown;
+    }
+    clock_pairs[clock_count][0] = vblank;
+    clock_pairs[clock_count][1] = frame;
+    clock_count++;
+    return 0;
+}
+
+const uint32_t (*ReplaySeek_Clock(unsigned *count_out))[2]
+{
+    *count_out = clock_count;
+    return clock_count ? (const uint32_t (*)[2])clock_pairs : NULL;
+}
+
+void ReplaySeek_ClockFree(void)
+{
+    free(clock_pairs);
+    clock_pairs = NULL;
+    clock_count = clock_room = 0;
+}

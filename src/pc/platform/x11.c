@@ -13,6 +13,7 @@
 #include "pc/debug/log.h"
 #include "pc/debug/monitor.h"
 #include "pc/debug/hud.h"
+#include "pc/debug/replay_remote.h"
 #include "pc/guest/state.h"
 #include "menu.h"
 #include "pc/saves/deck_menu.h"
@@ -788,6 +789,7 @@ static void pump(void)
     Gamepad_Poll(current_frame);
     /* The Game list's actions, as in sdl.c. */
     if (HostActions_Run(&quit)) repaint_menu();
+    if (ReplayRemote_Poll(Menu_IsOpen() || Menu_NoticeShown())) repaint_menu(); /* the replay remote, as in sdl.c */
     /* As in sdl.c: a notice answers a controller and holds the game's input. */
     ControlsRuntime_Hold(Menu_NoticeShown());
     if (Menu_NoticePad(ControlsRuntime_TakePadPresses(), &quit)) repaint_menu();
@@ -899,6 +901,11 @@ uint16_t Platform_Pad(int port)
 uint16_t Platform_PadFixedBits(int port)
 {
     return port == 0 ? (uint16_t)((ControlsRuntime_Blocked()?0:(mouse_bits | wheel_now)) | scripted_bits) : scripted_bits2;
+}
+
+uint16_t Platform_DevicePad(void)
+{
+    return (uint16_t)(ControlsRuntime_Keyboard() | Gamepad_Bits(0)); /* as sdl.c's: no mouse; no touch pad here */
 }
 
 int Platform_PadConnected(int port) { return port == 0 || Gamepad_Connected(port) || Platform_ScriptedPad2(); }

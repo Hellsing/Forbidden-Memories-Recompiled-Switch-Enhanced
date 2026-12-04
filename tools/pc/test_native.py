@@ -212,6 +212,12 @@ def main():
             [None],
         ),
         (
+            "replay-remote",
+            ["tests/pc/replay_remote_test.c", "src/pc/debug/replay_remote.c"],
+            ["-DMEMORIES_REPLAY_REMOTE_PURE"],
+            [None],
+        ),
+        (
             "core",
             [
                 "tests/pc/core_test.c",
