@@ -5,15 +5,14 @@ claim must name one.
 
 | Environment | What it proves | What it cannot prove |
 | --- | --- | --- |
-| Windows workstation | Rules, docs, Python tooling, static review, git state, the native CTest tree with the pinned llvm-mingw | Switch build, console behavior |
-| `macos-15` GitHub runner | Pinned LLVM 21 + guest IR pass, devkitA64/libnx, `.nro` and ZIP | Real hardware behavior |
+| Windows workstation | Rules, docs, Python tooling, static review, git state; host tests under WSL2 | Native Switch build, console behavior |
+| `ubuntu-24.04` GitHub runner | Rules, portable CMake tests, pinned LLVM 21 + guest IR pass, devkitA64/libnx, `.nro` and ZIP | Real hardware behavior |
+| macOS Apple Silicon | The same Switch build locally with devkitPro | CI automation |
 | Switch 1 + Atmosphère | Boot, memory layout, input, rendering, saves, performance | Clean reproducible build |
-| `ubuntu-24.04` runner | Rules, portable CMake tests | Switch package; matching CI is disabled here |
 
-Upstream's `matching-build.yml`, `pc-build.yml`, `overlay-build.yml`,
-`metadata.yml` and `pc-release.yml` are disabled on this fork. A change to
-matching code is upstream work: verify it in the upstream tree or with a local
-private-disc `make match`, and say which one you used.
+This repository has no matching workflow. A change to matching code is verified
+with a local private-disc match or in the original project's tree; say which one
+you used.
 
 ## Commands by phase
 
@@ -27,30 +26,23 @@ python tools/agent/rules_check.py
 # 2. Agent tooling tests
 python -m unittest discover -s tools/agent/tests
 
-# 3. Native tests (Linux/macOS/CI)
-cmake -S . -B tmp/pc/cmake-test -DBUILD_TESTING=ON
-cmake --build tmp/pc/cmake-test
-ctest --test-dir tmp/pc/cmake-test --output-on-failure
+# 3. Host tests (Linux/macOS; WSL2 on Windows)
+cmake -S . -B tmp/switch/cmake-test -DBUILD_TESTING=ON
+cmake --build tmp/switch/cmake-test
+ctest --test-dir tmp/switch/cmake-test --output-on-failure
 
-# Windows: the same gate CI's core-windows job runs, with the pinned
-# llvm-mingw, Ninja, CMake and static libraries. MSVC is not supported: a
-# Visual Studio cache builds 64-bit and silently skips every -m32 test.
-python tools/pc/check_pc_windows.py
-
-# Native smoke gate, with the retail disc and the pinned 32-bit toolchain.
-# This is the upstream tree's gate, not a Switch gate.
-make check-pc
-
-# 4. Switch build (macOS Apple Silicon)
-MEMORIES_VERSION=vX.Y.Z-switch.N python3 tools/pc/build.py --target switch
-python3 tools/pc/package_switch.py --version vX.Y.Z-switch.N
+# 4. Switch build (Linux or macOS Apple Silicon; CI on ubuntu-24.04)
+MEMORIES_VERSION=vX.Y.Z-switch.N python3 tools/switch/build.py
+python3 tools/switch/package_switch.py --version vX.Y.Z-switch.N
+python3 tools/switch/test_package.py --version vX.Y.Z-switch.N
 
 # 5. Console
-nxlink -s tmp/pc/switch/memories.nro
+nxlink -s tmp/switch/memories.nro
 ```
 
 `python tools/agent/verify.py` runs 0–2 and the diff check. Add `--cmake` for
-phase 3 when the toolchain exists; add `--switch-build` on Apple Silicon.
+phase 3 when the toolchain exists; add `--switch-build` on Linux or macOS
+Apple Silicon.
 
 ## Evidence format
 
@@ -58,7 +50,7 @@ phase 3 when the toolchain exists; add `--switch-build` on Apple Silicon.
 VERIFICATION REPORT — <task> — <commit>
 
 Local:    preflight PASS · rules PASS · unit PASS (N) · native NOT PERFORMED
-Build:    macos-15 NOT PERFORMED
+Build:    ubuntu-24.04 NOT PERFORMED
 Console:  NOT PERFORMED (owner: <name or issue>)
 Security: retail PASS · secrets PASS · workflows PASS
 Overall:  LOCAL PASS / TARGET NOT VERIFIED
@@ -86,10 +78,9 @@ git rev-list --count '@{u}..HEAD'   # 0
 A task that changes the tree ends on `origin`, and the report names the pushed
 hash. An uncommitted or unpushed handover is incomplete unless the user
 explicitly asked for a review-only diff, a no-commit checkpoint, or the push is
-impossible; say which and what remains local. Never force-push, never push
-`upstream`, and never publish a release before console acceptance. A
-`NOT PERFORMED` phase is recorded in the commit body, not hidden by skipping the
-commit.
+impossible; say which and what remains local. Never force-push and never publish
+a release before console acceptance. A `NOT PERFORMED` phase is recorded in the
+commit body, not hidden by skipping the commit.
 
 ## Definition of done by change type
 
@@ -98,11 +89,10 @@ commit.
 | Docs/rules | `rules_check.py`, link check | No build claim |
 | `tools/agent/**` | Unit tests, rules | Python version |
 | Agent skills/commands | Rules; skill description is discoverable | Which skill was loaded |
-| Native C | Relevant CTest + CI | Which tests ran |
-| Switch platform C | `macos-15` build + console smoke | Firmware/Atmosphère |
-| Upstream merge | Build + console + tag | Merge commit, conflicts |
+| Shared runtime C | Relevant `tests/host/` CTest + CI | Which tests ran |
+| Switch platform C | `ubuntu-24.04` build + console smoke | Firmware/Atmosphère |
 | Release | Console + package inspection | Build ID, SHA-256 |
-| Matching | `make match` SHA-256 | Clean vs incremental |
+| Matching | Local private-disc SHA-256 | Clean vs incremental |
 
 ## Failure handling
 

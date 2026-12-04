@@ -7,11 +7,11 @@ behavior.
 
 | Module | Archive evidence | Loaded image range | External symbols | Confidence |
 |---|---|---|---|---|
-| Free Duel | WA package `7816-7903`; phase `7898-7903` copies `0x2800` bytes | `0x80168000-0x8016A800` | [`free_duel.txt`](../research/Unchiga_Symbols/modules/free_duel.txt) | High |
-| Password/password shop | WA package `7983-8069`; phase `8054-8069` copies `0x7800` bytes | `0x80168000-0x8016F800` | [`password.txt`](../research/Unchiga_Symbols/modules/password.txt) | High |
-| Egypt overworld, before/after the coup | WA packages `8153-8311` and `8311-8469`; phases `8153-8159` and `8311-8317` copy `0x3000` bytes | `0x80168000-0x8016B000` | [`overworld.txt`](../research/Unchiga_Symbols/modules/overworld.txt) | High |
-| Main menu | SU phase `98-114` copies `0x8000` bytes and contains the observed `0x80180xxx` call targets | `0x80180000-0x80188000` | [`main_menu.txt`](../research/Unchiga_Symbols/modules/main_menu.txt) | High |
-| Name entry | WA package `7903-7983`; phase `7968-7983` copies `0x7800` bytes | `0x80168000-0x8016F800` | [`name_entry.txt`](../research/Unchiga_Symbols/modules/name_entry.txt) | High |
+| Free Duel | WA package `7816-7903`; phase `7898-7903` copies `0x2800` bytes | `0x80168000-0x8016A800` | [`free_duel.txt`](../UPSTREAM.md) | High |
+| Password/password shop | WA package `7983-8069`; phase `8054-8069` copies `0x7800` bytes | `0x80168000-0x8016F800` | [`password.txt`](../UPSTREAM.md) | High |
+| Egypt overworld, before/after the coup | WA packages `8153-8311` and `8311-8469`; phases `8153-8159` and `8311-8317` copy `0x3000` bytes | `0x80168000-0x8016B000` | [`overworld.txt`](../UPSTREAM.md) | High |
+| Main menu | SU phase `98-114` copies `0x8000` bytes and contains the observed `0x80180xxx` call targets | `0x80180000-0x80188000` | [`main_menu.txt`](../UPSTREAM.md) | High |
+| Name entry | WA package `7903-7983`; phase `7968-7983` copies `0x7800` bytes | `0x80168000-0x8016F800` | [`name_entry.txt`](../UPSTREAM.md) | High |
 
 The loaded image ranges include each module's headers and data as well as
 its MIPS text; they are not instruction extents. The WA package ranges also

@@ -88,7 +88,7 @@ outside the `0-115` request above, so its module identity is unresolved and it
 must not be merged into this source scope.
 
 Module-scoped symbol evidence is kept in
-[`notes/research/Unchiga_Symbols/modules/main_menu.txt`](../../../notes/research/Unchiga_Symbols/modules/main_menu.txt).
+[`notes/research/Unchiga_Symbols/modules/main_menu.txt`](../../../notes/UPSTREAM.md).
 
 The module has its own tracked overlay layout and matching-C manifest under
 `config/slus_01411/overlays/`. It rebuilds independently from the resident
@@ -247,7 +247,7 @@ Three consequences:
 
 The contiguous `gcc_2_8_1_g0_split` leaf helpers
 `MainMenu_DrawCardTypeIcon` and `MainMenu_DrawTradeColumnOverlay` share
-[`trade_draw_helpers.c`](trade_draw_helpers.c) in executable order. Both are
+[`trade_draw_helpers.c`](../../../notes/UPSTREAM.md) in executable order. Both are
 consumed by the installed Trade drawing callback and submit primitives to
 `D_800E9D94`.
 
@@ -517,7 +517,7 @@ Matching `MainMenu_InitFrontendMenu` reduces its incoming menu value modulo 11 a
 `gMain_bMenuID != i` while configuring each corresponding entry. The cursor
 range and label mapping were also established independently by reading the
 byte live while moving the highlight: see `F1` and `F18` in
-[`../../../notes/research/Unchiga_Symbols/findings.md`](../../../notes/research/Unchiga_Symbols/findings.md),
+[`../../../notes/research/Unchiga_Symbols/findings.md`](../../../notes/UPSTREAM.md),
 which proved `CAMPAIGN=5` and `SAVE=10` and named the continuation past 0-4.
 
 The slot table was established separately, from the parked positions above.

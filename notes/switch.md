@@ -1,9 +1,8 @@
 # Nintendo Switch (homebrew)
 
 The Switch build is a homebrew `.nro` for a console running custom firmware
-(Atmosphère), started from the Homebrew Menu. It is the macOS ARM64 port's
-translated memory model (`translated-32`, [macOS ARM64](macos-arm64.md)) on
-devkitPro's newlib and libnx, with SDL2 standing in for SDL3.
+(Atmosphère), started from the Homebrew Menu. It uses the translated-32 guest
+memory model on devkitPro's newlib and libnx, with SDL2 standing in for SDL3.
 
 ## Playing
 
@@ -36,7 +35,7 @@ applet with a few hundred MiB, and the game says so instead of starting.
 | **L** / **R** (bar shown) | Previous / next menu. The bar shows **L** and **R** badges at its ends. |
 | **D-pad** (bar shown) | Moves in the open menu; left and right change a slider or open a submenu. |
 | Confirm / back (bar shown) | Choose an item / close the menu. With no menu open, back hides the bar. |
-| **L3** (press the left stick) | Fast forward on, and off again on the next press (the PC's held Tab). |
+| **L3** (press the left stick) | Fast forward on, and off again on the next press (the desktop build's held Tab). |
 | Touch screen | Taps on the bar choose its menus and items. |
 
 While the bar is shown, the controller drives the menus and the game gets no
@@ -58,20 +57,20 @@ Save states are in **File > Save state / Load state**, with **File > State
 slot** choosing the slot. A state is tied to the exact `.nro` that made it
 (its GNU build ID): a state from another build is refused.
 
-### What differs from the PC builds
+### What differs from the original desktop builds
 
 - **Code mods are linked in.** Horizon gives homebrew no executable memory
   of its own, so a mod's code is never loaded from the SD card. The
   repository's code mods (3D Monsters, AI Hard Mode, Hand Camera, Yamyi
-  Mods, and the fork's own StarChip multiplier) are built into the `.nro`
+  Mods, and the StarChip multiplier) are built into the `.nro`
   instead, and are turned on and off in
   **Game > Mods** as elsewhere; their folders in `mods/` hold `mod.json` and
   data. Any other code mod stays off, with "is a code mod this game was not
   built with" beside it. Texture packs (the HD pack too), card, fusion,
-  drop and text mods work. The release ZIP ships all six repository mods.
-- **StarChip multiplier** (`mods/starchip-multiplier`, the fork's own):
+  drop and text mods work. The release ZIP ships all seven repository mods.
+- **StarChip multiplier** (`mods/starchip-multiplier`):
   off by default; in **Game > Mods** it multiplies the StarChips a won
-  duel adds to the save, 1x to 100x (5x unless set). It uses the upstream
+  duel adds to the save, 1x to 100x (5x unless set). It uses the existing
   StarChip event (`MEMORIES_EVENT_STARCHIP`, API 6) the maintainer took
   without the mod (PR #181), so the results screen still shows the usual
   prize; only the balance grows.
@@ -80,8 +79,8 @@ slot** choosing the slot. A state is tied to the exact `.nro` that made it
   **Video > Resolution > Internal 2x** or higher. 4x is heavy for the
   Switch's GPU.
 - No update check and no file picker.
-- The log goes to `log.txt` in the game's folder, or to the PC's terminal
-  when started with `nxlink -s`; each start keeps the last one as
+- The log goes to `log.txt` in the game's folder, or to the terminal when
+  started with `nxlink -s`; each start keeps the last one as
   `log-previous.txt`, so a restart does not lose how the run before it ended.
 - **Fast forward boosts the CPU.** While the game runs above 100% (L3's
   Turbo, a raised **Speed**, uncapped) the CPU runs at 1785 MHz, the clock
@@ -105,9 +104,10 @@ slot** choosing the slot. A state is tied to the exact `.nro` that made it
 
 ## Building
 
-The build runs on macOS (Apple Silicon), where the pinned LLVM 21 and its
-guest IR pass come from ([macOS build](macos-build.md)), plus devkitPro for
-the Switch's C library, libnx and the link:
+Linux and macOS Apple Silicon are supported. Windows uses WSL2 or the
+`ubuntu-24.04` CI workflow: the build needs POSIX devkitPro, `pkg-config` and
+a host LLVM 21 build of the guest IR pass. The pinned LLVM is fetched into
+`tmp/switch`; no system LLVM is required.
 
 1. Install devkitPro's pacman
    ([devkitPro's guide](https://devkitpro.org/wiki/Getting_Started)), then:
@@ -118,24 +118,24 @@ the Switch's C library, libnx and the link:
    ```
 
    `DEVKITPRO` defaults to `/opt/devkitpro`. `pkg-config` must be on the
-   `PATH` (Homebrew's `pkgconf`).
+   `PATH` (Homebrew's `pkgconf` on macOS).
 
 2. Build:
 
    ```sh
-   python3 tools/pc/build.py --target switch
+   python3 tools/switch/build.py
    ```
 
-   The `.nro` is `tmp/pc/switch/memories.nro`, beside its ELF and the build's
+   The `.nro` is `tmp/switch/memories.nro`, beside its ELF and the build's
    logs. Building needs no disc.
 
-3. Send it to the console with `nxlink -s tmp/pc/switch/memories.nro` (the
+3. Send it to the console with `nxlink -s tmp/switch/memories.nro` (the
    Homebrew Menu's netloader, Y), or copy it onto the SD card.
 
-`tools/pc/switch_deps.py` holds the toolchain: clang compiles for
+`tools/switch/switch_deps.py` holds the toolchain: clang compiles for
 `aarch64-none-elf` against devkitA64's newlib and libnx headers, devkitA64's
 GCC links with libnx's `switch.specs`, and `elf2nro` packs the result with
-`tools/pc/switch/icon.jpg` (its source is `icon.svg`).
+`tools/switch/icon.jpg` (its source is `icon.svg`).
 
 ### Toolchain details
 
@@ -150,15 +150,16 @@ GCC links with libnx's `switch.specs`, and `elf2nro` packs the result with
 - `src/pc/compat/switch/` stands in for what newlib and libnx lack:
   `sys/mman.h` (anonymous mappings from the heap), fontconfig (the system's
   shared font) and SDL3 (`SDL3/sdl3_shim.h` over SDL2,
-  `src/pc/platform/switch_sdl3.c`). It stays out of the mod SDK.
+  `src/pc/platform/switch_sdl3.c`). It stays out of the original project's
+  mod SDK.
 - libnx's `switch.ld` defines `__start__` as an absolute 0, not moved with
   the image: the image's start is crt0's `_start`.
 
 ### Code mods
 
-`build_arm64.py` (`link_builtin_mods`) builds each `mods/*` whose
-`mod.json` has a `library` through the macOS mod pipeline's guest
-translation (`build_mod_arm64.build_builtin`), against this build's
+`build_switch.py` (`link_builtin_mods`) builds each `mods/*` whose
+`mod.json` has a `library` through the Switch mod pipeline's guest
+translation (`switch_mods.build_builtin`), against this build's
 `summary.json` and `mod_signatures.json`. Each mod's objects and its
 registration are merged with `ld -r`; `MemoriesModInit` becomes
 `MemoriesModInit__<id>` and every other name the mod defines is made local
@@ -172,13 +173,13 @@ at every start `Switch_EarlyInit` writes them into `mods/`
 (`BuiltinMods_Install`) where a file is missing or differs, so the `.nro`
 alone lists its mods in **Game > Mods**, and a new `.nro` updates their
 `mod.json`. `--no-builtin-mods` builds without them; `package_switch.py` then ships no
-code mod's folder. Objects are cached in `tmp/pc/switch/mods/`.
+code mod's folder. Objects are cached in `tmp/switch/mods/`.
 
 Hooks need nothing more: the translated game's hooks are typed wrappers
 (`ARM64_HOOKS`, `src/pc/mods/hooks.c`), not patched code.
 
-Data mods need no code at all and load from the SD card exactly as on the PC
-builds: `mods/card-borders` is the current example, a manifest-only
+Data mods need no code at all and load from the SD card exactly as on the
+original desktop builds: `mods/card-borders` is the current example, a manifest-only
 `card_frames` table plus its `dynamic_origins` setting. The behavior that
 colors a fusion- or ritual-summoned monster on the board is part of the
 `.nro` (the card record's port-only origin byte and the two builders in
@@ -193,7 +194,7 @@ token space is cut in two: `[0, 0x20000000)` and `[0x80000000, 4 GiB)` are the
 game's, and addresses in `[0x20000000, 0x80000000)` are the host's
 (`MEMORIES_HOST_LOW_START`/`END` in `src/pc/memory_map.h`;
 `GuestRuntime_IsHostAddress` in `src/pc/guest/translated_runtime.h`; the IR
-pass's resolver in `tools/pc/llvm/guest_ir.cpp`, for `aarch64` with an unknown
+pass's resolver in `tools/switch/llvm/guest_ir.cpp`, for `aarch64` with an unknown
 OS only). At start (`src/pc/platform/switch.c`):
 
 - `userAppInit` reserves both token ranges in libnx's virtual memory manager,
@@ -207,8 +208,9 @@ OS only). At start (`src/pc/platform/switch.c`):
 ### Packaging and releases
 
 ```sh
-MEMORIES_VERSION=v0.3.0 python3 tools/pc/build.py --target switch
-python3 tools/pc/package_switch.py --version v0.3.0
+MEMORIES_VERSION=v0.3.0-switch.1 python3 tools/switch/build.py
+python3 tools/switch/package_switch.py --version v0.3.0-switch.1
+python3 tools/switch/test_package.py --version v0.3.0-switch.1
 ```
 
 writes to `dist/`:
@@ -219,56 +221,29 @@ writes to `dist/`:
   license, `languages/`, `game/` and the shipped data mods;
 - a `.sha256` beside each.
 
-`.github/workflows/switch-release.yml` does the same on a `macos-15` runner,
-installing devkitPro there, on every push to `master` and every pull request;
-a `vX.Y.Z-switch.N` tag's run also drafts a release with these files.
+`test_package.py` checks the `.nro` header, the ZIP's structure, the language
+packs, the hashes, and that no disc image, save, state or log was packaged.
 
-### Fork releases
+`.github/workflows/switch-release.yml` does the same on an `ubuntu-24.04`
+runner, installing devkitPro there, on every push to `master` and every pull
+request; a tag's run also drafts a release with these files.
 
-This repository is a fork of
-[krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled](https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled)
-(the upstream was named Unchiga/ before its rename), for the Switch alone.
-`master` is the upstream plus the Switch port, kept up by merges (never a
-rebase), so a merge only has to resolve what changed since the last one.
+### Releases
 
-- **Tags**: `vX.Y.Z-switch.N`, the upstream release `vX.Y.Z` and the Switch
-  build of it, `.1` first; each is a full release. `vX.Y.Z-dev.N` is a fork
-  milestone and a GitHub **pre-release**, never `/releases/latest`; its notes
-  name the upstream base it builds on. Both are drafted by CI and published
-  only after a console pass.
+This repository ships only the Switch homebrew. The original
+[Yu-Gi-Oh! Forbidden Memories Recompiled](https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled)
+project is the home of the PC, macOS and Android builds, the FM Editor, the
+mod SDK and the matching tools; this repository does not merge from it.
+
+- **Tags**: `vX.Y.Z-switch.N`, the base version and the Switch build of it,
+  `.1` first; each is a full release. `vX.Y.Z-dev.N` is a development
+  milestone and a GitHub **pre-release**, never `/releases/latest`. Both are
+  drafted by CI and published only after a console pass.
 - **Build host**: `switch-release.yml` builds tags on `ubuntu-24.04` with the
   pinned LLVM 21 and devkitA64 (ADR 0002, ADR 0005). A macOS Apple Silicon
-  build with the same sources is still supported locally; GitHub's hosted
-  macOS pool has repeatedly returned no runner.
-- **Upstream releases**: `.github/workflows/switch-sync-upstream.yml` looks
-  at the upstream's latest stable release every six hours (its
-  pre-releases are left alone; a manual run can name a tag). One with no
-  `-switch.*` tag here is merged into `master`, then `vX.Y.Z-switch.1` is
-  tagged and pushed, and `switch-release.yml` drafts its release. Try the
-  draft on a Switch, then publish it.
-- **A conflicting merge** is undone and opens an issue listing the files.
-  Merge by hand:
-
-  ```sh
-  git fetch origin tag vX.Y.Z        # origin: the upstream
-  git switch master && git merge vX.Y.Z
-  # resolve, build for the Switch, commit
-  git push fork master
-  git tag -a vX.Y.Z-switch.1 -m "vX.Y.Z-switch.1" && git push fork vX.Y.Z-switch.1
-  ```
-
-  `README.md` keeps this fork's text on a merge (`merge=ours` in
-  `.gitattributes`) once `git config merge.ours.driver true` is set in the
-  clone, as the workflow does.
+  build with the same sources is supported locally.
 - **Fixes of the Switch port alone**: commit on `master`, then tag the next
   `N` (`v0.3.0-switch.2`) and push the tag.
-- **The upstream's workflows** stay in the tree, so their changes merge
-  cleanly, but are disabled on this repository (`gh workflow disable`):
-  `matching-build.yml`, `overlay-build.yml`, `metadata.yml`, `pc-build.yml`
-  and `pc-release.yml`. One the upstream adds is disabled by the sync job
-  after its push.
-- **`SYNC_TOKEN`**: the sync job pushes with a fine-grained token for this
-  repository alone (Contents, Workflows, Actions and Issues: read and
-  write), kept in that repository secret. The workflow's own token cannot
-  push a merge that touches `.github/workflows/`, and its pushes start no
-  other workflow, so its tag would draft no release.
+- **A draft is not a release**: try it on a Switch, then publish. A published
+  release is immutable; fix forward with a new `N`.
+- **No native Windows build**: use WSL2 or the `ubuntu-24.04` CI workflow.

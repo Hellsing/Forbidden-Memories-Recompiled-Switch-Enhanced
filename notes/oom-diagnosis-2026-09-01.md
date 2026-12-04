@@ -2,7 +2,7 @@
 
 This record preserves the investigation and the responses used at the time.
 The owner subsequently reported the underlying problem fixed in #2407.
-Follow the [current workflow](decompilation-workflow.md), rather than applying
+Follow the [current workflow](UPSTREAM.md), rather than applying
 the historical session restrictions below to present project commands.
 
 ## Outcome

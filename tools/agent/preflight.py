@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Preflight for the Switch fork.
+"""Preflight for the Switch-only repository.
 
 Reports what this machine can verify, what it cannot, and the next action.
 Stdlib only. Exit code 1 only when a required check fails.
@@ -89,12 +89,6 @@ def check_remote(report: Report, name: str, expected: str) -> None:
 
 
 def check_config(report: Report) -> None:
-    driver = git("config", "--get", "merge.ours.driver")
-    if driver:
-        report.add("PASS", "merge driver", driver)
-    else:
-        report.add("WARN", "merge driver", "unset; run python tools/agent/setup_repo.py")
-
     hooks = git("config", "--get", "core.hooksPath")
     if hooks and hooks.replace("\\", "/").rstrip("/") == ".githooks":
         report.add("PASS", "git hooks", hooks)
@@ -105,7 +99,7 @@ def check_config(report: Report) -> None:
     if pull == "false":
         report.add("PASS", "pull strategy", "merge")
     else:
-        report.add("WARN", "pull strategy", "%r; the fork is merge-only" % pull)
+        report.add("WARN", "pull strategy", "%r; run python tools/agent/setup_repo.py" % pull)
 
 
 def check_files(report: Report) -> None:
@@ -113,8 +107,10 @@ def check_files(report: Report) -> None:
         "AGENTS.md",
         "tools/agent/rules_check.py",
         "tools/agent/verify.py",
+        "tools/switch/build.py",
+        "tools/switch/build_switch.py",
+        "tools/switch/package_switch.py",
         ".github/workflows/switch-release.yml",
-        ".github/workflows/switch-sync-upstream.yml",
     ]
     missing = [path for path in required if not (ROOT / path).is_file()]
     if missing:
@@ -128,14 +124,13 @@ def check_platform(report: Report) -> Tuple[bool, str]:
     machine = platform.machine()
     report.add("PASS", "platform", "%s %s" % (system, machine))
 
-    if system == "Darwin" and machine in ("arm64", "aarch64"):
+    if system in ("Linux", "Darwin") and (system == "Linux" or machine in ("arm64", "aarch64")):
         devkit = os.environ.get("DEVKITPRO", "/opt/devkitpro")
         tools = {
             "devkitPro": Path(devkit).is_dir(),
             "pkg-config": shutil.which("pkg-config") is not None,
-            "cmake": shutil.which("cmake") is not None,
-            "make": shutil.which("make") is not None,
-            "python3": shutil.which("python3") is not None,
+            "c++": shutil.which("c++") is not None,
+            "python3": shutil.which("python3") or shutil.which("python") is not None,
         }
         missing = [name for name, ok in tools.items() if not ok]
         if missing:
@@ -147,9 +142,9 @@ def check_platform(report: Report) -> Tuple[bool, str]:
     report.add(
         "WARN",
         "local Switch build",
-        "requires macOS Apple Silicon; use the macos-15 workflow",
+        "requires Linux or macOS Apple Silicon; on Windows use WSL2 or CI",
     )
-    return False, "requires macOS Apple Silicon"
+    return False, "requires Linux or macOS Apple Silicon"
 
 
 def run(args: argparse.Namespace) -> int:
@@ -161,19 +156,12 @@ def run(args: argparse.Namespace) -> int:
     if args.ci:
         report.add("PASS", "remotes", "skipped in CI")
         report.add("PASS", "clone config", "skipped in CI")
-        build_ready, build_detail = False, "CI checkout is not a macOS build host"
+        build_ready, build_detail = False, "CI checkout is not a build host"
     else:
-        # GitHub resolves the fork's and the upstream's old names, but the
-        # clone is configured with the current ones (74ea457fb, 4b3c50a43).
         check_remote(
             report,
             "origin",
             "Hellsing/Yu-Gi-Oh-Forbidden-Memories-Recompiled",
-        )
-        check_remote(
-            report,
-            "upstream",
-            "krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled",
         )
         check_config(report)
         build_ready, build_detail = check_platform(report)
@@ -187,7 +175,7 @@ def run(args: argparse.Namespace) -> int:
         print(line)
     print()
     print("Local Switch build: %s" % ("YES" if build_ready else "NO (%s)" % build_detail))
-    print("Authoritative build: GitHub Actions macos-15")
+    print("Authoritative build: GitHub Actions ubuntu-24.04")
     print("Console acceptance: manual on a Switch 1 with Atmosphère")
     print()
 
@@ -196,7 +184,7 @@ def run(args: argparse.Namespace) -> int:
         return 1
 
     needs_setup = any(
-        status == "WARN" and name in ("merge driver", "git hooks", "pull strategy")
+        status == "WARN" and name in ("git hooks", "pull strategy")
         for status, name, _ in report.checks
     )
     if needs_setup and not args.ci:

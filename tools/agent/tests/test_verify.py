@@ -77,10 +77,15 @@ class NativePhaseTests(unittest.TestCase):
         self.assertEqual(report.steps[-1].status, "SKIP")
         self.assertIn("--cmake", report.steps[-1].detail)
 
-    def test_windows_uses_the_repository_gate(self) -> None:
-        """Not a bare cmake: MSVC would be picked and the -m32 tests skipped."""
+    def test_windows_points_at_wsl_or_ci(self) -> None:
         source = (ROOT / "tools" / "agent" / "verify.py").read_text(encoding="utf-8")
-        self.assertIn("tools/pc/check_pc_windows.py", source)
+        self.assertIn("WSL2", source)
+        self.assertNotIn("check_pc_windows", source)
+
+    def test_switch_build_uses_the_switch_entry_point(self) -> None:
+        source = (ROOT / "tools" / "agent" / "verify.py").read_text(encoding="utf-8")
+        self.assertIn("tools/switch/build.py", source)
+        self.assertNotIn("--target", source)
 
 
 if __name__ == "__main__":

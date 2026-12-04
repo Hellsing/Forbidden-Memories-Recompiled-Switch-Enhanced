@@ -11,7 +11,6 @@ Project skills take precedence by ID because they live in `.opencode/skills/`.
 | ID | Use for | Output |
 | --- | --- | --- |
 | `switch-port` | Build, package, deploy, diagnose the `.nro` | Build/console evidence |
-| `upstream-sync` | Merge a stable upstream release | Clean merge + tag plan |
 | `switch-release` | Cut and publish `vX.Y.Z-switch.N` | Release checklist + artifacts |
 | `c-review` | Review C, ABI, memory, libnx | Severity-ranked findings |
 | `evidence-verify` | Verification report | PASS / FAIL / NOT PERFORMED by environment |
@@ -36,7 +35,7 @@ Project skills take precedence by ID because they live in `.opencode/skills/`.
 | --- | --- | --- |
 | `tdd-workflow` | Adding behavior with a test seam | Adapt the RED gate to C/CTest or a console repro |
 | `cpp-testing` | CTest, fixtures, sanitizers | The project is C; use the CTest parts |
-| `test-collaboration` | Test inventory or gaps | Keep the registry in `tests/pc/`, not a new system |
+| `test-collaboration` | Test inventory or gaps | Keep the registry in `tests/host/`, not a new system |
 | `module-regression` | A core change can break downstream consumers | Use for `src/pc/` boundaries |
 | `eval-harness` | Measuring an agent workflow, not the game | Do not confuse with game tests |
 
@@ -53,10 +52,10 @@ Project skills take precedence by ID because they live in `.opencode/skills/`.
 
 | Skill | Load when | Note |
 | --- | --- | --- |
-| `git-workflow` | Branch/commit/merge questions | Merge-only fork; never rebase |
+| `git-workflow` | Branch/commit/merge questions | Never rewrite published history or tags |
 | `github-ops` | Issues, PRs, releases, Actions | The repo uses `gh` in workflows |
 | `issue-review` | Triaging a Switch bug report | Attach logs, firmware, build ID |
-| `split-to-prs` | A large change should be reviewable | Keep fork-owned files together |
+| `split-to-prs` | A large change should be reviewable | Keep project-owned files together |
 | `autopilot` | Keeping a PR merge-ready | Only with explicit permission |
 | `safety-guard` | Destructive commands, releases | Read-only by default |
 | `terminal-ops` | Reproducing a CI failure locally | Evidence-first |
@@ -99,7 +98,7 @@ These are irrelevant here and add context without changing the work:
 
 Mention the skill ID in a prompt (`use @switch-port`), or let the model select it
 from the advertised description. For a repeatable workflow, use a project
-command instead: `/verify`, `/release`, `/sync-upstream`, `/review-c`.
+command instead: `/verify`, `/release`, `/review-c`.
 
 ## Adding a skill
 

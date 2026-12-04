@@ -17,7 +17,7 @@ void Script_OpShowDialog(void);
  *
  * The note here used to say the symbol was defined rather than declared "so
  * the store stays gp-relative", and that a header declaration would disturb
- * it. notes/build.md records that this was wrong: a plain declaration in
+ * it. The original build notes record that this was wrong: a plain declaration in
  * front of the definition does not change it, and the test is agreement
  * rather than definition. The consumer's spelling and the definition are the
  * same `u16`, so the declaration is inert and belongs here. */

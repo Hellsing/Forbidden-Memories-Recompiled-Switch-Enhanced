@@ -66,7 +66,7 @@ numbers requires measured runs, not guesses.
 ## Gate 8 — Documentation
 
 - README install and controls match the build.
-- Release notes name the upstream base and the Switch changes.
+- Release notes name the source commit and the Switch changes.
 - Known limitations are stated (album memory, 4x cost, code mods, save states).
 - Evidence: links and a read-through.
 
@@ -77,7 +77,7 @@ These are useful but do not block a release by themselves:
 - A clean CI run with no console pass (blocks, actually — see Gate 1/3).
 - A matching-build hash unrelated to the Switch package.
 - A subjective "feels smooth" report without a scene and a trace.
-- A code-mod feature that only works on PC.
+- A code-mod feature that only works in the original desktop build.
 
 ## When a gate fails
 

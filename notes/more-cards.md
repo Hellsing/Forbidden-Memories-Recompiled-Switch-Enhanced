@@ -257,7 +257,7 @@ no tag the game itself reads; the anime frame's own classes (`monster`,
 `effect_monster`, `spell`, `equip`, `ritual_spell`, `trap`) are worked out, not
 tagged.
 
-The [FM Editor](../tools/pc/fm_editor/README.md)'s Cards tab edits them as the
+The [FM Editor](UPSTREAM.md)'s Cards tab edits them as the
 card's **Tags**, comma-separated: blank leaves the key out (a copy has its
 base's), `[]` writes none. Its checks warn of a tag the game would leave out.
 
@@ -454,7 +454,7 @@ real 11000 with -2000 is 9000, the CPU sees 7999). What each CPU knows does
 not change: its own face-down monsters count, a player's face-down one only
 for a duelist that sees hidden stats already.
 
-The [FM Editor](../tools/pc/fm_editor/README.md#monster-effects) edits
+The [FM Editor](UPSTREAM.md) edits
 them in the Cards tab. A [code mod](modding.md#code-mods) hears every one of
 these occasions, for every monster, from mod API 10 with
 `MEMORIES_EVENT_MONSTER` (`a` the card, `b` its duel record, `c` what
@@ -492,7 +492,7 @@ carry it.
 
 `"notes"` is the modder's: what was changed and why, what is still planned.
 The game draws none of it and plays by none of it. The
-[FM Editor](../tools/pc/fm_editor/README.md) shows it as the card's **Notes**
+[FM Editor](UPSTREAM.md) shows it as the card's **Notes**
 box. A `replace` entry with nothing but `notes` (and an `id`) only notes the
 card, so a mod can tag the disc's cards, or another mod's changes, without
 changing them:

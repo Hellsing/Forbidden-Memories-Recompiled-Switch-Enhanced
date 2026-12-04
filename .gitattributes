@@ -3,24 +3,5 @@
 *.sh text eol=lf
 # The official languages' text packs: byte for byte what the port reads.
 languages/*.txt text eol=lf
-# The packs dealer's golden deals, compared byte for byte (tests/pc/packs_test.c).
-tests/pc/packs_golden.txt text eol=lf
-# This fork's README is its own: a merge from the upstream keeps it
-# (switch-sync-upstream.yml sets the driver: git config merge.ours.driver true).
-README.md merge=ours
-
-# This fork's agent surface. Upstream does not own these paths; a merge keeps
-# ours instead of resolving a conflict by hand. See AGENTS.md.
-AGENTS.md merge=ours
-CLAUDE.md merge=ours
-.opencode/** merge=ours
-.githooks/** merge=ours
-tools/agent/** merge=ours
-docs/agent/** merge=ours
-.github/workflows/agent-rules.yml merge=ours
-
 # Hooks are POSIX shell run by Git; keep LF in the checkout.
 .githooks/* text eol=lf
-
-# Both sides may add ignore entries; a merge keeps both sets.
-.gitignore merge=union

@@ -1,13 +1,13 @@
 ---
 name: C review
-description: Review C in this repository for the project's 32-bit guest memory model, G32/PSXLONG conventions, ABI, undefined behavior, libnx constraints, save-state safety and mod linkage. Use for any change under src/, mods/, tests/pc/ or tools/pc/.
+description: Review C in this repository for the project's 32-bit guest memory model, G32/PSXLONG conventions, ABI, undefined behavior, libnx constraints, save-state safety and mod linkage. Use for any change under src/, mods/, tests/host/ or tools/switch/.
 ---
 
 # C review
 
 This replaces generic C++ advice. The project is C with a translated 32-bit guest
 and host-specific memory models. Read `.github/copilot-instructions.md` for
-upstream rules and `notes/switch.md` for Horizon.
+matching rules and `notes/switch.md` for Horizon.
 
 ## Review order
 
@@ -19,7 +19,7 @@ upstream rules and `notes/switch.md` for Horizon.
 4. **Ownership and lifetime** — allocation, free, error paths, reentrancy.
 5. **Platform constraints** — libnx, SDL2 shim, no executable memory, rename.
 6. **Project style** — `src/types.h`, `G32`, `CALL32`, `PSXLONG`, names.
-7. **Tests and evidence** — is the claim backed by a `tests/pc/` case or a
+7. **Tests and evidence** — is the claim backed by a `tests/host/` case or a
    console run?
 
 ## Required checks

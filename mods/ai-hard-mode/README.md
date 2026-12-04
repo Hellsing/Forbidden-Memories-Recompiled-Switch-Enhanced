@@ -75,25 +75,19 @@ It reconstructs each decision from the current VM phase and board, so loads
 and mod reactivation do not rely on a stale search. API 4 owns hook removal
 and chaining. It does not alter the opponent parameter table or bytecode.
 
-## Build and checks
+## Build
+
+This repository links the mod into the `.nro`:
 
 ```sh
-python3 tools/pc/build_mod.py mods/ai-hard-mode --out tmp/pc/ai-hard-mode
-python3 tools/pc/test_ai_hard_mode.py --target both
-python3 tools/pc/smoke_ai_hard_mode.py --target both
-python3 tools/pc/smoke_ai_hard_mode.py --target both --retail-tactics
+python3 tools/switch/build.py
 ```
 
-The regular game packaging step includes this directory automatically.
-The portable planner is also the `pc_ai_hard_mode` CTest, supporting the
-repository's address/undefined sanitizer option. The i386 adapter fixture
-checks real guest layouts, hand/deck exchanges, hidden-data redaction,
-remaining-deck bounds, Swords ownership (and the opponent's last locked turn)
-and retail fallback without rendering.
-The runtime smoke requires built Linux/Windows packages and local disc data;
-it checks completed AI turns and a selection from the upcoming deck. Windows
-checks use Wine when run on Linux. Add `--sanitize` to the fixture runner for
-Linux address/undefined sanitizer coverage.
+The packaging step includes this directory automatically. There is no separate
+mod build or PC runtime smoke here; the original project's mod build, planner
+fixtures and smoke tools live in the original repository (`notes/UPSTREAM.md`).
+The mod is still exercised on the Switch through the built-in code-mod table and
+the console checklist.
 
 For runtime diagnosis, enable Log AI decisions and launch with
 `MEMORIES_TRACE=mods` and optionally `MEMORIES_LOG=<path>`.

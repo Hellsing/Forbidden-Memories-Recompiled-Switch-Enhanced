@@ -1,6 +1,6 @@
 ---
 name: Switch port
-description: Build, package, deploy and smoke-test the Forbidden Memories Switch homebrew; diagnose Horizon memory, libnx, SDL2-shim and performance issues. Use for any work in src/pc/platform/switch*, tools/pc/switch*, the .nro packaging, or a console report.
+description: Build, package, deploy and smoke-test the Forbidden Memories Switch homebrew; diagnose Horizon memory, libnx, SDL2-shim and performance issues. Use for any work in src/pc/platform/switch*, tools/switch/, the .nro packaging, or a console report.
 ---
 
 # Switch port
@@ -11,8 +11,8 @@ behavior. This skill is the operating procedure around it.
 
 ## Preconditions
 
-- Real build: macOS on Apple Silicon, devkitPro at `/opt/devkitpro` (or
-  `DEVKITPRO`), `pkg-config`, Python 3.12+.
+- Real build: Linux or macOS Apple Silicon, devkitPro at `/opt/devkitpro` (or
+  `DEVKITPRO`), `pkg-config`, Python 3.12+. On Windows use WSL2 or CI.
 - Console: Switch 1 with Atmosphère, Homebrew Menu reachable, ideally `nxlink`
   over the network.
 - No disc is needed to build. A disc is needed to run.
@@ -29,13 +29,14 @@ cross-build. Use the CI artifact: `ubuntu-24.04` builds both branches and tags
 
 ```sh
 export MEMORIES_VERSION=vX.Y.Z-switch.N
-python3 tools/pc/build.py --target switch
-python3 tools/pc/package_switch.py --version "$MEMORIES_VERSION"
+python3 tools/switch/build.py
+python3 tools/switch/package_switch.py --version "$MEMORIES_VERSION"
+python3 tools/switch/test_package.py --version "$MEMORIES_VERSION"
 ```
 
 Outputs:
 
-- `tmp/pc/switch/memories.nro` — the ELF, logs and build ID beside it.
+- `tmp/switch/memories.nro` — the ELF, logs and build ID beside it.
 - `dist/yfm-redecomp-<version>-switch.nro`
 - `dist/yfm-redecomp-<version>-switch.zip`
 - `.sha256` beside each.
@@ -52,7 +53,7 @@ Rules:
 Network:
 
 ```sh
-nxlink -s tmp/pc/switch/memories.nro
+nxlink -s tmp/switch/memories.nro
 ```
 
 SD card: unpack the ZIP at the card root, or copy the `.nro` to

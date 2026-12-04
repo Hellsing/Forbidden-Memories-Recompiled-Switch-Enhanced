@@ -46,7 +46,7 @@ belongs to one module scope, not two, so do not create a second copy of the
 same functions here.
 
 Module-scoped symbol evidence is kept in
-[`notes/research/Unchiga_Symbols/modules/name_entry.txt`](../../../notes/research/Unchiga_Symbols/modules/name_entry.txt).
+[`notes/research/Unchiga_Symbols/modules/name_entry.txt`](../../../notes/UPSTREAM.md).
 These symbols are medium-confidence evidence because several modules reuse
 the same `0x80168xxx` addresses.
 

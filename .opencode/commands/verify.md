@@ -11,8 +11,8 @@ Run, in order:
 3. `python -m unittest discover -s tools/agent/tests`
 4. `git diff --check`
 5. `python tools/agent/verify.py` (add flags only when the environment supports them)
-6. The change-specific check from `AGENTS.md` §4. On Windows the native gate is
-   `python tools/pc/check_pc_windows.py`.
+6. The change-specific check from `AGENTS.md` §4. On Windows the host tests run
+   under WSL2; there is no native Windows CMake gate.
 
 Then read the actual diff (`git diff` and `git diff --cached`) and review every
 changed file for intent, generated files, retail data, secrets and missing tests.

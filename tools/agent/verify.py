@@ -4,14 +4,14 @@
 Never turns an unrun phase into a pass. Writes a JSON report under
 .ecc/reports/ and prints an evidence-style summary.
 
-The native step is platform-aware: on Windows it runs the repository's own
-gate (tools/pc/check_pc_windows.py), so it configures with llvm-mingw instead
-of whatever `cmake` happens to be on PATH. The push step is read-only: it
-reports unpushed commits and never pushes.
+The native step runs the portable host tests (save, state, mod, memory) on
+Linux and macOS. The Switch build runs on Linux and macOS Apple Silicon; on
+Windows use WSL2 or CI. The push step is read-only: it reports unpushed
+commits and never pushes.
 
     python tools/agent/verify.py
     python tools/agent/verify.py --cmake
-    python tools/agent/verify.py --switch-build   # macOS Apple Silicon only
+    python tools/agent/verify.py --switch-build
 """
 
 from __future__ import annotations
@@ -118,30 +118,12 @@ def phase_cmake(report: Report, enabled: bool) -> None:
         report.add("native tests", "SKIP", "pass --cmake to enable")
         return
     if platform.system() == "Windows":
-        # The repository's own gate: pinned CMake, Ninja, llvm-mingw and the
-        # static libraries, so an MSVC `cmake` on PATH cannot be picked.
-        completed = run([sys.executable, "tools/pc/check_pc_windows.py"])
-        combined = (completed.stdout or "") + (completed.stderr or "")
-        skipped = [
-            line for line in combined.splitlines() if line.startswith("NOT PERFORMED")
-        ]
-        if completed.returncode == 0:
-            detail = "check_pc_windows exit 0"
-            if skipped:
-                detail += "; " + "; ".join(skipped)
-            report.add("native tests", "PASS", detail, tail(combined, 6))
-        else:
-            report.add(
-                "native tests",
-                "FAIL",
-                "check_pc_windows exit %d" % completed.returncode,
-                tail(combined),
-            )
+        report.add("native tests", "SKIP", "use WSL2 or the ubuntu-24.04 CI job")
         return
     if not shutil.which("cmake"):
         report.add("native tests", "SKIP", "cmake not found")
         return
-    build_dir = "tmp/pc/cmake-test"
+    build_dir = "tmp/switch/cmake-test"
     configure = run(["cmake", "-S", ".", "-B", build_dir, "-DBUILD_TESTING=ON"])
     if configure.returncode != 0:
         report.add(
@@ -175,11 +157,13 @@ def phase_cmake(report: Report, enabled: bool) -> None:
 def phase_switch_build(report: Report, enabled: bool) -> None:
     if not enabled:
         report.build = "NOT PERFORMED"
-        report.add("switch build", "SKIP", "pass --switch-build on macOS Apple Silicon")
+        report.add("switch build", "SKIP", "pass --switch-build on Linux or macOS")
         return
-    if platform.system() != "Darwin" or platform.machine() not in ("arm64", "aarch64"):
+    if platform.system() == "Windows" or (
+        platform.system() == "Darwin" and platform.machine() not in ("arm64", "aarch64")
+    ):
         report.build = "NOT PERFORMED"
-        report.add("switch build", "SKIP", "requires macOS Apple Silicon")
+        report.add("switch build", "SKIP", "requires Linux or macOS Apple Silicon")
         return
 
     env = dict(os.environ)
@@ -187,7 +171,7 @@ def phase_switch_build(report: Report, enabled: bool) -> None:
     add_command_step(
         report,
         "switch build",
-        [sys.executable, "tools/pc/build.py", "--target", "switch"],
+        [sys.executable, "tools/switch/build.py"],
         env=env,
     )
     report.build = "PASS" if report.steps[-1].status == "PASS" else "FAIL"
@@ -283,7 +267,7 @@ def print_report(report: Report, path: Path) -> None:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cmake", action="store_true", help="configure, build and run CTest")
-    parser.add_argument("--switch-build", action="store_true", help="run the Switch build on macOS")
+    parser.add_argument("--switch-build", action="store_true", help="run the Switch build on Linux or macOS")
     args = parser.parse_args(argv)
 
     report = Report(

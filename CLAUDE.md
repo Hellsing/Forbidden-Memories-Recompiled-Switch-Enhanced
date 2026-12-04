@@ -13,5 +13,4 @@ mechanics.
   `silent-failure-hunter`, `pr-test-analyzer` and `python-reviewer`.
 - Put plans and evidence under `tmp/agent/`; put durable decisions in
   `docs/adr/`.
-- Do not use `claude`-only commands that rewrite `master` history. The fork is
-  merge-only.
+- Do not use `claude`-only commands that rewrite `master` or a published tag.

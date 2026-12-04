@@ -1,6 +1,6 @@
 ---
 name: Evidence verify
-description: Produce an ECC-style verification report that separates local checks, CI build, and Switch console acceptance. Use before a commit, PR, upstream merge or release, or when someone asks whether a change is verified.
+description: Produce an ECC-style verification report that separates local checks, CI build, and Switch console acceptance. Use before a commit, PR or release, or when someone asks whether a change is verified.
 ---
 
 # Evidence verify
@@ -23,9 +23,9 @@ console behavior.
 | 7. Diff | `git diff --check`, staged-file review | local |
 | 8. Push | `git push origin <branch>`, `git status -sb` shows no `ahead` | local + origin |
 
-`python tools/agent/verify.py` runs phases 0–2 and 7, reports the branch's
-relationship with its upstream (the read-only half of phase 8), and optionally
-runs 3–4 with flags. It never pushes. It writes
+`python tools/agent/verify.py` runs phases 0–2 and 7, reports whether the branch
+is level with its remote (the read-only half of phase 8), and optionally runs
+3–4 with flags. It never pushes. It writes
 `.ecc/reports/verify-<utc>.json`.
 
 Do not run a phase that the environment cannot support just to fill a row. Mark
@@ -59,8 +59,8 @@ Security:
   Workflows:   PASS (contents: read)
 
 Overall:       LOCAL PASS / TARGET NOT VERIFIED
-Push:          origin/<branch> <sha> (level with upstream)
-Blocked by:    macOS build + console smoke
+Push:          origin/<branch> <sha> (level with origin)
+Blocked by:    Switch build + console smoke
 ```
 
 ## Rules
@@ -75,17 +75,16 @@ Blocked by:    macOS build + console smoke
   `git status -sb` shows no `ahead` with `git status --short` empty. An
   uncommitted or unpushed handover is incomplete unless the user asked for a
   review-only diff or a no-commit checkpoint, or the push is impossible (say
-  which, and what remains local). Never force-push, never push `upstream`, and
-  never publish a release before console acceptance.
-- The native phase on Windows is `python tools/pc/check_pc_windows.py`, not a
-  bare `cmake`: MSVC is unsupported and would build 64-bit while skipping the
-  `-m32` tests.
-- After an upstream merge, phases 4 and 5 are mandatory before tagging.
+  which, and what remains local). Never force-push and never publish a release
+  before console acceptance.
+- The native phase runs under WSL2 or CI on Windows; there is no native Windows
+  CMake gate.
+- Before tagging, phases 4 and 5 are mandatory.
 - After a release, verify the published assets, not the local `dist/`.
 
 ## Where evidence lives
 
 - Working notes: `tmp/agent/evidence/<task>.md` (ignored).
 - PR body: the final table and any console details.
-- Release notes: the version, upstream base, console-tested firmware, SHA-256.
+- Release notes: the version, source commit, console-tested firmware, SHA-256.
 - Durable decisions: `docs/adr/`.

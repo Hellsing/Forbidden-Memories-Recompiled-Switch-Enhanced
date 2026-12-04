@@ -302,7 +302,7 @@ package puts it (`src/overlays/overworld/README.md`), so a patch of
 `WA_MRG.MRG` at `0xFEC800 + 0x11A8` and `0x103B800 + 0x11A8` (before and after
 the coup, 16 records of 66 bytes, `notes/overlays/campaign-map-records.md`)
 changes the map. The FM Editor's Map tab writes those patches
-([tools/pc/fm_editor](../tools/pc/fm_editor/README.md)). A save state holds the
+([tools/pc/fm_editor](UPSTREAM.md)). A save state holds the
 table as it was in memory, so a state made without the map mod shows the
 disc's map after loading, even with the mod on, until the game enters the map
 again (`Main_RunCampaignMap` reads the overworld package each time it does).
@@ -559,7 +559,7 @@ of them shows, the scaled picture shows all. The packs of every enabled
 mod add up. The extracted images themselves are the game's, so a pack
 ships painted images or a way to make them from the player's own disc,
 never the originals. The FM Editor's Art tab
-([tools/pc/fm_editor](../tools/pc/fm_editor/README.md)) writes such a pack
+([tools/pc/fm_editor](UPSTREAM.md)) writes such a pack
 for card pictures and thumbnails, a PNG at a time, and its Map tab for the
 campaign map's sprites (the marker, the arrows, the name panel) and the
 textures of its terrain.
@@ -2252,7 +2252,7 @@ read only while that setting of the mod is on, so the player can switch
 groups of rules in the Mods window. [Gameplay tables](gameplay-tables.md) has every key, the
 opponents' names, and how the rules combine. Like cards, they need a restart.
 
-The [FM Editor](../tools/pc/fm_editor/README.md) (`python tools/pc/fm_editor`)
+The [FM Editor](UPSTREAM.md) (`python tools/pc/fm_editor`)
 reads these tables and the cards out of the player's own game files and
 writes a mod folder whose `mod.json` holds only what was changed.
 
@@ -2479,7 +2479,7 @@ uploads to VRAM, and the bank the icons are made in has no such shadow.
 
 The Mods window notes a star no card has, a card whose star no mod declares,
 a declared star with no matchup, and a bonus past the stat cap. The
-[FM Editor](../tools/pc/fm_editor/README.md)'s Guardian Stars tab edits all of
+[FM Editor](UPSTREAM.md)'s Guardian Stars tab edits all of
 it, with the grid, and sets many cards' stars by attribute or type.
 
 Limits. The stars are 4-bit fields of every card's stat word
@@ -2771,7 +2771,7 @@ session. A mod's own `settings` never meet another's: each is kept as
 leaves it out), and data a code mod changes by writing memory cannot be
 seen. A name or text longer than a line has room for is cut short.
 
-The [FM Editor](../tools/pc/fm_editor/README.md)'s Conflicts tab checks the
+The [FM Editor](UPSTREAM.md)'s Conflicts tab checks the
 mod being edited against the other mods installed beside the game and in the
 player's mods folder (or a folder chosen there), with the same lines:
 `tools/pc/fm_editor/overlaps.py` is the Python twin of
@@ -3074,7 +3074,7 @@ them), and the release workflow's `sdk-one-click` job runs each launcher on
 the packed SDK on a clean runner with only the operating system on PATH
 (`tools/pc/check_one_click.py` checks what came out); `build-mod.bat` also
 goes to VirusTotal with the shipped programs
-([pc-release.md](pc-release.md#virustotal)).
+([pc-release.md](UPSTREAM.md)).
 
 ### Building one
 
@@ -3229,7 +3229,7 @@ names reach keeps its layout, and every enumerator (`SET_PGXP`,
 fields go at the end, and retired ones keep their place. Each pull request
 is checked against the releases in `tools/pc/mod_compat.txt`, and those
 releases' own mods are run in each new release before it goes out
-([pc-release.md](pc-release.md)). A mod that uses something newer sets
+([pc-release.md](UPSTREAM.md)). A mod that uses something newer sets
 `min_api`, and checks `host->api` as `modapi.h` describes.
 
 ## What a mod may and may not do

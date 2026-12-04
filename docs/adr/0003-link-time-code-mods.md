@@ -2,13 +2,13 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-02
-- **Deciders:** fork maintainer
+- **Deciders:** project maintainer
 - **Related:** `notes/switch.md` → "Code mods",
-  `src/pc/mods/builtin_mods.h`, `tools/pc/build_arm64.py`
+  `src/pc/mods/builtin_mods.h`, `tools/switch/build_switch.py`
 
 ## Context
 
-On the PC builds, code mods are dynamic libraries loaded at runtime. On Horizon,
+On the original desktop builds, code mods are dynamic libraries loaded at runtime. On Horizon,
 homebrew has no executable memory of its own: the console does not provide a
 general JIT or `dlopen` path for a homebrew process. Loading arbitrary code from
 the SD card would also turn every mod folder into a code-execution vector.

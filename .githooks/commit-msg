@@ -27,5 +27,5 @@ echo "Use: <type>(<scope>): <imperative summary>" >&2
 echo "Types: feat fix refactor docs test chore perf ci build revert" >&2
 echo "Example: fix(switch): keep the menu bar out of the guest button mask" >&2
 echo "" >&2
-echo "Merge commits and upstream-generated messages are exempt." >&2
+echo "Merge and release-generated commits are exempt." >&2
 exit 1

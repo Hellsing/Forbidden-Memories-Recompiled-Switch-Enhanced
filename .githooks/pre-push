@@ -1,15 +1,7 @@
 #!/bin/sh
-# Fork policy: upstream is read-only, and no non-fast-forward branch pushes.
+# No non-fast-forward branch pushes: published history is not rewritten.
 # Override a legitimate rewrite of a private branch with ALLOW_NON_FF=1.
 set -u
-
-remote="${1:-}"
-
-if [ "$remote" = "upstream" ]; then
-    echo "pre-push: 'upstream' is read-only in this fork." >&2
-    echo "Fetch from it, merge into master, and push to origin." >&2
-    exit 1
-fi
 
 zero=0000000000000000000000000000000000000000
 
@@ -28,8 +20,8 @@ while read -r local_ref local_sha remote_ref remote_sha; do
                 && [ "$remote_sha" != "$zero" ] \
                 && ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
                 echo "pre-push: non-fast-forward update to $remote_ref." >&2
-                echo "The fork is merge-only. Rebase a private branch instead," >&2
-                echo "or set ALLOW_NON_FF=1 if you are certain." >&2
+                echo "Rebase a private branch instead, or set ALLOW_NON_FF=1" >&2
+                echo "if you are certain. Never rewrite a published tag." >&2
                 exit 1
             fi
             ;;

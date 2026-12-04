@@ -27,7 +27,7 @@ A state records the exact `.nro` build ID. Loading a state from another build is
 refused. This is a safety feature, not a bug. Do not weaken it to make a test or
 a user request pass.
 
-Enforced by: review, `tests/pc/state_*`, console acceptance.
+Enforced by: review, `tests/host/state_*`, console acceptance.
 
 ## P4. Switch code mods are link-time
 
@@ -45,10 +45,10 @@ must say what ran on hardware, with firmware and Atmosphère versions.
 
 Enforced by: `evidence-verify`, `switch-release`, draft-not-published rule.
 
-## P6. The fork is merge-only
+## P6. Published history is not rewritten
 
-`master` is upstream plus the Switch port, advanced by merge commits. No rebase,
-no amend, no force-push, no rewritten tags. Published releases are immutable.
+`master` advances by ordinary commits. No rebase, no amend, no force-push, no
+rewritten tags. Published releases are immutable.
 
 Enforced by: `.githooks/pre-push`, `.opencode` permissions, `rules_check.py`,
 review.
@@ -70,11 +70,13 @@ Enforced by: review, `rules_check.py` (workflow-level), ADR requirement.
 
 ## P9. Matching is byte-exact
 
-For `src/game/`, `config/` and `tools/project/`, the target is the retail
-executable's SHA-256, not "it behaves the same". Preserve instruction bytes,
-relocations, object order, section placement and size.
+For `src/game/` and `config/`, the target is the retail executable's SHA-256,
+not "it behaves the same". Preserve instruction bytes, relocations, object
+order, section placement and size. This repository has no matching workflow;
+verify a matching change with a local private-disc match or in the original
+project's tree.
 
-Enforced by: `make match`, upstream CI, review.
+Enforced by: local private-disc match, review.
 
 ## P10. One authority per topic
 

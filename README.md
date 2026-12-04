@@ -1,126 +1,143 @@
 # Yu-Gi-Oh! Forbidden Memories Recompiled for Nintendo Switch
 
-**Yu-Gi-Oh! Forbidden Memories** (PS1, USA) as a native homebrew for a Nintendo Switch with
-custom firmware (Atmosphère). Bring your own disc image; no game data is included but the
-text of the European translations.
+**Yu-Gi-Oh! Forbidden Memories** (PS1, USA) as a native homebrew for a Nintendo
+Switch with custom firmware (Atmosphère). Bring your own disc image; no game
+data is included except the text of the European translations.
 
-This is an unofficial fork of [Yu-Gi-Oh! Forbidden Memories Recompiled](https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled), which rebuilt
-the game from C that matches the original byte for byte and ported it to Windows, Linux,
-macOS and Android. This fork adds the Switch port only, and follows the upstream: each of its
-stable releases is released here for the Switch. The Switch port and its releases are
-maintained by Hellsing. Problems with the Switch build belong here, not upstream.
+This is a standalone Switch port based on
+[Yu-Gi-Oh! Forbidden Memories Recompiled](https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled),
+which rebuilt the game from C that matches the original byte for byte and
+ported it to Windows, Linux, macOS and Android. This repository ships the
+Switch homebrew and nothing else. It is not affiliated with or endorsed by the
+original authors or Konami. Problems with the Switch build belong in this
+repository's [issues](https://github.com/Hellsing/Yu-Gi-Oh-Forbidden-Memories-Recompiled/issues).
 
 ![Your field at 4x resolution with 3D Monsters](docs/screenshots/field.jpg)
 
 ## Features
 
 - Up to 4x internal resolution, widescreen and HD text
-- **3D Monsters**, **AI Hard Mode**, **Hand Camera**, **Yamyi Mods** and a **StarChip multiplier** built in
-- Data mods, the **Forbidden Memories HD** pack included (redrawn cards, frames and portraits)
-- Save slots, save states, fusion and guardian star helpers, card drop rates, fast forward
-- **Game > Language**: the European releases' own English, French, German, Italian and Spanish
+- **3D Monsters**, **AI Hard Mode**, **Hand Camera**, **Yamyi Mods** and a
+  **StarChip multiplier** built in
+- Data mods, including the **Forbidden Memories HD** pack (redrawn cards,
+  frames and portraits)
+- Save slots, save states, fusion and guardian star helpers, card drop rates,
+  fast forward
+- **Game > Language**: the European releases' own English, French, German,
+  Italian and Spanish
 
 ![HD Free Duel portraits](docs/screenshots/portraits.jpg)
 
 ## Install
 
-1. Download `yfm-redecomp-<version>-switch.zip` from [Releases](https://github.com/Hellsing/Yu-Gi-Oh-Forbidden-Memories-Recompiled/releases/latest).
-2. Unpack it onto the SD card's root (or copy `yfm-redecomp-<version>-switch.nro` alone into
-   `sdmc:/switch/`: it makes `sdmc:/switch/yfm-redecomp/` with `game/`, `mods/` and `user/` on
-   its first start).
+1. Download `yfm-redecomp-<version>-switch.zip` from
+   [Releases](https://github.com/Hellsing/Yu-Gi-Oh-Forbidden-Memories-Recompiled/releases/latest).
+2. Unpack it onto the SD card's root (or copy
+   `yfm-redecomp-<version>-switch.nro` alone into `sdmc:/switch/`: it makes
+   `sdmc:/switch/yfm-redecomp/` with `game/`, `mods/` and `user/` on its first
+   start).
 3. Put your USA disc's `.bin` in `sdmc:/switch/yfm-redecomp/game/`.
-4. Start the homebrew **in place of a game**: hold **R** while starting any game. From the
-   album it gets too little memory.
+4. Start the homebrew **in place of a game**: hold **R** while starting any
+   game. From the album it gets too little memory.
 
 To update, unpack the new release over the old one: saves are kept in `user/`.
 
 ### Controls
 
-- **R3** (press the right stick) shows or hides the menu bar, which starts hidden. While it
-  shows, **L** / **R** switch menus, the D-pad moves and the controller drives the menus,
-  not the game. Taps on the bar work too.
-- **L3** (press the left stick) turns fast forward on, and off on the next press.
+- **R3** (press the right stick) shows or hides the menu bar, which starts
+  hidden. While it shows, **L** / **R** switch menus, the D-pad moves and the
+  controller drives the menus, not the game. Taps on the bar work too.
+- **L3** (press the left stick) turns fast forward on, and off on the next
+  press.
 
 ### Mods
 
-3D Monsters, AI Hard Mode, Hand Camera, Yamyi Mods and StarChip multiplier (off by default: 1x to 100x the StarChips a
-won duel adds to the save) are built into the `.nro`. Data mods
-go in `sdmc:/switch/yfm-redecomp/mods/` and work as on PC. For the HD pack, download
-`yfm-redecomp-hd-mod-<version>.zip` from the [upstream releases](https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled/releases), unpack its
-`mods/assets-hd` there and pick **Internal 2x** or more. Other mods with code do not run on
-the Switch.
+3D Monsters, AI Hard Mode, Hand Camera, Yamyi Mods and StarChip multiplier
+(off by default: 1x to 100x the StarChips a won duel adds to the save) are
+built into the `.nro`. Data mods go in `sdmc:/switch/yfm-redecomp/mods/`.
+For the HD pack, download `yfm-redecomp-hd-mod-<version>.zip` from the
+[original project's releases](https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled/releases),
+unpack its `mods/assets-hd` there and pick **Internal 2x** or more. Other mods
+with code do not run on the Switch: Horizon gives homebrew no executable
+memory to load them.
 
 ### Bring your save from an emulator
 
-Copy the memory card file (`.mcr`, `.mcd`, `.srm`, `.gme`, `.mcs`, `.psv`, ...) into
-`sdmc:/switch/yfm-redecomp/user/saves/` and pick **LOAD** on the title screen: the save is
-copied into an empty slot. Emulator save states are not memory cards; save in game first.
+Copy the memory card file (`.mcr`, `.mcd`, `.srm`, `.gme`, `.mcs`, `.psv`, ...)
+into `sdmc:/switch/yfm-redecomp/user/saves/` and pick **LOAD** on the title
+screen: the save is copied into an empty slot. Emulator save states are not
+memory cards; save in game first.
 
 ## Versions
 
-A release is named `vX.Y.Z-switch.N`: the upstream release `vX.Y.Z` it is built on, and `N`,
-the Switch build of it (`.1` first, then fixes of the Switch port only). A workflow watches the
-upstream and drafts `vX.Y.Z-switch.1` when it releases; it is published once tried on a Switch.
+A release is named `vX.Y.Z-switch.N`: the base version `X.Y.Z`, and `N`, the
+Switch build of it (`.1` first, then fixes of the Switch port only).
 
-Fork milestones are pre-releases named `vX.Y.Z-dev.N` (for example `v0.1.0-dev.1`). They name
-the upstream base they build on, `/releases/latest` never points at them, and they are
-published only after a console pass. See [Nintendo Switch](notes/switch.md), "Fork releases".
+Development milestones are pre-releases named `vX.Y.Z-dev.N` (for example
+`v0.1.0-dev.1`). `/releases/latest` never points at them, and they are
+published only after a console pass. See [Nintendo Switch](notes/switch.md),
+"Releases".
 
 ## Build
 
+Linux and macOS Apple Silicon are supported. Windows cannot build the `.nro`
+natively: use WSL2, an Ubuntu machine, or the CI workflow.
+
 ```sh
-MEMORIES_VERSION=v0.3.0-switch.1 python3 tools/pc/build.py --target switch
-python3 tools/pc/package_switch.py --version v0.3.0-switch.1
+# Ubuntu: devkitPro (switch-dev, switch-sdl2, switch-mesa, switch-freetype,
+# switch-libpng, switch-zlib, switch-harfbuzz), pkg-config, python3, git.
+MEMORIES_VERSION=v0.3.0-switch.1 python3 tools/switch/build.py
+python3 tools/switch/package_switch.py --version v0.3.0-switch.1
+python3 tools/switch/test_package.py --version v0.3.0-switch.1
 ```
 
-needs the pinned LLVM 21 and devkitPro (devkitA64, libnx, the Switch portlibs); the CI builds
-it on `ubuntu-24.04`, and macOS on Apple Silicon works too. The
-toolchain, the memory layout and the packaging: [Nintendo Switch](notes/switch.md).
+The build fetches the pinned LLVM 21 and builds the guest IR pass on the host,
+then links with devkitA64, libnx and the Switch portlibs. CI builds and
+packages on `ubuntu-24.04`. The toolchain, memory layout and packaging are in
+[Nintendo Switch](notes/switch.md).
 
-The PC, macOS and Android builds, the matching decompilation and their docs are the
-upstream's and stay in this tree unchanged; see the [upstream README](https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled#readme) and
-[notes/](notes/).
+### Host tests
 
-<details>
-<summary>Decompilation progress</summary>
+The shared runtime has a small portable test tree: save files, save states,
+the mod loader and guest memory.
 
-<!-- BEGIN GENERATED PROGRESS -->
+```sh
+cmake -S . -B tmp/switch/cmake-test -DBUILD_TESTING=ON
+cmake --build tmp/switch/cmake-test
+ctest --test-dir tmp/switch/cmake-test --output-on-failure
+```
 
-| Metric | Current |
-|---|---:|
-| Game C-decompilation targets matched | **1,134 / 1,134 (100.00%)** |
-| Game C-decompilation target bytes matched | **356,080 (`0x56EF0`) / 356,080 (`0x56EF0`) (100.00%)** |
-| Remaining game C-decompilation targets | 0 functions, 0 (`0x0`) |
-| Evidence-backed handwritten game assembly | 61 functions, 40,116 (`0x9CB4`) |
-| Total game-owned functions | 1,195 |
-| Preserved Psy-Q CRT/SDK assembly | 591 functions, 117,348 (`0x1CA64`) |
-| Total discovered functions | 1,786 |
-| Embedded/unassigned resident text | 1,780 (`0x6F4`) |
+These tests are a development aid, not a PC game build.
 
-Runtime overlay modules:
+## The original project and its tools
 
-| Module | Matching C functions | Matching C bytes |
-|---|---:|---:|
-| `free_duel` | 9 / 9 (100.00%) | 4,140 (`0x102C`) / 4,140 (`0x102C`) (100.00%) |
-| `main_menu` | 31 / 31 (100.00%) | 17,724 (`0x453C`) / 17,724 (`0x453C`) (100.00%) |
-| `overworld_after_coup` | 15 / 15 (100.00%) | 6,184 (`0x1828`) / 6,184 (`0x1828`) (100.00%) |
-| `overworld_before_coup` | 15 / 15 (100.00%) | 6,184 (`0x1828`) / 6,184 (`0x1828`) (100.00%) |
-| `password` | 27 / 27 (100.00%) | 10,884 (`0x2A84`) / 10,884 (`0x2A84`) (100.00%) |
+The PC, macOS and Android builds, the **FM Editor**, the **mod SDK**, the
+matching decompilation tooling and their documentation belong to the original
+project and live there:
 
-_Generated from `config/slus_01411/functions.csv` and `config/slus_01411/overlays/*_functions.csv` by `tools/project/progress.py`._
+- [Yu-Gi-Oh! Forbidden Memories Recompiled](https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled)
+- [memories-decomp](https://github.com/krystalgamer/memories-decomp)
 
-<!-- END GENERATED PROGRESS -->
+They are not maintained in this repository.
 
-</details>
+## Credits
 
-## Community
+- **Switch port and releases:** Hellsing
+- **Original project and PC/macOS/Android ports:** Jose Silva
+  ([krystalgamer](https://github.com/krystalgamer)) and the Yu-Gi-Oh!
+  Forbidden Memories Recompiled contributors, including MaChInEgUn3, Cody
+  ([Unchiga](https://github.com/Unchiga)), Yamyi and Syzzle07
+- **Decompilation:** the [memories-decomp](https://github.com/krystalgamer/memories-decomp)
+  authors
+- **Built-in mods:** 3D Monsters, AI Hard Mode, Hand Camera and Yamyi Mods are
+  their authors' work
 
-The upstream's [Discord](https://discord.gg/Gn6Mag52q) is about the game and the PC port.
-Report Switch problems in this fork's [issues](https://github.com/Hellsing/Yu-Gi-Oh-Forbidden-Memories-Recompiled/issues).
+Yu-Gi-Oh! and Forbidden Memories belong to Konami. Nothing here grants rights
+to the game or its assets.
 
 ## License
 
-The port (`src/pc/`, `tools/pc/`, `tests/pc/`, `mods/`, `examples/` and the build and play
-scripts) is [MIT](LICENSE): keep the copyright notice and please link back to the
-[upstream](https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled). The decompilation builds on [memories-decomp](https://github.com/krystalgamer/memories-decomp)
-by its authors. Yu-Gi-Oh! and Forbidden Memories belong to Konami.
+The Switch port and its tooling (`src/pc/`, `tools/switch/`, `mods/`, the
+release scripts and this documentation) are [MIT](LICENSE): keep the copyright
+notice and link back to the original project. The decompilation and the PC
+ports remain the original authors' MIT work. The game is Konami's.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Repository invariants for the Yu-Gi-Oh! Forbidden Memories Switch fork.
+"""Repository invariants for the Switch-only Yu-Gi-Oh! Forbidden Memories port.
 
 Stdlib only. Run from anywhere inside the repository.
 
@@ -80,7 +80,6 @@ REQUIRED_FILES = [
     ".gitignore",
     ".opencode/opencode.json",
     ".opencode/skills/switch-port/SKILL.md",
-    ".opencode/skills/upstream-sync/SKILL.md",
     ".opencode/skills/switch-release/SKILL.md",
     ".opencode/skills/c-review/SKILL.md",
     ".opencode/skills/evidence-verify/SKILL.md",
@@ -89,35 +88,48 @@ REQUIRED_FILES = [
     "docs/agent/commit-template.txt",
     "docs/agent/rules/00-product-invariants.md",
     "docs/agent/rules/10-verification.md",
-    "docs/agent/rules/20-fork-and-upstream.md",
     "docs/agent/rules/30-c-and-memory.md",
     "docs/agent/rules/40-security-legal.md",
     "docs/agent/rules/50-release.md",
     "docs/adr/README.md",
+    "docs/adr/0008-switch-only-repository.md",
     "docs/product/quality-bar.md",
     "docs/product/roadmap.md",
     "tools/agent/rules_check.py",
     "tools/agent/preflight.py",
     "tools/agent/verify.py",
-    "tools/agent/upstream_status.py",
     "tools/agent/setup_repo.py",
+    "tools/switch/build.py",
+    "tools/switch/build_switch.py",
+    "tools/switch/package_switch.py",
+    "tools/switch/test_package.py",
     ".githooks/pre-commit",
     ".githooks/commit-msg",
     ".githooks/pre-push",
     ".github/workflows/switch-release.yml",
-    ".github/workflows/switch-sync-upstream.yml",
     ".github/workflows/agent-rules.yml",
 ]
 
-PROTECTED_ATTRIBUTES = [
-    "README.md",
-    "AGENTS.md",
-    "CLAUDE.md",
-    ".opencode/**",
-    ".githooks/**",
-    "tools/agent/**",
-    "docs/agent/**",
-    ".github/workflows/agent-rules.yml",
+# The repository is Switch-only: these PC/upstream surfaces must not return.
+REMOVED_SURFACES = [
+    "tests/pc",
+    "tools/pc",
+    "tools/project",
+    "tools/ida",
+    "tools/trace",
+    "tools/bootstrap",
+    "tools/maspsx_bugs",
+    "examples",
+    "Makefile",
+    "build-pc.sh",
+    "play.sh",
+    "play.bat",
+    ".github/workflows/pc-build.yml",
+    ".github/workflows/pc-release.yml",
+    ".github/workflows/matching-build.yml",
+    ".github/workflows/metadata.yml",
+    ".github/workflows/overlay-build.yml",
+    ".github/workflows/switch-sync-upstream.yml",
 ]
 
 SECRET_PATTERNS: Sequence[Tuple[str, re.Pattern]] = (
@@ -126,10 +138,6 @@ SECRET_PATTERNS: Sequence[Tuple[str, re.Pattern]] = (
     (
         "private-key",
         re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----"),
-    ),
-    (
-        "sync-token-value",
-        re.compile(r"\bSYNC_TOKEN\s*[:=]\s*[\"']?[A-Za-z0-9_\-]{20,}"),
     ),
 )
 
@@ -171,8 +179,8 @@ def scan_text_for_secrets(text: str) -> List[Tuple[int, str]]:
 
 
 def release_kind(tag: str) -> Optional[str]:
-    """The tag's family: "switch" (an upstream release build) or "dev" (a
-    fork milestone pre-release), or None when it is not a release tag."""
+    """The tag's family: "switch" (a release build) or "dev" (a development
+    milestone pre-release), or None when it is not a release tag."""
     match = TAG_RE.match(tag)
     return match.group(4) if match else None
 
@@ -376,30 +384,27 @@ def check_attributes(report: Report) -> None:
         report.add("FAIL", ".gitattributes", "missing")
         return
     entries = parse_attributes(path.read_text(encoding="utf-8", errors="ignore"))
-    missing = [
+    inherited = [
         pattern
-        for pattern in PROTECTED_ATTRIBUTES
-        if not has_attribute(entries, pattern, "merge=ours")
+        for pattern, attributes in entries
+        if any(attribute.startswith("merge=") for attribute in attributes)
     ]
-    if missing:
-        report.add("FAIL", "fork-owned attributes", "missing merge=ours: %s" % ", ".join(missing))
-    else:
-        report.add("PASS", "fork-owned attributes", "%d patterns protected" % len(PROTECTED_ATTRIBUTES))
-
-
-def check_merge_driver(report: Report, ci: bool) -> None:
-    if ci:
-        report.add("PASS", "merge driver", "skipped in CI")
-        return
-    value = git_config("merge.ours.driver")
-    if value:
-        report.add("PASS", "merge driver", "merge.ours.driver=%s" % value)
-    else:
+    if inherited:
         report.add(
-            "WARN",
-            "merge driver",
-            "merge.ours.driver is unset; run python tools/agent/setup_repo.py",
+            "FAIL",
+            ".gitattributes",
+            "fork merge attributes must not return: %s" % ", ".join(inherited),
         )
+    else:
+        report.add("PASS", ".gitattributes", "no fork merge attributes")
+
+
+def check_switch_only_surface(report: Report) -> None:
+    present = [path for path in REMOVED_SURFACES if (ROOT / path).exists()]
+    if present:
+        report.add("FAIL", "Switch-only surface", "PC/upstream paths returned: %s" % ", ".join(present))
+    else:
+        report.add("PASS", "Switch-only surface", "%d PC/upstream paths absent" % len(REMOVED_SURFACES))
 
 
 def check_hooks_path(report: Report, ci: bool) -> None:
@@ -462,29 +467,23 @@ def check_workflows(report: Report) -> None:
         if "write-all" in text:
             problems.append("%s uses write-all" % path.name)
 
-    sync = workflow_dir / "switch-sync-upstream.yml"
-    if sync.is_file():
-        text = sync.read_text(encoding="utf-8", errors="ignore")
-        if "merge.ours.driver true" not in text:
-            problems.append("switch-sync-upstream.yml does not set merge.ours.driver")
-        # The upstream was renamed from Unchiga/ to krystalgamer/; the
-        # workflow names the current repository (74ea457fb).
-        if "UPSTREAM: krystalgamer/" not in text:
-            problems.append("switch-sync-upstream.yml does not point at the upstream")
-
     release = workflow_dir / "switch-release.yml"
     if release.is_file():
         text = release.read_text(encoding="utf-8", errors="ignore")
         # ADR 0005: releases are built on the pinned ubuntu-24.04 toolchain.
         if "runs-on: ubuntu-24.04" not in text:
             problems.append("switch-release.yml does not build releases on ubuntu-24.04")
-        if "package_switch.py" not in text:
+        if "tools/switch/build.py" not in text:
+            problems.append("switch-release.yml does not use tools/switch/build.py")
+        if "tools/switch/package_switch.py" not in text:
             problems.append("switch-release.yml does not package the Switch build")
+        if "tools/switch/test_package.py" not in text:
+            problems.append("switch-release.yml does not smoke-test the package")
 
     if problems:
         report.add("FAIL", "workflows", "; ".join(problems))
     else:
-        report.add("PASS", "workflows", "permissions and fork policy look sane")
+        report.add("PASS", "workflows", "permissions and Switch build look sane")
 
 
 def check_tag(report: Report, explicit: Optional[str]) -> None:
@@ -518,15 +517,14 @@ def run(args: argparse.Namespace) -> int:
         check_secrets(report, files)
 
     if args.staged:
-        check_merge_driver(report, ci=args.ci)
         check_hooks_path(report, ci=args.ci)
     else:
         check_required(report)
         check_gitignore(report)
         check_attributes(report)
+        check_switch_only_surface(report)
         check_mods(report)
         check_workflows(report)
-        check_merge_driver(report, ci=args.ci)
         check_hooks_path(report, ci=args.ci)
         check_tag(report, args.tag)
 
