@@ -40,9 +40,9 @@
 /* What DEF got beyond ATK from this summon's equips, which Reverse Trap
    takes back with D_8009B154 (func_8001B170.c). */
 s16 gDuel_wEquipDefenseExtra = 0;
-/* How the card the placement scene resolved arrived (cards.h CARD_ORIGIN_*),
-   for the presentation that follows (func_8001B170): a fusion it completed,
-   else none. Port-only. */
+/* How the card the placement scene resolved arrived (cards.h CARD_ORIGIN_*):
+   a fusion it completed, else none. Duel_SetupCardRecord consumes it for the
+   destination slot after staging the new id. Port-only. */
 u8 gDuel_bPlacementOrigin = CARD_ORIGIN_NONE;
 /* The equip being applied: its ATK and DEF bonus, the larger (or, both
    below zero, the smaller) the climb counts to, and the monster's DEF
@@ -382,12 +382,12 @@ request_combination:
                             );
                             DuelCard_RemoveFromField(card);
 #ifdef MEMORIES_PC
-                            /* The slot holds the fusion's result now: its
-                               field object is built below and keeps this. */
+                            /* Where the animation and the landed card came
+                               from: a fusion result. func_80017F04 reads it
+                               for the animation; Duel_SetupCardRecord applies
+                               the pending origin to the destination after
+                               staging its new id. */
                             card->frame_origin = CARD_ORIGIN_FUSION;
-                            /* func_8001B170 re-stages this record for the
-                               field and would read it as a plain hand play:
-                               this is its answer (cards.h). */
                             gDuel_bPlacementOrigin = CARD_ORIGIN_FUSION;
 #endif
                         }
@@ -544,6 +544,16 @@ request_combination:
                     slots[1] = 0;
                     slots[0] = 0;
                     object = (DisplayObject *)func_80017F04(card, 64, 82);
+#ifdef MEMORIES_PC
+                    /* The animation object took the color above (a hand
+                       record that is not the destination was given the
+                       fusion's origin only for this). Do not leave it on the
+                       hand record: a later card of the same id would stage
+                       there with previous_id == v and inherit purple. The
+                       destination record keeps its own origin. */
+                    if (object->field_6A != D_8009B19C)
+                        card->frame_origin = CARD_ORIGIN_NONE;
+#endif
                     D_800E9EF0[0] = object;
                     object->field_20.word = 0;
                     D_8009B210 = 3;

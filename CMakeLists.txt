@@ -90,4 +90,9 @@ if(BUILD_TESTING)
     add_test(NAME host_mods COMMAND memories_host_mods_test)
 
     memories_host_test(json tests/host/json_test.c src/pc/mods/json.c)
+
+    # The port-only rule that carries a fusion's or ritual's origin through
+    # the card staging in Duel_SetupCardRecord.
+    memories_host_test(duel_card_origin tests/host/duel_card_origin_test.c)
+    target_compile_definitions(memories_host_duel_card_origin_test PRIVATE MEMORIES_PC)
 endif()

@@ -119,9 +119,10 @@ extern s16 D_8009B154;
 #ifdef MEMORIES_PC
 /* DEF's part of it past ATK's (duel_scene_card_placement.c). */
 extern s16 gDuel_wEquipDefenseExtra;
-/* How the card the placement scene resolved arrived (cards.h CARD_ORIGIN_*),
- * for the presentation that follows (func_8001B170): a fusion it completed,
- * else none. Port-only. */
+/* How the card the placement scene resolved arrived (cards.h CARD_ORIGIN_*):
+ * a fusion it completed, else none. Duel_SetupCardRecord consumes it for the
+ * placement's destination slot after the new card id is written, so the
+ * re-staging that builds the field object cannot erase it. Port-only. */
 extern u8 gDuel_bPlacementOrigin;
 #endif
 

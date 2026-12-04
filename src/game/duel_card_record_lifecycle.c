@@ -24,6 +24,8 @@
 #define D_80177EA4_VISIBLE
 #include "../unmatched.h"
 #ifdef MEMORIES_PC
+#include "duel_card_origin.h"
+#include "duel_side_state.h"
 #include "pc/cards/cards.h"
 #include "pc/cards/fields.h"
 #include "pc/cards/tables.h"
@@ -195,8 +197,17 @@ u8 *Duel_SetupCardRecord(s32 a, s32 b) {
     /* A slot now holding another card does not keep a summon's origin; the
      * same id (a screen rebuilding a field card) keeps it, as it keeps
      * stat_modifier above. A card that leaves the field clears it in
-     * DuelCard_DeactivateRecord. */
-    if (previous_id != v) p->frame_origin = CARD_ORIGIN_NONE;
+     * DuelCard_DeactivateRecord.
+     *
+     * The placement's pending origin is settled here, after the id write, and
+     * only for its destination slot: func_80024D34 re-stages that slot right
+     * after a fusion committed the result, so applying the origin before the
+     * staging (as func_8001B170 used to) let this clear erase it. */
+    {
+        u8 *pending = a == D_8009B19C ? &gDuel_bPlacementOrigin : 0;
+        p->frame_origin = DuelCard_OriginAfterStaging(
+            p->frame_origin, previous_id == v, pending);
+    }
 #endif
     p->attack =
         (gDuel_adwCardStats[(s16)v - 1] & CARD_STAT_VALUE_MASK) *

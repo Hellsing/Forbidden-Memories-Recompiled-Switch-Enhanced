@@ -55,13 +55,20 @@ modified.
 ## Port-only: the summon origin
 
 On the port, a completed fusion sets `gDuel_bPlacementOrigin`
-(`CARD_ORIGIN_FUSION`) and the record's own `frame_origin`; initialization
-clears the global on every placement. `func_8001B170` applies the global to
-`D_801A7AD8[D_8009B19C]` before `func_80024D34` builds the field object, then
-clears it, so a landed fusion keeps its dynamic color while a hand play stays
-in its type color. Do not blanket-clear `frame_origin` in the presentation:
-that discards the color a fusion just earned. Everything here sits inside
-`#ifdef MEMORIES_PC` and does not affect the matched bytes.
+(`CARD_ORIGIN_FUSION`) and the source record's own `frame_origin`;
+initialization clears the global on every placement. `Duel_SetupCardRecord`
+consumes the global for `D_8009B19C`, the placement's destination slot, **after**
+it has written that slot's new card id: a slot that changed cards starts from
+none, then the pending origin is applied and consumed (`duel_card_origin.h`).
+`func_80024D34` then builds the field object from that record, so a landed
+fusion keeps its dynamic color while a hand play stays in its type color.
+Applying the origin before the staging -- as `func_8001B170` used to -- is the
+bug: it clears the byte it was just given. The short-lived fusion origin that
+`func_80017F04` reads for the animation is removed from a non-destination hand
+record again, so a later card of the same id cannot inherit it. Do not
+blanket-clear `frame_origin` in the presentation: that discards the color a
+fusion just earned. Everything here sits inside `#ifdef MEMORIES_PC` and does
+not affect the matched bytes.
 
 ## Behavioral evidence
 

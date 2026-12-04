@@ -15,9 +15,6 @@
 #include "display_object_core.h"
 #include "duel_apply_card_object_flags.h"
 #include "duel_card.h"
-#ifdef MEMORIES_PC
-#include "pc/cards/cards.h"
-#endif
 #include "duel_card_staging.h"
 #include "duel_card_record_lifecycle.h"
 #include "duel_side_state.h"
@@ -167,15 +164,11 @@ state_four:
                 break;
             }
             D_8009B174 |= 0x40;
-#ifdef MEMORIES_PC
-            /* The placement scene's answer: a fusion it completed (so the
-               landed card keeps its color), else none -- a monster played
-               from the hand is a normal summon whatever the target slot
-               held before (a fusion monster returned to the hand and played
-               again is a normal summon now). */
-            D_801A7AD8[D_8009B19C].frame_origin = gDuel_bPlacementOrigin;
-            gDuel_bPlacementOrigin = CARD_ORIGIN_NONE;
-#endif
+            /* Duel_SetupCardRecord inside func_80024D34 settles the
+               destination's frame_origin from the placement's pending answer
+               (duel_card_origin.h): a fusion keeps its color, a hand play
+               clears it. Do not write it here -- the staging that follows
+               would clear it again. */
             scratch = (DuelCardRecord *)SCRATCHPAD_ADDR(0x1F800000);
             *scratch = D_801A7AD8[object->field_6A];
             func_80024D34(D_8009B19C, object->field_6B);

@@ -28,8 +28,10 @@ typedef struct {
 #ifdef MEMORIES_PC
     /* Where a field card came from (cards.h CARD_ORIGIN_*): a port-only use
        of a byte the disc leaves unused. Duel_SetupCardRecord keeps it while
-       the slot holds the same card, and every removal clears it, so a fusion-
-       or ritual-summoned monster keeps its field color. */
+       the slot holds the same card, clears it when the slot changes cards,
+       and settles a placement's pending fusion/ritual origin after that
+       (duel_card_origin.h). Every removal clears it, so a fusion- or
+       ritual-summoned monster keeps its field color. */
     u8 frame_origin;
     /* What DEF gets beyond stat_modifier, which ATK and DEF share: an equip
        whose mod gives DEF another bonus than ATK (tables.h
