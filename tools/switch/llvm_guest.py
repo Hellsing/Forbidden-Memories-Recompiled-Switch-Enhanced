@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "tmp/pc/guest-compiler"
+OUT = ROOT / "tmp/switch/guest-compiler"
 CONFIG = Path(__file__).with_name("macos_toolchain.json")
 LINUX_CONFIG = Path(__file__).with_name("linux_toolchain.json")
 
@@ -22,14 +22,14 @@ class TranslationError(ValueError):
 
 
 # Whether a missing LLVM 21 may be fetched (linux_llvm, the macOS archive).
-# A game build and `python tools/pc/llvm_guest.py` may; build_mod.py sets it
-# false: building a mod never downloads anything (it says what to get).
+# A game build and `python tools/switch/llvm_guest.py` may; a mod build sets
+# it false: building a mod never downloads anything (it says what to get).
 FETCH = True
 
 
 def no_fetch(folder):
     raise RuntimeError(
-        f"LLVM {json.loads(CONFIG.read_text())['version']} is not in {folder}; `python tools/pc/llvm_guest.py` "
+        f"LLVM {json.loads(CONFIG.read_text())['version']} is not in {folder}; `python tools/switch/llvm_guest.py` "
         "fetches it (or set MEMORIES_GUEST_LLVM to a build of it)")
 
 
@@ -55,13 +55,13 @@ def linux_llvm(version):
     """The official LLVM release for Linux x86-64 (the release workflow's
     Android job), fetched and checked by its SHA-256 the first time, of which
     only the "parts" of linux_toolchain.json are unpacked, into
-    tmp/pc/llvm-linux (unpacked again if one of them is missing)."""
+    tmp/switch/llvm-linux (unpacked again if one of them is missing)."""
     config = json.loads(LINUX_CONFIG.read_text())
     if config["version"] != version:
         raise RuntimeError(f"{LINUX_CONFIG.name} pins LLVM {config['version']}, {CONFIG.name} {version}")
     parts = tuple(config["parts"])
     top = config["archive"][: -len(".tar.xz")]
-    folder = ROOT / "tmp/pc/llvm-linux" / top
+    folder = ROOT / "tmp/switch/llvm-linux" / top
     complete = all((folder / name).exists() for name in config["unpacked"])
     if not complete and not FETCH:
         no_fetch(folder)
@@ -107,10 +107,11 @@ def toolchain():
     if sys.platform.startswith("linux"):
         return linux_llvm(config["version"])
     if sys.platform != "darwin":
-        # No official archive has the libraries for this host (Windows).
-        raise RuntimeError(f"no LLVM {config['version']} for this host: set MEMORIES_GUEST_LLVM to a build of it "
-                           "(and MEMORIES_GUEST_CXX to its C++ compiler)")
-    folder = ROOT / "tmp/pc/llvm-macos" / ("LLVM-" + config["version"] + "-macOS-ARM64")
+        raise RuntimeError(
+            "The Switch build is supported on Linux and macOS Apple Silicon only. "
+            "On Windows use WSL2 or the ubuntu-24.04 CI workflow."
+        )
+    folder = ROOT / "tmp/switch/llvm-macos" / ("LLVM-" + config["version"] + "-macOS-ARM64")
     if not (folder / "bin/llvm-config").is_file() and not FETCH:
         no_fetch(folder)
     if not (folder / "bin/llvm-config").is_file():
@@ -132,7 +133,7 @@ def toolchain():
 def compiler():
     OUT.mkdir(parents=True, exist_ok=True)
     binary = OUT / ("memories-guest-ir" + (".exe" if sys.platform == "win32" else ""))
-    source = ROOT / "tools/pc/llvm/guest_ir.cpp"
+    source = ROOT / "tools/switch/llvm/guest_ir.cpp"
     if not FETCH:
         # Before anything that could fetch: without the toolchain here, a
         # pass built before in this checkout is taken as it is (its stamp
@@ -164,7 +165,7 @@ def compiler():
     flags = shlex.split(llvm_config)
     from macos_deps import ensure, sdk_path
 
-    dependencies = ROOT / "tmp/pc/macos-deps/install"
+    dependencies = ROOT / "tmp/switch/macos-deps/install"
     if not (dependencies / "lib/libzstd.a").is_file():
         dependencies = ensure(("zstd",))
     # LLVM's official archive encodes its build machine's absolute zstd
@@ -322,7 +323,7 @@ def process(operation, text, **options):
 
 def translate(text, pinned=None, registration=None, *, game_unit=False, hooks=False, lower=True):
     """`lower` False: the accesses are left as they are and only the globals are
-    registered (guest_ir.cpp keepUnlowered; build_arm64.py UNLOWERED)."""
+    registered (guest_ir.cpp keepUnlowered; build_switch.py UNLOWERED)."""
     return process(
         "translate",
         text,
@@ -368,6 +369,6 @@ def validate_c_abi(name, signature):
 
 
 if __name__ == "__main__":
-    # The guest pass, built when it is not up to date, for build_mod.py's
+    # The guest pass, built when it is not up to date, for switch_mods.py's
     # aarch64-translated target outside this checkout (MEMORIES_GUEST_IR).
     print(compiler())

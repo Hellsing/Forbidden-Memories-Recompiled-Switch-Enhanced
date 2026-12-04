@@ -1,4 +1,4 @@
-"""Shared PC target metadata, game inventory, and native source selection."""
+"""Switch target metadata, game inventory, and native source selection."""
 
 import os
 from pathlib import Path
@@ -9,96 +9,21 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import model_gate  # noqa: E402
 
-# Declared deployment baseline; runtime compatibility is validated separately.
+# Declared deployment baseline for the macOS build host; runtime
+# compatibility is validated separately.
 MACOS_MINIMUM = "11.0"
 
-# Keep host platform, machine architecture, native calling ABI, and guest
-# memory strategy explicit.  In particular, Windows x64 is still the fixed
-# address G32 build; macOS ARM64 and the Switch use translated guest memory.
+# Horizon cannot map the fixed guest ranges below 4 GB, so the Switch uses
+# translated guest memory on newlib/libnx. This is the only target.
 TARGETS = {
-    "linux": {
-        "platform": "linux",
-        "architecture": "i386",
-        "abi": "sysv-ilp32",
-        "memory_model": "fixed-32",
-        "guest_assembly": "i386",
-        "driver": "build_game32.py",
-        "build": "tmp/pc/game32",
-        "executable": "memories-pc",
-    },
-    "windows": {
-        "platform": "windows",
-        "architecture": "i686",
-        "abi": "windows-ilp32",
-        "memory_model": "fixed-32",
-        "guest_assembly": "i386",
-        "driver": "build_game32.py",
-        "build": "tmp/pc/win32",
-        "executable": "memories-pc.exe",
-    },
-    "windows-x64": {
-        "platform": "windows",
-        "architecture": "x86_64",
-        "abi": "windows-llp64",
-        "memory_model": "fixed-32",
-        "guest_assembly": "x86_64",
-        "driver": "build_game32.py",
-        "build": "tmp/pc/win64",
-        "executable": "memories-pc.exe",
-    },
-    "android-arm64-v8a": {
-        "platform": "android",
-        "architecture": "arm64",
-        "abi": "android-lp64",
-        "memory_model": "fixed-32",
-        "guest_assembly": "aarch64",
-        "driver": "build_game32.py",
-        "build": "tmp/pc/android-arm64-v8a",
-        "executable": "libgame.so",
-    },
-    "android-x86": {
-        "platform": "android",
-        "architecture": "i386",
-        "abi": "android-ilp32",
-        "memory_model": "fixed-32",
-        "guest_assembly": "i386",
-        "driver": "build_game32.py",
-        "build": "tmp/pc/android-x86",
-        "executable": "libgame.so",
-    },
-    # Android arm64 on the translated backend (build_arm64.py --target
-    # android-arm64-translated): no fixed host address anywhere
-    # (notes/pc-build.md, "Android arm64").
-    "android-arm64-translated": {
-        "platform": "android",
-        "architecture": "arm64",
-        "abi": "android-lp64",
-        "memory_model": "translated-32",
-        "guest_assembly": "translated-arm64",
-        "driver": "build_arm64.py",
-        "build": "tmp/pc/android-arm64-translated",
-        "executable": "libgame.so",
-    },
-    "macos": {
-        "platform": "macos",
-        "architecture": "arm64",
-        "abi": "darwin-lp64",
-        "memory_model": "translated-32",
-        "guest_assembly": "translated-arm64",
-        "driver": "build_arm64.py",
-        "build": "tmp/pc/macos",
-        "executable": "memories-arm64",
-    },
-    # Horizon cannot map the fixed guest ranges below 4 GB, so the Switch
-    # shares the macOS translated memory model on newlib/libnx.
     "switch": {
         "platform": "switch",
         "architecture": "arm64",
         "abi": "newlib-lp64",
         "memory_model": "translated-32",
         "guest_assembly": "translated-arm64",
-        "driver": "build_arm64.py",
-        "build": "tmp/pc/switch",
+        "driver": "build_switch.py",
+        "build": "tmp/switch",
         "executable": "memories.nro",
     },
 }
@@ -107,13 +32,7 @@ BACKENDS = {
     "sdl": [
         "src/pc/platform/sdl.c",
         "src/pc/render/gl_picture.c",
-        "src/pc/render/present_pass.c",
         "src/pc/render/overlay_gl.c",
-    ],
-    "x11": [
-        "src/pc/platform/x11.c",
-        "src/pc/platform/audio_alsa.c",
-        "src/pc/platform/gamepad_evdev.c",
     ],
 }
 
@@ -128,9 +47,10 @@ MODULES = [
 # MODEL.MRG's control modules: one module per slot for each shape the tables
 # say is native (config/pc/model_gate.csv, the variant modules;
 # config/pc/model_primary_gate.csv, the primary ones), linked at the slot base.
-# Their addresses come from the C (tools/pc/model_gate.py), not from a retail
-# ELF, and they are gated like the effect bank: src/pc/overlays/model_modules.c
-# runs the C for the retail code and interprets any other.
+# Their addresses come from the C (tools/switch/model_gate.py), not from a
+# retail ELF, and they are gated like the effect bank:
+# src/pc/overlays/model_modules.c runs the C for the retail code and
+# interprets any other.
 MODEL_MODULES = [
     (row.module(slot), model_gate.source_patterns(row, slot), row.identifier(slot), row.KIND.base[slot])
     for row in model_gate.native_rows() + model_gate.native_primary_rows() for slot in "AB"
@@ -140,7 +60,7 @@ MODULES += MODEL_MODULES
 # that reads VRAM raw would see what a kept-back raster has not drawn yet,
 # and the settle observer is the tests'. soft_gpu.h declares them only
 # outside MEMORIES_MOD. Left out of the exports, they are never pinned
-# (tools/pc/check_mod_abi.py). Mods_VramUsersChanged: the 32-bit table
+# (a mod that bound to them would break the runtime contract). Mods_VramUsersChanged: the 32-bit table
 # leaves every Mods_ name out, the arm64 one only these; a mod that set it
 # would keep the software GPU from hearing of its VRAM binding.
 # SoftGpu_CopyTaken, SoftGpu_CopyPatches and SoftGpu_SetCopyReach: the OpenGL
@@ -188,16 +108,8 @@ COMMON_FILES = [
     "render/texture_dump.c",
     "render/texture_pack.c",
 ]
-FIXED_MEMORY = {
-    "src/pc/guest/resolve.c",
-    "src/pc/guest/image.c",
-    "src/pc/guest/branch_thunks.c",
-    "src/pc/guest/state.c",
-}
-
-
 def game_sources():
-    """Return the shared resident and overlay inventory for every target."""
+    """Return the shared resident and overlay inventory for the Switch."""
     groups = {
         "resident": sorted(
             path.relative_to(ROOT).as_posix()
@@ -219,23 +131,8 @@ def game_sources():
     return groups
 
 
-def native_sources(target, backend="sdl"):
-    """Select native C and assembly from a complete target descriptor."""
-    if not isinstance(target, dict):
-        raise ValueError("A complete PC target descriptor is required")
-    architecture = target.get("guest_assembly")
-    memory_model = target.get("memory_model")
-    if architecture not in {"i386", "x86_64", "aarch64", "translated-arm64"}:
-        raise ValueError("Unsupported guest assembly target: " + str(architecture))
-    if memory_model not in {"fixed-32", "translated-32"}:
-        raise ValueError("Unsupported guest memory model: " + str(memory_model))
-    if (architecture == "translated-arm64") != (memory_model == "translated-32"):
-        raise ValueError(
-            "Translated ARM64 assembly and memory model must be selected together"
-        )
-    if backend is not None and backend not in BACKENDS:
-        raise ValueError("Unsupported PC backend: " + str(backend))
-
+def native_sources():
+    """Select the native C and assembly the Switch build compiles."""
     patterns = [
         "guest/*.c",
         "sdk/*.c",
@@ -257,49 +154,19 @@ def native_sources(target, backend="sdl"):
         for path in (ROOT / "src/pc").glob(pattern)
     }
     sources.update("src/pc/" + path for path in COMMON_FILES)
-    backend_sources = {source for files in BACKENDS.values() for source in files}
-    sources.discard("src/pc/platform/android_loader.c")
-    sources.difference_update(backend_sources)
-    if backend:
-        sources.update(BACKENDS[backend])
-    if target.get("platform") == "switch" and "src/pc/render/present_pass.c" in sources:
-        # GLES only, as on Android: the desktop GL presenter's stand-in.
-        sources.discard("src/pc/render/present_pass.c")
-        sources.add("src/pc/render/gl_desktop_none.c")
+    sources.update(BACKENDS["sdl"])
+    # GLES only: the desktop GL presenter's stand-in.
+    sources.add("src/pc/render/gl_desktop_none.c")
 
-    assembly = sorted(
+    # The fixed-address branch thunks exist only for the portable host tests;
+    # the Switch uses the translated runtime.
+    sources.difference_update({"src/pc/guest/branch_thunks.c"})
+    sources.add("src/pc/memory.c")
+    sources.add("src/pc/guest/state_translated.c")
+    sources.update(
         path.relative_to(ROOT).as_posix()
-        for path in (ROOT / "src/pc/guest").glob("*.S")
-        if path.name.endswith(
-            {
-                "i386": "_i386.S",
-                "x86_64": "_x86_64.S",
-                "aarch64": "_aarch64.S",
-                "translated-arm64": "_arm64.S",
-            }[architecture]
-        )
+        for path in (ROOT / "src/pc/guest").glob("translated*.S")
     )
-    sources.difference_update(FIXED_MEMORY)
-    if memory_model == "fixed-32":
-        # The fixed-address engine and branch thunks are part of the memory
-        # contract shared by i386, i686, Windows x64, and Android ARM64.
-        sources.update(FIXED_MEMORY)
-        sources.update(assembly)
-        sources = {
-            source
-            for source in sources
-            if not source.startswith("src/pc/guest/translated")
-            and source != "src/pc/guest/state_translated.c"
-        }
-        sources.discard("src/pc/memory.c")
-        sources.discard("src/pc/guest/state_translated.c")
-    else:
-        sources.add("src/pc/memory.c")
-        sources.add("src/pc/guest/state_translated.c")
-        sources.update(
-            path.relative_to(ROOT).as_posix()
-            for path in (ROOT / "src/pc/guest").glob("translated*.S")
-        )
     return sorted(sources)
 
 
@@ -344,11 +211,11 @@ def _mtime(path: str):
 def newest_input(source: str) -> float:
     """The newest modification time of a unit and of every file it pulls
     in by quoted #include, transitively. A slot B wrapper includes its slot A
-    C file (src/native_overlays/*_slot1): build_game32.py's object-is-newer
-    check compares the object with this, not with the unit and the headers
-    alone, or an edit of slot A's C leaves slot B's object stale.
-    (build_arm64.py starts over whenever any source's content changes.) Times are
-    read once per build, which runs after the sources are written."""
+    C file (src/native_overlays/*_slot1): the object-is-newer check compares
+    the object with this, not with the unit and the headers alone, or an edit
+    of slot A's C leaves slot B's object stale. (build_switch.py starts over
+    whenever any source's content changes.) Times are read once per build,
+    which runs after the sources are written."""
     start = os.path.normcase(os.path.normpath(os.path.join(str(ROOT), source)))
     seen, pending, newest = {start}, [start], 0.0
     while pending:

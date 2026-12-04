@@ -15,7 +15,7 @@ from fetch_tools import download, unpack
 from fetch_tools import ensure as ensure_tool
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "tmp/pc/macos-deps"
+OUT = ROOT / "tmp/switch/macos-deps"
 INSTALL = OUT / "install"
 
 

@@ -9,6 +9,7 @@ switch-sdl2 through src/pc/compat/switch/sdl3_shim.h.
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 DEVKITPRO = Path(os.environ.get("DEVKITPRO", "/opt/devkitpro"))
@@ -32,6 +33,11 @@ REQUIRED = {
 def ensure(link=True):
     """Return the portlibs prefix, or stop with the packages to install
     (compiling needs their headers; linking, harfbuzz as well)."""
+    if sys.platform == "win32":
+        raise SystemExit(
+            "The Switch build requires Linux or macOS Apple Silicon. "
+            "On Windows use WSL2 or the ubuntu-24.04 CI workflow."
+        )
     if not (LIBNX / "switch.specs").is_file() or not (A64 / "bin/aarch64-none-elf-gcc").is_file():
         raise SystemExit(f"devkitA64 and libnx not found under {DEVKITPRO} (set DEVKITPRO)")
     missing = sorted({package for name, package in REQUIRED.items()
@@ -55,7 +61,7 @@ def compile_flags():
         "-fdata-sections",
         "-D__SWITCH__",
         # No executable memory of its own on Horizon: the repository's code
-        # mods are linked in (build_mod_arm64.build_builtin, builtin_mods.h).
+        # mods are linked in (switch_mods.build_builtin, builtin_mods.h).
         "-DMEMORIES_BUILTIN_CODE_MODS",
         # Stand-ins for what newlib/libnx lack: sys/mman.h, fontconfig, SDL3.
         "-I" + str(ROOT / "src/pc/compat/switch"),
@@ -112,8 +118,8 @@ def package(elf, nro, version, icon=None):
     subprocess.check_call(
         [str(TOOLS / "nacptool"), "--create", "YFM Re-Decomp", "Hellsing", version, str(nacp)]
     )
-    # 256x256 JPEG; tools/pc/switch/icon.svg is its source.
-    icon = icon or (ROOT / "tools/pc/switch/icon.jpg")
+    # 256x256 JPEG; tools/switch/icon.svg is its source.
+    icon = icon or (ROOT / "tools/switch/icon.jpg")
     subprocess.check_call(
         [str(TOOLS / "elf2nro"), str(elf), str(nro), "--icon=" + str(icon), "--nacp=" + str(nacp)]
     )

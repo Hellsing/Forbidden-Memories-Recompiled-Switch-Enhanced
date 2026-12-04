@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Pack the Nintendo Switch homebrew for sharing, into dist/.
 
-    python3 tools/pc/build.py --target switch      # tmp/pc/switch/memories.nro
-    python3 tools/pc/package_switch.py --version v0.3.0
+    python3 tools/switch/build.py                  # tmp/switch/memories.nro
+    python3 tools/switch/package_switch.py --version v0.3.0
 
 Two files, both from the same .nro:
 
@@ -81,10 +81,19 @@ on the Switch.
 
 Credits
 -------
-Switch port and this release: Hellsing. The decompilation and the PC, macOS
-and Android ports are the upstream project's (MIT). 3D Monsters, AI Hard
-Mode, Hand Camera and Yamyi Mods are their authors' mods. Yu-Gi-Oh! belongs
-to Konami; nothing here grants rights to the game or its assets.
+Switch port and this release: Hellsing. The original Yu-Gi-Oh! Forbidden
+Memories Recompiled project and its PC, macOS and Android ports are by Jose
+Silva (krystalgamer) and contributors, including MaChInEgUn3 and Cody
+(Unchiga), with Yamyi, Syzzle07 and others (MIT); the decompilation builds on
+memories-decomp. 3D Monsters, AI Hard Mode, Hand Camera and Yamyi Mods are
+their authors' mods.
+
+The PC, macOS and Android builds, the FM Editor, the mod SDK and the
+matching tools live in the original repository:
+https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled
+
+Yu-Gi-Oh! belongs to Konami; nothing here grants rights to the game or its
+assets.
 """
 
 
@@ -92,13 +101,13 @@ def nro_check(path):
     """The file is a homebrew NRO (its header's magic)."""
     data = path.read_bytes()
     if len(data) < 0x80 or data[0x10:0x14] != b"NRO0":
-        raise SystemExit(f"{path} is not a Switch .nro; build it with tools/pc/build.py --target switch")
+        raise SystemExit(f"{path} is not a Switch .nro; build it with tools/switch/build.py")
     return data
 
 
 def linked_libraries(nro):
     """The code mods the .nro links: the libraries of the builtin_mods.c
-    the build wrote beside it (tools/pc/build_arm64.py)."""
+    the build wrote beside it (tools/switch/build_switch.py)."""
     table = nro.parent / "builtin_mods.c"
     if not table.is_file():
         return set()
@@ -148,7 +157,7 @@ def package(nro, out, version):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", required=True, help="the release label, as in v0.3.0")
-    parser.add_argument("--nro", type=Path, default=ROOT / "tmp/pc/switch/memories.nro")
+    parser.add_argument("--nro", type=Path, default=ROOT / "tmp/switch/memories.nro")
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
     args = parser.parse_args()
     for path in package(args.nro, args.out, args.version):
