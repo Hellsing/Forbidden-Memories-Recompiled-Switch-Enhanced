@@ -39,7 +39,13 @@
  *     paced to the VBlank grid against a device that pops 256 frames at a
  *     time, its clock off real time by up to 0.3 %, with stalls of 50 and
  *     90 ms. The fill the pacer sees must come back to AUDIO_FIFO_TARGET's
- *     band and stay there, with no skip.
+ *     band and stay there, with no skip. The same against a device that pulls
+ *     1024 frames at once (AAudio on a phone): the band widens to that burst
+ *     (AudioFifo_Burst), and the period is nudged less than with the narrow
+ *     band, which hunts after each pull's swing. The burst is the latest pull
+ *     that played (one pull of 4096 after a stall does not hold the band
+ *     wide), a reset clears it, the band stops at AUDIO_FIFO_BAND_MOST, and
+ *     devices that pull 2048 and 4096 at once are still nudged both ways.
  *  7. A drop (AudioFifo_Drop, a replay's seek): what was queued is not heard,
  *     the device crossfades from its last frame and fades out on the dry
  *     queue, and the frames pushed after the drop play once primed again. */
@@ -584,28 +590,43 @@ static int join_check(void)
  * of its own clock, `drift` ppm fast. Frames take 4 to 10 ms on the host;
  * stalls of 50 and 90 ms come at 20 s and 40 s, the second long enough to
  * run the device dry. The fill the pacer sees, from 10 s to 20 s after the
- * start and after each stall, goes into *low and *high. Returns the fill at
- * the end. */
-static uint32_t pace_run(int rule, long drift, unsigned *low, unsigned *high, unsigned *skips)
+ * start and after each stall, goes into *low and *high, and how many of
+ * those VBlanks' periods the rule moved into *nudged. Returns the fill at
+ * the end.
+ *
+ * `pull` is the device's: 256 frames (most desktops) or 1024 at once (SDL's ALSA backend, AAudio on
+ * a phone, sdl.c). `rule` 0 is the plain grid; 1 the pacer as the game runs it,
+ * whose band is the device's burst where that is wider (AudioFifo_Burst); 2 the
+ * pacer with the band held at AUDIO_FIFO_BAND, as it was before the burst.
+ * `first`, when not 0, is the device's pull at the first stall's end instead
+ * (a device that fills its own buffer at once after a stall). The nudges up
+ * (a longer period) and down go into pace_up and pace_down. */
+static unsigned pace_up, pace_down;
+
+static uint32_t pace_run_first(int rule, long drift, unsigned pull, unsigned first, unsigned *low, unsigned *high,
+                               unsigned *skips, unsigned *nudged)
 {
-    static int16_t frames[1024 * 2], out[256 * 2];
+    static int16_t frames[1024 * 2], out[4096 * 2];
     const uint64_t period0 = 16683;
     uint64_t now = 0, pace_next = 0;
-    double device_step = 256.0 * 1e6 / 44100.0 / (1.0 + drift / 1e6), device_due = 0;
+    double device_step = pull * 1e6 / 44100.0 / (1.0 + drift / 1e6), device_due = 0;
     uint32_t fraction = 0, queued = 0;
     unsigned n;
     memset(frames, 0, sizeof(frames));
     AudioFifo_Reset(&fifo);
     *low = ~0u;
     *high = 0;
+    *nudged = 0;
+    pace_up = pace_down = 0;
     for (n = 0; n < 60u * 60u; n++) {
         uint64_t work = 4000 + (n * 7919u) % 6000, wake;
         uint32_t total, owed;
         if (n == 20u * 60u) work += 50000;
         if (n == 40u * 60u) work += 90000;
         now += work;
+        if (first && n == 20u * 60u + 1u) AudioFifo_Pop(&fifo, out, first);
         while (device_due <= (double)now) {
-            AudioFifo_Pop(&fifo, out, 256);
+            AudioFifo_Pop(&fifo, out, pull);
             device_due += device_step;
         }
         total = fraction + 441u * (uint32_t)period0;
@@ -614,10 +635,13 @@ static uint32_t pace_run(int rule, long drift, unsigned *low, unsigned *high, un
         AudioFifo_Push(&fifo, frames, owed);
         /* pace(): the very decision it makes, AudioFifo_PaceGrid. */
         queued = AudioFifo_Queued(&fifo);
-        wake = AudioFifo_PaceGrid(&pace_next, now, period0, rule, queued);
+        wake = AudioFifo_PaceGrid(&pace_next, now, period0, rule != 0, queued, rule == 1 ? AudioFifo_Burst(&fifo) : 0);
         if (n % 1200u >= 600u) {
             if (queued < *low) *low = queued;
             if (queued > *high) *high = queued;
+            if (pace_next - wake != period0) ++*nudged;
+            if (pace_next - wake > period0) pace_up++;
+            if (pace_next - wake < period0) pace_down++;
         }
         if (now < wake) now = wake;
     }
@@ -625,31 +649,116 @@ static uint32_t pace_run(int rule, long drift, unsigned *low, unsigned *high, un
     return queued;
 }
 
+static uint32_t pace_run(int rule, long drift, unsigned pull, unsigned *low, unsigned *high, unsigned *skips,
+                         unsigned *nudged)
+{
+    return pace_run_first(rule, drift, pull, 0, low, high, skips, nudged);
+}
+
+/* The burst is the latest pull that played, not a high-water mark, and the band it makes is capped: one big pull after
+ * a stall does not widen the band for good, and a device that pulls more than AUDIO_FIFO_BAND_MOST at once is still
+ * paced both ways. */
+static int burst_check(void)
+{
+    static int16_t frames[8192 * 2], out[4096 * 2];
+    const uint64_t period = 16683;
+    unsigned low, high, skips, nudged, plain_low, plain_high, plain_skips, plain_nudged, up, down, i;
+    int catch_up, failed = 0;
+    memset(frames, 0, sizeof(frames));
+    AudioFifo_Reset(&fifo);
+    AudioFifo_Push(&fifo, frames, 6000);   /* under AUDIO_FIFO_MOST: nothing skipped, and 1904 left for the 256 */
+    AudioFifo_Pop(&fifo, out, 4096);
+    if (AudioFifo_Burst(&fifo) != 4096) failed = 1;
+    AudioFifo_Pop(&fifo, out, 256);
+    if (AudioFifo_Burst(&fifo) != 256) failed = 1;
+    AudioFifo_Reset(&fifo);
+    if (AudioFifo_Burst(&fifo) != 0) failed = 1;
+    if (failed) fprintf(stderr, "audio_fifo_test: the burst is not the latest pull that played, or a reset left it\n");
+    /* The band: AUDIO_FIFO_BAND up to 512 frames a pull, the pull up to AUDIO_FIFO_BAND_MOST, and no wider. */
+    if (AudioFifo_PacePeriod(AUDIO_FIFO_TARGET + AUDIO_FIFO_BAND, 256, period, &catch_up) != period ||
+        AudioFifo_PacePeriod(AUDIO_FIFO_TARGET + AUDIO_FIFO_BAND + 1, 256, period, &catch_up) <= period ||
+        AudioFifo_PacePeriod(AUDIO_FIFO_TARGET + 1024, 1024, period, &catch_up) != period ||
+        AudioFifo_PacePeriod(AUDIO_FIFO_TARGET - 1024, 1024, period, &catch_up) != period ||
+        AudioFifo_PacePeriod(AUDIO_FIFO_TARGET + AUDIO_FIFO_BAND_MOST + 1, 4096, period, &catch_up) <= period ||
+        AudioFifo_PacePeriod(AUDIO_FIFO_TARGET - AUDIO_FIFO_BAND_MOST - 1, 4096, period, &catch_up) >= period ||
+        AudioFifo_PacePeriod(AUDIO_FIFO_TARGET - AUDIO_FIFO_BAND_MOST - 1, 1u << 30, period, &catch_up) >= period) {
+        fprintf(stderr, "audio_fifo_test: the band is not max(%u, the pull) capped at %u\n", AUDIO_FIFO_BAND,
+                AUDIO_FIFO_BAND_MOST);
+        failed = 1;
+    }
+    /* A device that pulls 256 at a time but 4096 at once at the end of the first stall: once its pulls are 256 again the
+     * band is AUDIO_FIFO_BAND again, not held wide. */
+    pace_run_first(1, 0, 256, 4096, &low, &high, &skips, &nudged);
+    if (AudioFifo_Burst(&fifo) != 256 || skips) {
+        fprintf(stderr, "audio_fifo_test: after one pull of 4096 the burst is %u (%u skipped)\n", AudioFifo_Burst(&fifo),
+                skips);
+        failed = 1;
+    }
+    printf("audio_fifo_test: pacer, a pull of 4096 after the first stall, then 256: fill %u..%u, %u nudged, burst %u\n", low,
+           high, nudged, AudioFifo_Burst(&fifo));
+    /* Devices that pull 2048 and 4096 at once: the band stops at AUDIO_FIFO_BAND_MOST, and the pacer still nudges both
+     * ways (it is not dead). */
+    for (i = 2048; i <= 4096; i *= 2) {
+        pace_run(1, 0, i, &low, &high, &skips, &nudged);
+        up = pace_up;
+        down = pace_down;
+        pace_run(0, 0, i, &plain_low, &plain_high, &plain_skips, &plain_nudged);
+        printf("audio_fifo_test: pacer, device pulls %u: fill %u..%u, %u skipped, %u nudged (%u up, %u down); without the "
+               "rule %u..%u, %u skipped\n", i, low, high, skips, nudged, up, down, plain_low, plain_high,
+               plain_skips);
+        if (!up || !down) {
+            fprintf(stderr, "audio_fifo_test: a device that pulls %u was nudged %u up and %u down: the pacer is dead\n", i,
+                    up, down);
+            failed = 1;
+        }
+    }
+    return failed;
+}
+
 static int pace_check(void)
 {
     static const long drifts[] = {0, 50, -50, 3000, -3000};
-    unsigned i;
+    static const unsigned pulls[] = {256, 1024};
+    unsigned i, p;
     int failed = 0;
-    for (i = 0; i < sizeof(drifts) / sizeof(*drifts); i++) {
-        unsigned low, high, skips, plain_low, plain_high, plain_skips;
-        uint32_t end = pace_run(1, drifts[i], &low, &high, &skips);
-        uint32_t plain = pace_run(0, drifts[i], &plain_low, &plain_high, &plain_skips);
-        printf("audio_fifo_test: pacer, device %+ld ppm: fill %u..%u (end %u), %u skipped; without the rule %u..%u "
-               "(end %u), %u skipped\n",
-               drifts[i], low, high, end, skips, plain_low, plain_high, plain, plain_skips);
-        /* The band, give or take one device pop. */
-        if (low + 256u + AUDIO_FIFO_BAND < AUDIO_FIFO_TARGET || high > AUDIO_FIFO_TARGET + AUDIO_FIFO_BAND + 256u ||
-            skips) {
-            fprintf(stderr, "audio_fifo_test: the pacer kept the fill at %u..%u (%u skipped), not near %u\n", low,
-                    high, skips, AUDIO_FIFO_TARGET);
-            failed = 1;
-        }
-        /* And the run is one that needs it: without the rule, the stall that
-         * ran the device dry left the fill higher (the latency's creep). */
-        if (!drifts[i] && plain_high <= AUDIO_FIFO_TARGET + AUDIO_FIFO_BAND + 256u) {
-            fprintf(stderr, "audio_fifo_test: without the rule the fill stayed at %u..%u: the stalls tried nothing\n",
-                    plain_low, plain_high);
-            failed = 1;
+    for (p = 0; p < sizeof(pulls) / sizeof(*pulls); p++) {
+        const unsigned pull = pulls[p], band = pull > AUDIO_FIFO_BAND ? pull : AUDIO_FIFO_BAND;
+        for (i = 0; i < sizeof(drifts) / sizeof(*drifts); i++) {
+            unsigned low, high, skips, nudged, plain_low, plain_high, plain_skips, plain_nudged, narrow_low, narrow_high,
+                narrow_skips, narrow_nudged;
+            uint32_t end = pace_run(1, drifts[i], pull, &low, &high, &skips, &nudged);
+            uint32_t plain = pace_run(0, drifts[i], pull, &plain_low, &plain_high, &plain_skips, &plain_nudged);
+            pace_run(2, drifts[i], pull, &narrow_low, &narrow_high, &narrow_skips, &narrow_nudged);
+            printf("audio_fifo_test: pacer, device pulls %u, %+ld ppm: fill %u..%u (end %u), %u skipped, %u of 1800 "
+                   "periods nudged (burst %u); band %u: %u nudged; without the rule %u..%u (end %u), %u skipped\n",
+                   pull, drifts[i], low, high, end, skips, nudged, AudioFifo_Burst(&fifo), AUDIO_FIFO_BAND, narrow_nudged,
+                   plain_low, plain_high, plain, plain_skips);
+            /* The band, give or take one device pull. */
+            if (low + pull + band < AUDIO_FIFO_TARGET || high > AUDIO_FIFO_TARGET + band + pull || skips) {
+                fprintf(stderr, "audio_fifo_test: the pacer kept the fill at %u..%u (%u skipped), not near %u\n", low,
+                        high, skips, AUDIO_FIFO_TARGET);
+                failed = 1;
+            }
+            /* The burst is the device's pull. */
+            if (AudioFifo_Burst(&fifo) != pull) {
+                fprintf(stderr, "audio_fifo_test: the burst is %u for a device that pulls %u\n", AudioFifo_Burst(&fifo), pull);
+                failed = 1;
+            }
+            /* And the run is one that needs it: without the rule, the stall that
+             * ran the device dry left the fill higher (the latency's creep). */
+            if (!drifts[i] && plain_high <= AUDIO_FIFO_TARGET + band + pull) {
+                fprintf(stderr, "audio_fifo_test: without the rule the fill stayed at %u..%u: the stalls tried nothing\n",
+                        plain_low, plain_high);
+                failed = 1;
+            }
+            /* Pulls of 256: the burst leaves the band as it was, nudge for nudge. Pulls of 1024 from a device whose clock
+             * is near real time: the band at the burst hunts less than the old one, which reads each pull's swing as the
+             * fill leaving it (a clock 0.3 % off needs a nudge every third VBlank whatever the band). */
+            if (pull <= AUDIO_FIFO_BAND ? nudged != narrow_nudged : labs(drifts[i]) <= 50 && nudged * 4 > narrow_nudged) {
+                fprintf(stderr, "audio_fifo_test: %u periods nudged with the burst's band, %u with %u\n", nudged,
+                        narrow_nudged, AUDIO_FIFO_BAND);
+                failed = 1;
+            }
         }
     }
     return failed;
@@ -734,5 +843,6 @@ int main(void)
     if (fade_check()) return 1;
     if (join_check()) return 1;
     if (drop_check()) return 1;
+    if (burst_check()) return 1;
     return pace_check();
 }

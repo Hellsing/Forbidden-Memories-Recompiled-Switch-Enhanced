@@ -1466,20 +1466,24 @@ static SDL_AtomicInt audio_underruns; /* the audio thread adds, the HUD reads */
 
 static void SDLCALL feed(void *userdata, SDL_AudioStream *to, int additional, int total)
 {
-    static int16_t buffer[256 * 2];
+    static int16_t buffer[4096 * 2];
     static uint64_t previous_ns;
     static int previous_bytes; /* what the previous callback put: the time the gap since it should be */
     uint64_t now_ns = SDL_GetTicksNS();
+    /* Whole 256-frame steps, as many as cover what was asked (the mixer's own steps: platform_common.c). */
+    size_t frames = additional > 0 ? ((size_t)additional + 256u * sizeof(int16_t) * 2 - 1) / (256u * sizeof(int16_t) * 2) * 256u : 0;
     int put = 0;
     (void)userdata;
     (void)total;
     if (AudioLate_Is(previous_ns, now_ns, previous_bytes)) SDL_AddAtomicInt(&audio_underruns, 1);
     previous_ns = now_ns;
-    while (additional > 0) {
-        Platform_ThreadMix(buffer, 256); /* the mix, or the stepped mixer's frames (platform.h) */
-        SDL_PutAudioStreamData(to, buffer, (int)sizeof(buffer));
-        additional -= (int)sizeof(buffer);
-        put += (int)sizeof(buffer);
+    while (frames) {
+        /* The pull whole, so the stepped mixer's FIFO knows the device's period (fifo.h, AudioFifo_Burst). */
+        const size_t pull = frames < 4096 ? frames : 4096;
+        Platform_ThreadMix(buffer, pull); /* the mix, or the stepped mixer's frames (platform.h) */
+        SDL_PutAudioStreamData(to, buffer, (int)(pull * sizeof(int16_t) * 2));
+        frames -= pull;
+        put += (int)(pull * sizeof(int16_t) * 2);
     }
     previous_bytes = put;
 }
