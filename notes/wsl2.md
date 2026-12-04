@@ -182,8 +182,8 @@ local folder if that matters. Unzip the ZIP on the SD card's root, or copy the
 | libnx | 4.12.0-1 |
 | CMake / Python | 3.28.3 / 3.12.3 |
 | Switch build | PASS, no disc |
-| Package smoke test | PASS (13 checks) |
-| Host tests | 8/8 passed |
+| Package smoke test | PASS (14 checks) |
+| Host tests | 9/9 passed |
 | Artifact hashes | beside each file in `dist/*.sha256` |
 | Console run | NOT PERFORMED |
 
