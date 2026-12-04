@@ -227,7 +227,8 @@ if(BUILD_TESTING)
     endif()
     # The replay remote's pure parts (replay_remote.h): its presses, MEMORIES_REPLAY_REMOTE_AT, the play's clock, the
     # strip's layout.
-    add_executable(memories_replay_remote_test tests/pc/replay_remote_test.c src/pc/debug/replay_remote.c)
+    add_executable(memories_replay_remote_test tests/pc/replay_remote_test.c src/pc/debug/replay_remote.c
+        src/pc/debug/replay_strip.c)
     target_compile_definitions(memories_replay_remote_test PRIVATE MEMORIES_REPLAY_REMOTE_PURE)
     add_executable(memories_translated_state_symbols_test tests/pc/translated_state_symbols_test.c
                    src/pc/guest/translated_state_symbols.c)
@@ -816,6 +817,17 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME pc_font_art COMMAND memories_font_art_test)
     set_tests_properties(pc_font_art PROPERTIES SKIP_RETURN_CODE 77)
+    # The replay strip's art, the campaign's text box, off the real WA_MRG.MRG and SLUS_014.11 (skipped without them;
+    # MEMORIES_BOX_ART_GAME_DIR names another folder than game/).
+    add_executable(memories_box_art_test tests/pc/box_art_test.c src/pc/cards/box_art.c src/pc/cards/disc_art.c)
+    target_include_directories(memories_box_art_test PRIVATE src)
+    target_compile_definitions(memories_box_art_test PRIVATE MEMORIES_PC
+        MEMORIES_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    if(NOT MSVC)
+        target_compile_options(memories_box_art_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_box_art COMMAND memories_box_art_test)
+    set_tests_properties(pc_box_art PROPERTIES SKIP_RETURN_CODE 77)
     add_executable(memories_card_drops_test tests/pc/card_drops_test.c src/pc/platform/loading.c src/pc/cards/tables.c src/pc/cards/fusion_table.c tests/pc/duelists_stubs.c tests/pc/fields_texture_pack_stub.c src/pc/cards/fields.c src/pc/mods/json.c)
     target_include_directories(memories_card_drops_test PRIVATE src)
     target_compile_definitions(memories_card_drops_test PRIVATE MEMORIES_PC)

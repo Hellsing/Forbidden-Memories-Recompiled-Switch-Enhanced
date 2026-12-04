@@ -73,6 +73,12 @@ HOST_HEAP_UNITS = {
     # ...and the play's files as each checkpoint had them (D4): the listings and
     # the bytes of the files, which a seek that loads a checkpoint writes back.
     "src/pc/debug/replay_folders.c",
+    # ...and the pictures the HUD cuts off the disc once and draws every later frame (disc_art.c's DiscArt_Cut: the
+    # font's digits of the replay strip and the out-of-step mark, the rank's plate; box_art.c's replay strip box): a
+    # jump's load must not take them back with the guest heap it restores, and a play from here's first load, its start
+    # state, brings a guest heap from another session. Only this unit and box_art.c allocate and free them.
+    "src/pc/cards/disc_art.c",
+    "src/pc/cards/box_art.c",
 }
 
 

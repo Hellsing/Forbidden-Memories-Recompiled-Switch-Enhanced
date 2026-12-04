@@ -973,6 +973,34 @@ replay...'s is: the play is the replay's, in its own folder, not the player's ru
 | a play from a state, target before its first checkpoint | lands at the earliest frame a jump reaches (the start state when it is kept; else the first checkpoint's next) | lands there too | work |
 | at the end (finished, paused) | Left/L1 work; Right clamps to the end | works | work |
 
+- **The timeline strip** (`replay_strip.c` its layout, hud.c's `draw_strip` its drawing, `src/pc/cards/box_art.c` its art).
+  Shown for 3 s after any press of the remote or any jump (the control channel's too), while a jump runs, and for as long as
+  the play is paused; Select (or File > Replay > Show timeline) hides it while it shows, even paused or while a jump runs (a
+  jump's press shows it again), and keeps it shown while it does not, until Select again. Along the bottom of the game picture, host-drawn in `Hud_Draw` as the out-of-step mark is (which
+  keeps its place at the top right), never in VRAM, so it cannot reach the hash; part of `Hud_OtherSignature`
+  (`ReplayRemote_StripSignature`: it changes when the time does, to the second, or a fill moves a pixel).
+  - **Its art is the game's own text box**: the stone-framed box the campaign's story is told in
+    (`Campaign_CreatePrimaryDisplayObject`, at 0x10, 0xB0 with its 0x120 x 0x30 box), cut as short as one line of text
+    allows, 38 lines: its bottom edge (its 12 drawn lines: the sheet's last 4 are clear, since the game's box reaches past
+    the screen) turned over as the top (the game's own top edge is 24 lines tall), a 14-line band of its middle with the
+    sides, and its bottom edge; as wide as the game's own boxes (the 2D's 320, centred in widescreen), its stone on the
+    picture's last line. Over a story scene it still covers the foot of the game's own box (88 lines with its edges): any
+    strip along the bottom does. A change of the picture's size or place, or of widescreen, while it shows draws it again. It is read off the player's disc the first time: its sprite sheet is the executable's display resource
+    (the tail data at 0x801AC000, which every display object starts with: bank 0, record 0, eleven parts with ten-bit
+    offsets and a palette step), its texels the campaign scene package's first phase (WA sector 0x1E57, 16 sectors to VRAM
+    0x340, 0, page 13) and its palette the package's next sector (256 x 1 at 0x100, 0xF0); the parts are drawn as
+    `DisplayObject_RenderSpriteSheet` draws them, the first on top. The plain text box (`TextBox_Create`'s dark window,
+    `func_800391E4`) is an untextured shaded polygon with no cells to cut, which is why the campaign's box is the one taken
+    (the stone plate of the duel's rank, stretched, is used only on a disc whose box cannot be read, said once in the
+    log). `box_art.c` and `disc_art.c` (which cuts the font's digits and the plate too) are host-heap units on arm64, so a
+    jump's load does not take their pictures back, nor a play from here's start state, whose guest heap is another
+    session's.
+  - The played part is a bar in the font's yellow ramp (the boot package's text color ramps, row 1, its entries 15 to 8 down
+    the bar's six lines); during a jump a second fill at about 40 % shows where it heads (ahead of the played part, or the part
+    a jump back leaves); the time is `<elapsed>/<total>` in the font's white digits (`m:ss`, `h:mm:ss` past an hour; the retail
+    font has `:`, pc_font_art checks its cell), seconds of VBlanks (60 a second). No checkpoints are drawn.
+  - `pc_box_art` cuts it off the real game files (skipped without them) and `pc_replay_remote_unit` checks the layout and its
+    hash. A headless game draws no HUD: the strip is seen in a window only.
 - **Tests** press it with `MEMORIES_REPLAY_REMOTE_AT=<frame>:<button>[,...]` (left, right, l1, r1, l2, start, select,
   cross; up to 16), at frames of the play's own numbering, in order: each at the first frame at or after its own once the one
   before it was pressed, at a later frame than that one unless both name the same frame (`12000:l1,12000:left` are pressed

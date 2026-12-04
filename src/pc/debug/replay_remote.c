@@ -1,6 +1,7 @@
 /* The replay remote (replay_remote.h). */
 #define _POSIX_C_SOURCE 200809L /* clock_gettime, under -std=c11 on glibc */
 #include "replay_remote.h"
+#include "replay_strip.h"
 #ifndef MEMORIES_REPLAY_REMOTE_PURE
 #include "pc/compat/fs.h"   /* getenv: UTF-8 on Windows (pc_utf8_paths) */
 #include "recorder.h"
@@ -573,14 +574,11 @@ int ReplayRemote_Strip(ReplayRemoteStrip *strip)
 unsigned ReplayRemote_StripSignature(void)
 {
     ReplayRemoteStrip strip;
-    unsigned total;
+    ReplayStripLayout layout;
     if (!ReplayRemote_Strip(&strip)) return 0;
-    total = strip.total ? strip.total : 1;
-    /* What is drawn: the time to the second, and the fills to a thousandth of the bar. */
-    return (strip.elapsed / 60u * 2654435761u) ^ (total / 60u * 40503u) ^
-           ((unsigned)((unsigned long long)strip.elapsed * 1000u / total) * 16777619u) ^
-           ((unsigned)(strip.heading < 0 ? 0xFFFFu : (unsigned long long)strip.heading * 1000u / total) * 3266489917u) ^
-           (unsigned)strip.paused * 2246822519u ^ 1u;
+    /* What is drawn: the time to the second, and the fills to a pixel of the 2D (replay_strip.h). */
+    ReplayStrip_Layout(&strip, &layout);
+    return ReplayStrip_Hash(&layout);
 }
 
 #endif

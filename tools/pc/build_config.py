@@ -190,7 +190,9 @@ NOT_LENT_TO_MODS = {"SoftGpu_VramRaw", "SoftGpu_SettleObserver", "SoftGpu_SetDef
                     "ReplayRemote_PadTaken", "ReplayRemote_Bits", "ReplayRemote_GameMask",
                     "Recorder_SeekByRemote", "Recorder_SeekRetarget", "Recorder_SeekToggleLandPause", "Recorder_Play",
                     "Recorder_PlayClock", "Recorder_Notify", "Control_RestartPlay", "ReplaySeek_ClockAdd",
-                    "ReplaySeek_Clock", "ReplaySeek_ClockFree", "Platform_DevicePad"}
+                    "ReplaySeek_Clock", "ReplaySeek_ClockFree", "Platform_DevicePad",
+                    # ...and its strip's layout and art (replay_strip.h, box_art.h).
+                    "ReplayStrip_Layout", "ReplayStrip_Hash", "BoxArt_Ready", "BoxArt_Part", "BoxArt_Ramp", "BoxArt_Reset"}
 MODULE_CONFIG = {"overworld": "overworld_before_coup"}
 GATED_MODULES = {"duel_effects", "credits"} | {name for name, _, _, _ in MODEL_MODULES}
 # The modules that have no retail ELF or function list in config/slus_01411.

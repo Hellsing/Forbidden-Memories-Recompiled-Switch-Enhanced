@@ -2,6 +2,7 @@
  * with the held arrows' repeat and Cross only while paused, where a jump goes (clamped), the play's clock from its H lines
  * (exact on an H line, linear between two, past the last), and the time as the strip writes it. */
 #include "pc/debug/replay_remote.h"
+#include "pc/debug/replay_strip.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -172,6 +173,55 @@ static void clock_text(void)
     CHECK(!strcmp(text, "1:02:05"));
 }
 
+static void strip_layout(void)
+{
+    /* 1:23 of 5:24: the text, the bar left of it, the played part a share of the bar. */
+    ReplayRemoteStrip strip = {60 * 83, 60 * 324, -1, 0};
+    ReplayStripLayout layout, again;
+    unsigned hash;
+    ReplayStrip_Layout(&strip, &layout);
+    CHECK(!strcmp(layout.text, "1:23/5:24"));
+    CHECK(layout.text_right == REPLAY_STRIP_INSIDE_RIGHT - REPLAY_STRIP_MARGIN && layout.text_middle == 19);
+    CHECK(layout.bar_left == 22 && layout.bar_right == 298 - 9 * 8 - 8);
+    CHECK(layout.bar_top == 16 && layout.bar_bottom == 22);
+    CHECK(layout.played == 22 + 196 * 4980 / 19440);
+    CHECK(layout.dim_left == layout.played && layout.dim_right == layout.played);   /* no jump: no dimmer part */
+    hash = ReplayStrip_Hash(&layout);
+    CHECK(hash != 0);
+    /* A VBlank on, the same second and the same pixel: nothing to draw again. The next second: something. */
+    strip.elapsed = 60 * 83 + 1;
+    ReplayStrip_Layout(&strip, &again);
+    CHECK(ReplayStrip_Hash(&again) == hash);
+    strip.elapsed = 60 * 84;
+    ReplayStrip_Layout(&strip, &again);
+    CHECK(ReplayStrip_Hash(&again) != hash);
+    /* A jump ahead: the dimmer part from here to there. */
+    strip.elapsed = 60 * 83;
+    strip.heading = 60 * 200;
+    ReplayStrip_Layout(&strip, &layout);
+    CHECK(layout.played == 22 + 196 * 4980 / 19440 && layout.dim_left == layout.played &&
+          layout.dim_right == 22 + 196 * 12000 / 19440);
+    CHECK(ReplayStrip_Hash(&layout) != hash);
+    /* A jump behind: the bright part stops there, the dimmer one goes on to here. */
+    strip.heading = 60 * 30;
+    ReplayStrip_Layout(&strip, &layout);
+    CHECK(layout.played == 22 + 196 * 1800 / 19440 && layout.dim_left == layout.played &&
+          layout.dim_right == 22 + 196 * 4980 / 19440);
+    /* Past the end (a play that ran on after it), and no end known: within the bar. */
+    strip.heading = -1;
+    strip.elapsed = 60 * 400;
+    ReplayStrip_Layout(&strip, &layout);
+    CHECK(layout.played == layout.bar_right);
+    strip.total = 0;
+    ReplayStrip_Layout(&strip, &layout);
+    CHECK(layout.played == layout.bar_left && !strcmp(layout.text, "6:40/0:00"));
+    /* An hour and more: the text is longer, the bar shorter, and still right of its left end. */
+    strip.elapsed = 60 * 3725;
+    strip.total = 60 * 4000;
+    ReplayStrip_Layout(&strip, &layout);
+    CHECK(!strcmp(layout.text, "1:02:05/1:06:40") && layout.bar_right == 298 - 15 * 8 - 8 && layout.bar_right > layout.bar_left);
+}
+
 int main(void)
 {
     names();
@@ -180,6 +230,7 @@ int main(void)
     goal();
     play_clock();
     clock_text();
+    strip_layout();
     if (failures) {
         fprintf(stderr, "replay_remote_test: %d failed\n", failures);
         return 1;
