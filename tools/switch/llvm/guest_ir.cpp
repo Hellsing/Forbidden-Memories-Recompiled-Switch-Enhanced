@@ -2,7 +2,7 @@
 // is built against (`memories-guest-ir --llvm-major` says which). The game is
 // translated with LLVM 21. A mod's clang writes the IR this reads and compiles
 // the IR it writes, so an SDK ships a copy built against its own clang's LLVM
-// (tools/pc/build_sdk_guest_ir.py).
+// (the original project's SDK builder).
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/Config/llvm-config.h"
@@ -513,7 +513,7 @@ class GuestMemoryPass : public PassInfoMixin<GuestMemoryPass> {
       }
     }
   }
-  // A unit translated with "lower": false (build_arm64.py UNLOWERED) keeps its
+  // A unit translated with "lower": false (build_switch.py UNLOWERED) keeps its
   // code as compiled: every access goes straight to the host address it has,
   // as in an ordinary unit. It still registers its globals as a lowered unit
   // does (same globals, order, sizes, identities and flags), so every guest
@@ -611,7 +611,7 @@ public:
 };
 
 int main(int argc, char **argv) {
-  // Asked by build_mod.py, which holds it against the clang that writes the
+  // Asked by switch_mods.py, which holds it against the clang that writes the
   // IR this reads (and reads the IR this writes).
   if (argc == 2 && StringRef(argv[1]) == "--llvm-major") {
     outs() << LLVM_VERSION_MAJOR << '\n';
