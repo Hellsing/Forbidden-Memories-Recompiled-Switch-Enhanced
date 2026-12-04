@@ -88,5 +88,21 @@ int main(void)
                -1, CARD_ORIGIN_NONE, CARD_FRAME_PURPLE, 1, 1) ==
            CARD_FRAME_PURPLE);
 
+    /* A battle lift is a presentation deactivation, not a field departure:
+     * the record keeps its summon origin, and the staging after the battle
+     * finds the same card and keeps it. A card that leaves the field does
+     * lose it. */
+    assert(DuelCard_OriginAfterDeactivate(CARD_ORIGIN_FUSION, 0) ==
+           CARD_ORIGIN_FUSION);
+    assert(DuelCard_OriginAfterDeactivate(CARD_ORIGIN_RITUAL, 0) ==
+           CARD_ORIGIN_RITUAL);
+    assert(DuelCard_OriginAfterDeactivate(CARD_ORIGIN_FUSION, 1) ==
+           CARD_ORIGIN_NONE);
+    assert(DuelCard_OriginAfterDeactivate(CARD_ORIGIN_NONE, 1) ==
+           CARD_ORIGIN_NONE);
+    assert(DuelCard_OriginAfterStaging(
+               DuelCard_OriginAfterDeactivate(CARD_ORIGIN_FUSION, 0), 1, 0) ==
+           CARD_ORIGIN_FUSION);
+
     return 0;
 }

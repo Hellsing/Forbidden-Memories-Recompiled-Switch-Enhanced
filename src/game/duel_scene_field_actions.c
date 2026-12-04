@@ -502,7 +502,13 @@ void DuelScene_UpdateFieldActions(void)
         DisplayObject_SetDepthOffset(DISPLAY_OBJECT_VIEW(o), -0xA);
         D_800E9EF0[0] = DISPLAY_OBJECT_VIEW(o);
         d = pick->card_id;
+#ifdef MEMORIES_PC
+        /* The attacker is lifted for the battle presentation, not removed:
+           its summon color must survive the staging after the exchange. */
+        DuelCard_DeactivateForPresentation(pick);
+#else
         DuelCard_DeactivateRecord(pick);
+#endif
         i = side->row * 5 + side->col;
         pick = &D_801A7AD8[D_800907D8[i + D_8009B1D5 * 20]];
         if (a == 0) {
@@ -514,7 +520,11 @@ void DuelScene_UpdateFieldActions(void)
             o = func_80017F04(pick, S(pick, 8), S(pick, 0xA));
             D_800E9EF0[1] = DISPLAY_OBJECT_VIEW(o);
             D_8009B19C = B(o, 0x6A);
+#ifdef MEMORIES_PC
+            DuelCard_DeactivateForPresentation(pick);
+#else
             DuelCard_DeactivateRecord(pick);
+#endif
             if (CARD_KIND(d) == 0x17) {
                 D_8009B174 = 8;
                 return;

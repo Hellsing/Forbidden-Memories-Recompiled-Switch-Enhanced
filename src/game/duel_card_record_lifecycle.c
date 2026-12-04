@@ -96,17 +96,46 @@ void Duel_PopulateCombinedDeckData(void)
 #endif
 }
 
-void DuelCard_DeactivateRecord(DuelCardRecord *object)
-{
 #ifdef MEMORIES_PC
-    object->frame_origin = CARD_ORIGIN_NONE;
-#endif
+/* The body both deactivations share. `leaves_field` is the difference: a
+ * battle lifts its participants for the presentation and stages them back
+ * afterwards, so their summon origin must stay; a card that leaves the field
+ * drops it. The non-PC DuelCard_DeactivateRecord below is matching C and must
+ * keep its original body. */
+static void DuelCard_DeactivateRecordBody(DuelCardRecord *object,
+                                          int leaves_field)
+{
+    object->frame_origin =
+        DuelCard_OriginAfterDeactivate(object->frame_origin, leaves_field);
     object->flags &= ~DUEL_CARD_FLAG_OCCUPIED;
     if (object->object != 0) {
         DisplayObject_ReleaseIfPresent(object->object);
         object->object = 0;
     }
 }
+
+void DuelCard_DeactivateRecord(DuelCardRecord *object)
+{
+    DuelCard_DeactivateRecordBody(object, 1);
+}
+
+/* A battle participant is lifted off its zone for the exchange and put back
+ * afterwards; it has not left the field, so its fusion/ritual color stays
+ * through the post-battle staging (duel_card_origin.h). */
+void DuelCard_DeactivateForPresentation(DuelCardRecord *object)
+{
+    DuelCard_DeactivateRecordBody(object, 0);
+}
+#else
+void DuelCard_DeactivateRecord(DuelCardRecord *object)
+{
+    object->flags &= ~DUEL_CARD_FLAG_OCCUPIED;
+    if (object->object != 0) {
+        DisplayObject_ReleaseIfPresent(object->object);
+        object->object = 0;
+    }
+}
+#endif
 
 void DuelCard_RemoveFromField(DuelCardRecord *object)
 {
@@ -197,7 +226,8 @@ u8 *Duel_SetupCardRecord(s32 a, s32 b) {
     /* A slot now holding another card does not keep a summon's origin; the
      * same id (a screen rebuilding a field card) keeps it, as it keeps
      * stat_modifier above. A card that leaves the field clears it in
-     * DuelCard_DeactivateRecord.
+     * DuelCard_DeactivateRecord; a temporary presentation lift (a battle
+     * participant) keeps it through DuelCard_DeactivateForPresentation.
      *
      * The placement's pending origin is settled here, after the id write, and
      * only for its destination slot: func_80024D34 re-stages that slot right

@@ -9,6 +9,13 @@
    leaving the rest of the flags alone. */
 void DuelCard_DeactivateRecord(DuelCardRecord *object);
 
+#ifdef MEMORIES_PC
+/* DuelCard_DeactivateRecord for a card lifted into a presentation (a battle
+   participant): releases the display object and clears OCCUPIED, but keeps
+   frame_origin, because the card is staged back onto its zone afterwards. */
+void DuelCard_DeactivateForPresentation(DuelCardRecord *object);
+#endif
+
 /* DuelCard_DeactivateRecord followed by clearing the whole flags halfword. */
 void DuelCard_RemoveFromField(DuelCardRecord *object);
 

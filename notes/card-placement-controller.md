@@ -89,6 +89,13 @@ blanket-clear `frame_origin` in the presentation: that discards the color a
 fusion just earned. Everything here sits inside `#ifdef MEMORIES_PC` and does
 not affect the matched bytes.
 
+A battle lifts both participants out of their zones for the exchange and
+stages them back afterwards. That lift uses `DuelCard_DeactivateForPresentation`
+so it does not clear the origin: the card has not left the field. Clearing
+there made a fusion-summoned monster that survived an attack return gold after
+the battle, while a printed Fusion Monster kept its static purple and hid the
+bug.
+
 ## Behavioral evidence
 
 The local instruction differential exercises 16,929 cases and 24,378 callbacks,

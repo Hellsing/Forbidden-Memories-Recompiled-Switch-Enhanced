@@ -25,6 +25,15 @@ static inline u8 DuelCard_OriginAfterStaging(u8 current, int same_card,
     return origin;
 }
 
+/* A card lifted for a presentation -- a battle participant -- has not left
+ * the field: its summon origin survives the temporary deactivation, because
+ * the staging after the battle rebuilds the same card. A card that really
+ * leaves the field loses it. */
+static inline u8 DuelCard_OriginAfterDeactivate(u8 current, int leaves_field)
+{
+    return leaves_field ? (u8)CARD_ORIGIN_NONE : current;
+}
+
 /* The card record layout keeps each side's hand in records 0-4/15-19 and its
  * field rows in 5-14/20-29 (duel_card_layout.h, D_800907D8). A hand record at
  * rest draws its printed identity color; a field card draws by how it arrived. */

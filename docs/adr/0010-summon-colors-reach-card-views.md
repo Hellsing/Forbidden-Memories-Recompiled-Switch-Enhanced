@@ -63,6 +63,9 @@ Good:
 - A fusion-summoned or ritual-summoned monster shows its summon colour in the
   3D field, the small 2D field card, the large card view, the fusion animation
   and the Triangle viewer.
+- A fusion-summoned monster that survives a battle keeps its colour: the
+  battle lift is a presentation deactivation, not a field departure, so the
+  post-battle staging keeps `frame_origin`.
 - A hand card, a non-duel viewer and a printed Fusion Monster played from the
   hand keep the printed identity colour (the board still shows a hand-played
   printed Fusion Monster gold under `dynamic_origins`, as 0007 defines it).
