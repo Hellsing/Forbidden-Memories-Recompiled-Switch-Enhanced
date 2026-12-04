@@ -132,6 +132,12 @@ checks it must pass.
    The `.nro` is `tmp/switch/memories.nro`, beside its ELF and the build's
    logs. Building needs no disc.
 
+   `python3 tools/switch/size_report.py --elf tmp/switch/memories.elf` prints
+   the `.nro` segment sizes and the code size by build module. The generated
+   model overlays are most of the `.text` (about 37 MB across both slots); a
+   slot-B wrapper compiles its slot-A C a second time. `-Oz` was measured and
+   rejected (0.14%); ADR 0009 records the next lever.
+
 3. Send it to the console with `nxlink -s tmp/switch/memories.nro` (the
    Homebrew Menu's netloader, Y), or copy it onto the SD card.
 
@@ -157,6 +163,19 @@ GCC links with libnx's `switch.specs`, and `elf2nro` packs the result with
   mod SDK.
 - libnx's `switch.ld` defines `__start__` as an absolute 0, not moved with
   the image: the image's start is crt0's `_start`.
+
+### Size
+
+The `.nro` is dominated by the generated model overlays under
+`src/native_overlays/`: two slots of mostly the same C, about 37 MB of the
+51 MB `.text`, while `.rodata` and `.data` are close to the original port.
+`tools/switch/size_report.py` reports the segments and, from the ELF, the
+code by module; `dist.py` writes the same report beside the package.
+
+`-Oz` for the overlays was measured at 0.14% (`77,824` bytes) and is not
+shipped: the pass marks the data resolver `AlwaysInline`, which holds at every
+optimization level. ADR 0009 records the evidence and the next candidate (a
+`NoInline` resolver for the overlays).
 
 ### Code mods
 
@@ -222,9 +241,11 @@ python3 tools/switch/dist.py --version v0.3.0-switch.1 --jobs 8
 It sets `MEMORIES_VERSION`, runs `build.py`, `package_switch.py` and
 `test_package.py`, then writes
 `yfm-redecomp-<version>-switch.build-info.json` beside them (commit, sizes,
-hashes). `--debug` also copies the ELF, the build provenance and the logs to
-`dist/debug/<version>/`; that folder is local only and never packaged or
-uploaded.
+hashes). `dist.py` also writes `yfm-redecomp-<version>-switch.size.json`: the
+`.nro` segments and, from the ELF, the code size by build module, which names
+the model overlays apart from the resident game. `--debug` also copies the
+ELF, the build provenance and the logs to `dist/debug/<version>/`; that folder
+is local only and never packaged or uploaded.
 
 The low-level steps remain available:
 
@@ -240,7 +261,8 @@ python3 tools/switch/test_package.py --version v0.3.0-switch.1
 - `yfm-redecomp-<version>-switch.zip`: unpacked onto the SD card's root,
   `switch/yfm-redecomp.nro` and `switch/yfm-redecomp/` with a README, the
   license, `languages/`, `game/` and the shipped data mods;
-- a `.sha256` beside each, and the `.build-info.json` manifest.
+- a `.sha256` beside each, the `.build-info.json` manifest, and (from
+  `dist.py`) the `.size.json` report.
 
 `test_package.py` checks the `.nro` header, the ZIP's structure, the language
 packs, the hashes, and that no disc image, save, state or log was packaged.

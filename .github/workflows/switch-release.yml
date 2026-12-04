@@ -126,6 +126,8 @@ jobs:
           cmake -S . -B tmp/switch/cmake-test -DBUILD_TESTING=ON
           cmake --build tmp/switch/cmake-test -j 4
           ctest --test-dir tmp/switch/cmake-test --output-on-failure
+      - name: Test the size report parser
+        run: python -m unittest discover -s tools/switch -p "test_size_report.py"
       - name: Build the Switch homebrew without a disc
         run: MEMORIES_VERSION="$PACKAGE_VERSION" python tools/switch/build.py
       - name: Keep the logs of a failed build
@@ -151,6 +153,12 @@ jobs:
         run: python tools/switch/package_switch.py --version "$PACKAGE_VERSION"
       - name: Verify the package
         run: python tools/switch/test_package.py --version "$PACKAGE_VERSION"
+      - name: Report the .nro size
+        run: |
+          python tools/switch/size_report.py \
+            --nro "dist/yfm-redecomp-${PACKAGE_VERSION}-switch.nro" \
+            --elf tmp/switch/memories.elf \
+            --json "dist/yfm-redecomp-${PACKAGE_VERSION}-switch.size.json"
       - name: Upload the Switch homebrew
         uses: actions/upload-artifact@v4
         with:
@@ -159,6 +167,7 @@ jobs:
             dist/yfm-redecomp-*-switch.nro
             dist/yfm-redecomp-*-switch.zip
             dist/yfm-redecomp-*-switch.*.sha256
+            dist/yfm-redecomp-*-switch.size.json
           if-no-files-found: error
           retention-days: 14
 

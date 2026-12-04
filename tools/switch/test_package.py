@@ -10,6 +10,7 @@ build intermediate was packaged. It reads only dist/; it never builds.
 
 import argparse
 import hashlib
+import json
 import zipfile
 from pathlib import Path
 
@@ -74,6 +75,17 @@ def main():
     nro_data = nro.read_bytes()
     report.check(len(nro_data) >= 0x80 and nro_data[0x10:0x14] == b"NRO0",
                  f"{nro.name} has an NRO0 header")
+
+    # dist.py writes the size report beside the package. Older packages have
+    # none, so this is a consistency check when it is present, not a requirement.
+    size_file = args.dist / f"{base}.size.json"
+    if size_file.is_file():
+        try:
+            size_data = json.loads(size_file.read_text())
+            report.check(size_data.get("file_size") == len(nro_data),
+                         f"{size_file.name} matches {nro.name}")
+        except (OSError, ValueError) as error:
+            report.check(False, f"{size_file.name} is readable: {error}")
 
     for path in (nro, archive):
         sidecar = path.with_name(path.name + ".sha256")

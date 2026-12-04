@@ -9,6 +9,8 @@ The documented flow in one command:
                            the logs and the build provenance
   dist/                    package_switch.py: the versioned .nro and the
                            SD-card .zip, a .sha256 beside each
+  dist/*.size.json         this script: the .nro segments and, from the ELF,
+                           the code size by build module
   dist/*.build-info.json   this script: version, commit, sizes and hashes
 
 The version is resolved once and passed to the build (MEMORIES_VERSION) and
@@ -30,6 +32,8 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+
+import size_report
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT / "tools/switch"
@@ -77,25 +81,26 @@ def run(command, env, stage):
         raise SystemExit(f"{stage} failed with exit code {result.returncode}")
 
 
-def build_info(version, plain, archive, build_dir):
+def build_info(version, plain, archive, build_dir, extra=()):
     identity = {}
     identity_file = build_dir / "build-identity.json"
     if identity_file.is_file():
         identity = json.loads(identity_file.read_text())
 
     artifacts = []
-    for path in (plain, archive):
+    for path in (plain, archive, *extra):
         sidecar = path.with_name(path.name + ".sha256")
         artifacts.append({
             "file": path.name,
             "sha256": digest(path),
             "size": path.stat().st_size,
         })
-        artifacts.append({
-            "file": sidecar.name,
-            "sha256": digest(sidecar),
-            "size": sidecar.stat().st_size,
-        })
+        if sidecar.is_file():
+            artifacts.append({
+                "file": sidecar.name,
+                "sha256": digest(sidecar),
+                "size": sidecar.stat().st_size,
+            })
 
     return {
         "schema": 1,
@@ -188,11 +193,31 @@ def main():
     if not args.no_build:
         run(build_command, env, "build")
     run(package_command, env, "package")
-    if not args.no_test:
-        run(test_command, env, "test")
 
     plain = out / f"{NAME}-{version}-switch.nro"
     archive = out / f"{NAME}-{version}-switch.zip"
+    size_file = out / f"{NAME}-{version}-switch.size.json"
+
+    # The size report is evidence, not a gate: a missing ELF still leaves the
+    # segment table, and a read failure is recorded instead of hiding it.
+    try:
+        size_data = size_report.build_report(plain, build_dir / "memories.elf")
+        size_summary = {
+            "report": size_file.name,
+            "file_size": size_data["file_size"],
+            "header": size_data["header"],
+            "code_groups": size_data.get("code", {}).get("groups", []),
+        }
+    except (OSError, ValueError) as error:
+        print(f"size report failed: {error}", flush=True)
+        size_data = {"error": str(error)}
+        size_summary = {"report": size_file.name, "error": str(error)}
+    size_file.write_text(json.dumps(size_data, indent=2) + "\n")
+
+    # test_package.py checks the report against the NRO when it is present.
+    if not args.no_test:
+        run(test_command, env, "test")
+
     for path in (plain, archive):
         sidecar = path.with_name(path.name + ".sha256")
         expected = sidecar.read_text().split()[0]
@@ -200,7 +225,8 @@ def main():
         if expected != actual:
             raise SystemExit(f"hash mismatch for {path}: {expected} != {actual}")
 
-    info = build_info(version, plain, archive, build_dir)
+    info = build_info(version, plain, archive, build_dir, extra=(size_file,))
+    info["size"] = size_summary
     info_file = out / f"{NAME}-{version}-switch.build-info.json"
     info_file.write_text(json.dumps(info, indent=2) + "\n")
 
@@ -209,7 +235,7 @@ def main():
         print(f"debug bundle: {target} ({', '.join(copied) or 'nothing found'})")
 
     print("\n== artifacts ==")
-    for path in (plain, archive, info_file):
+    for path in (plain, archive, size_file, info_file):
         print(f"{path}  {path.stat().st_size} bytes  {digest(path)}")
     return 0
 

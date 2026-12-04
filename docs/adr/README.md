@@ -14,3 +14,4 @@ dated, and states the context, the decision, and what it costs.
 | [0006](0006-card-frames.md) | Card frame colors are a data table | Accepted |
 | [0007](0007-fusion-borders-are-printed.md) | Fusion borders follow the printed card | Accepted |
 | [0008](0008-switch-only-repository.md) | The repository is Switch-only | Accepted |
+| [0009](0009-nro-size-profile.md) | The `.nro` size is measured, not guessed | Accepted |
