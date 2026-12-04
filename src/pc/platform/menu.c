@@ -39,6 +39,7 @@
 #include "pc/text/language.h"
 #include "pc/debug/recorder.h"
 #include "pc/debug/replay_file.h"
+#include "pc/debug/replay_remote.h"
 #include "host_actions.h"
 #ifdef _WIN32
 #include "win32.h"
@@ -103,7 +104,7 @@ enum {
     SLIDER_MASTER, SLIDER_MUSIC, SLIDER_SFX, CHECK_MUTE,
     CHECK_HUD, CHECK_HUD_FULL, RADIO_STATE_SLOT, ACT_UNLOCK_FREE_DUELISTS, ACT_RESET_COLOR,
     ACT_CHECK_UPDATES, ACT_RELEASES, ACT_VERSION, ACT_SET_STARCHIPS, RADIO_LANGUAGE, ACT_SYSTEM_INFO, ACT_JUMP,
-    ACT_RECORD_REPLAY, ACT_PLAY_REPLAY, ACT_STOP_REPLAY, ACT_RECORD_BOOT,
+    ACT_RECORD_REPLAY, ACT_PLAY_REPLAY, ACT_STOP_REPLAY, ACT_RECORD_BOOT, ACT_REPLAY_REMOTE,
     CHECK_TRACE = 300  /* value is a LogChannel */
 };
 
@@ -142,7 +143,7 @@ enum { MENU_FILE, MENU_VIDEO, MENU_AUDIO, MENU_GAME, MENU_VIEW, MENU_DEBUG, MENU
 #else
 #define HELP_ITEMS 6
 #endif
-enum { SUB_SCALE, SUB_MENU_SIZE, SUB_SPEED, SUB_FPS, SUB_CHEATS, SUB_TRACE, SUB_SCALING, SUB_ASPECT, SUB_RESOLUTION, SUB_COLOR, SUB_EFFECTS, SUB_JUMP, SUB_ANTIALIAS, SUB_FILTER, SUB_RANK, SUB_LANGUAGE, SUB_PGXP, SUB_TOUCH, SUB_ROTATION, SUB_HD_FAST, SUB_COUNT };
+enum { SUB_SCALE, SUB_MENU_SIZE, SUB_SPEED, SUB_FPS, SUB_CHEATS, SUB_TRACE, SUB_SCALING, SUB_ASPECT, SUB_RESOLUTION, SUB_COLOR, SUB_EFFECTS, SUB_JUMP, SUB_ANTIALIAS, SUB_FILTER, SUB_RANK, SUB_LANGUAGE, SUB_PGXP, SUB_TOUCH, SUB_ROTATION, SUB_HD_FAST, SUB_REPLAY, SUB_COUNT };
 #ifdef __ANDROID__
 #define RESOLUTION_ITEMS 3
 #else
@@ -160,7 +161,7 @@ enum { SUB_SCALE, SUB_MENU_SIZE, SUB_SPEED, SUB_FPS, SUB_CHEATS, SUB_TRACE, SUB_
 #define FILE_ITEMS 10
 #define GAME_ITEMS 11
 #else
-#define FILE_ITEMS 12
+#define FILE_ITEMS 13 /* with File > Replay (the replay remote's rows) */
 #define GAME_ITEMS 13
 #endif
 static Menu menus[MENU_COUNT] = {
@@ -173,6 +174,7 @@ static Menu menus[MENU_COUNT] = {
 #ifndef __ANDROID__
               {"Play replay...", 0, ITEM_ACTION, ACT_PLAY_REPLAY, -1, 0, ITEM_GROUP_BREAK},
               {"Stop replay", 0, ITEM_ACTION, ACT_STOP_REPLAY, -1, 0, ITEM_DISABLED},
+              {"Replay", 0, ITEM_SUBMENU, 0, -1, SUB_REPLAY, ITEM_DISABLED},
 #endif
               {"Screenshot", "F12", ITEM_ACTION, ACT_SCREENSHOT, -1, 0, ITEM_GROUP_BREAK},
               {"Reload settings", 0, ITEM_ACTION, ACT_RELOAD_SETTINGS, -1},
@@ -375,6 +377,13 @@ static Menu submenus[SUB_COUNT] = {
     {"Fast HD pack drawing", {{"Off", 0, ITEM_RADIO, 0, SET_HD_FAST, 0},
                               {"On", 0, ITEM_RADIO, 0, SET_HD_FAST, 1},
                               {"Automatic", 0, ITEM_RADIO, 0, SET_HD_FAST, 2}}, 3},
+    /* File > Replay: the replay remote's presses (replay_remote.h), the pad's button beside each; the value is the press.
+     * Enabled while a player's replay plays (update_replay_items). Not host actions: none ends the replay. */
+    {"Replay", {{"Back 10 s", "Left", ITEM_ACTION, ACT_REPLAY_REMOTE, -1, REPLAY_REMOTE_BACK, ITEM_DISABLED},
+                {"Forward 10 s", "Right", ITEM_ACTION, ACT_REPLAY_REMOTE, -1, REPLAY_REMOTE_FORWARD, ITEM_DISABLED},
+                {"To the start", "L2", ITEM_ACTION, ACT_REPLAY_REMOTE, -1, REPLAY_REMOTE_TO_START, ITEM_DISABLED},
+                {"Show timeline", "Select", ITEM_ACTION, ACT_REPLAY_REMOTE, -1, REPLAY_REMOTE_STRIP,
+                 ITEM_DISABLED | ITEM_GROUP_BREAK}}, 4},
 };
 
 static int open_menu = -1, hot_item = -1, hover_bar = -1, grabbed, ready, visible = 1;
@@ -2276,7 +2285,7 @@ static void update_replay_items(void)
 {
 #ifndef __ANDROID__
     char title[64], text[sizeof(notice.text)], chosen[1024];
-    int recording = Recorder_Recording(), replay = Recorder_PlayingReplay(), m, i;
+    int recording = Recorder_Recording(), replay = Recorder_PlayingReplay(), remote = ReplayRemote_On(), m, i;
     for (m = 0; m < MENU_COUNT; m++)
         for (i = 0; i < menus[m].count; i++) {
             Item *item = &menus[m].items[i];
@@ -2287,8 +2296,14 @@ static void update_replay_items(void)
                 item->flags = (item->flags & ~ITEM_DISABLED) | (replay ? 0 : ITEM_DISABLED);
             } else if (item->id == ACT_RECORD_BOOT) {
                 item->flags = (item->flags & ~ITEM_DISABLED) | (replay || recording ? ITEM_DISABLED : 0);
+            } else if (item->kind == ITEM_SUBMENU && item->value == SUB_REPLAY) {
+                item->flags = (item->flags & ~ITEM_DISABLED) | (remote ? 0 : ITEM_DISABLED);
             }
         }
+    for (i = 0; i < submenus[SUB_REPLAY].count; i++) {
+        Item *item = &submenus[SUB_REPLAY].items[i];
+        item->flags = (item->flags & ~ITEM_DISABLED) | (remote ? 0 : ITEM_DISABLED);
+    }
     if (!notice.shown && Recorder_TakeNotice(title, sizeof(title), text, sizeof(text))) {
         static const char *const ok[] = {"OK"};
         Menu_ShowNotice(title, text, ok, 1, 0, NULL);
@@ -2330,6 +2345,7 @@ static void activate(const Item *item, int *quit)
                         stop_replay_chosen);
         break;
     }
+    case ACT_REPLAY_REMOTE: ReplayRemote_Press(item->value, "File > Replay"); break;   /* as the pad's button: no host action */
 #endif
     case ACT_MODS: Platform_OpenMods(); break;
     case ACT_CONTROLS: Platform_OpenControls(); break;

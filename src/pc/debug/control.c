@@ -443,6 +443,31 @@ static void load_memory(unsigned slot)
 }
 
 /* One command. 1 when the game is to run (step, quit), 0 to read the next. */
+/* The play restarts from boot (Recorder_SeekRestart), `frame` its jump's target (-1: to the start), with the channel kept
+ * for the new game on the port this one bound. This game listens no more first, so a client that connects again reaches
+ * the new game, never this one; then the client is answered `answer`, when there is one, and let go: ControlNet_Drop ends
+ * this side's sending first and waits a moment for the client's close, and the connection left in TIME_WAIT is not the
+ * listening socket, so the new game binds the port at once (the restart tests, on Windows with and without the monitor
+ * and on Linux). With no answer (a restart the client did not ask for: the replay remote's) the client only sees the
+ * connection end, and follows the restart (yfm_control.Game.follow_restart). A restart that fails listens again on the
+ * same port: the client connects again and finds this game. Never returns when the game restarts; -1 with why. */
+static int restart_play(long long frame, const char *answer, char *why, size_t why_size)
+{
+    unsigned bound;
+    if (channel != ON) return Recorder_SeekRestart(frame, 0, why, why_size);
+    ControlNet_StopListening();
+    if (attached) {
+        if (answer) send_line(answer);
+        detach(answer ? "the play restarts for a jump" : "the play restarts (the replay remote)");
+    }
+    if (!Recorder_SeekRestart(frame, listen_port, why, why_size)) return 0;
+    fprintf(stderr, "memories-pc: control: seek: %s\n", why);
+    if (ControlNet_Listen(listen_port, &bound)) channel = OFF;   /* the client connects to this game again */
+    return -1;
+}
+
+int Control_RestartPlay(long long frame, char *why, size_t why_size) { return restart_play(frame, NULL, why, why_size); }
+
 static int handle(char *text)
 {
     ControlCommand command;
@@ -570,23 +595,11 @@ static int handle(char *text)
             Platform_ControlHold(1);
             seeking = 0;
             {
-                const unsigned frame = Recorder_SeekRestartFrame();
-                unsigned bound;
-                /* This game listens no more before it answers: a client that connects again after the line reaches the new
-                 * game, never this one. ControlNet_Drop ends this side's sending first and waits a moment for the client's
-                 * close; the connection left in TIME_WAIT is not the listening socket, and the new game binds the port at
-                 * once (the restart tests, on Windows with and without the monitor and on Linux). */
-                ControlNet_StopListening();
-                snprintf(reply, sizeof(reply), "ok restart frame %u", frame);
-                send_line(reply);
-                detach("the play restarts for a jump");
-                if (Recorder_SeekRestart((long long)frame, listen_port, error, sizeof(error))) {
-                    fprintf(stderr, "memories-pc: control: seek: %s\n", error);
-                    if (ControlNet_Listen(listen_port, &bound)) channel = OFF;   /* the client connects to this game again */
-                    return 1;   /* as quit: the client is gone, so the game runs on */
-                }
+                char answer[64];
+                snprintf(answer, sizeof(answer), "ok restart frame %u", Recorder_SeekRestartFrame());
+                restart_play((long long)Recorder_SeekRestartFrame(), answer, error, sizeof(error));
             }
-            return 1;
+            return 1;   /* as quit: the client is gone, so the game runs on (a restart that worked never returns) */
         default:
             Platform_ControlHold(1);
             seeking = 0;

@@ -348,6 +348,9 @@ class Game:
             self.close()
         else:
             raise RuntimeError(f"the game never opened its control channel; see {self.log_path}")
+        # Which process a restart's game will be (follow_restart), known now, before any restart: on Windows the process
+        # started is the game itself unless the crash monitor started it as its child.
+        self._game_itself = os.name == "nt" and not (descendants(self.process.pid, self.executable.name) - {self.process.pid})
         self.info()
 
     def _connect(self, timeout: float) -> socket.socket | None:
@@ -456,6 +459,16 @@ class Game:
             fields += ["restarted", "1"]
         return {fields[at]: int(fields[at + 1]) for at in range(0, len(fields) - 1, 2)}
 
+    def follow_restart(self, timeout: float = 60.0) -> dict[str, int]:
+        """A restart of a player's replay this client did not ask for: the replay remote's L2 (to the start), or its jump
+        before the first checkpoint of a play from boot (notes/replays.md, "Jumping in a replay"). The game kept its port
+        for the new game and let this client go, which sees the connection end (a command in flight then raises
+        ControlError, or OSError on Windows): connect again to the new game as seek's own restart does (on Windows without
+        the crash monitor the new game is a new process, which this Game then owns) and return its `info`. A restart that
+        failed leaves the same game listening again: this connects to it after a while, as seek does."""
+        self._follow_restart(timeout, getattr(self, "_game_itself", False))
+        return self.info()
+
     def _follow_restart(self, timeout: float, game_itself: bool) -> None:
         """The game restarts after its `ok restart`: it listens no more, and lets this client go once it has closed its end
         (so the port is free at once for the new game). Connect again, the new game being this Game's from then on.
@@ -466,7 +479,8 @@ class Game:
         adopts its child before connecting (a connect made while it ends could reach the new game first, Windows retrying
         a refused connect for about two seconds, and leave the new process unowned)."""
         name = self.executable.name
-        self.connection.close()
+        if self.connection is not None:
+            self.connection.close()
         self.connection = None
         self._buffer = b""
         deadline = time.monotonic() + timeout

@@ -179,4 +179,12 @@ typedef struct ReplaySeekThinOps {
  * no second one) drops the second kept checkpoint instead, while three or more are kept: the first and the newest
  * stay whatever the budget. Sets alive[slot] to 0 after each drop. Returns how many it dropped; always ends. */
 size_t ReplaySeek_Thin(unsigned char *alive, size_t count, size_t budget, const ReplaySeekThinOps *ops, void *context);
+
+/* The play's clock, for the replay remote (replay_remote.h): its H lines' VBlank and frame pairs, in the order of the
+ * file, kept here (a host-heap unit on arm64, so a load does not roll the list back; it is not a checkpoint's and not in
+ * the budget). ClockAdd appends one (-1 when memory runs out: the list is dropped); Clock gives the list and its count
+ * (NULL and 0 with none); ClockFree drops it. Separate from ReplaySeek_Free: the end and a host action keep it. */
+int ReplaySeek_ClockAdd(uint32_t vblank, uint32_t frame);
+const uint32_t (*ReplaySeek_Clock(unsigned *count))[2];
+void ReplaySeek_ClockFree(void);
 #endif

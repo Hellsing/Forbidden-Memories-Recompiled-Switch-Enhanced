@@ -3,6 +3,7 @@
 #include "recorder.h"
 #include "replay_file.h"
 #include "replay_seek.h"
+#include "replay_remote.h"
 #include "control.h"
 #include "control_protocol.h"
 #include "notice_queue.h"
@@ -1118,6 +1119,8 @@ void Recorder_Frame(unsigned frame)
             Settings_Set((SettingId)hold_at[i].id, hold_at[i].value);
         }
     }
+    /* MEMORIES_REPLAY_REMOTE_AT (replay_remote.h): its presses at frames of the play's own numbering, the next point's. */
+    if (player_play && phase == RUNNING && started && frame >= start_frame) ReplayRemote_Frame(frame - start_frame);
 }
 
 static void set_at_parse(void)
@@ -1942,7 +1945,9 @@ static struct {
     unsigned landed_frame, landed_index;
     int restarted;                  /* this process was restarted for it (a target before the first checkpoint, D6) */
     unsigned files_failed;          /* the play's files a load could not put back (D4): said in the landing's reply */
+    int remote;                     /* the replay remote asked it (replay_remote.h): a press during it may move its target */
 } seek;
+static int seek_by_remote;          /* Recorder_SeekByRemote: the next Recorder_Seek is the remote's */
 static unsigned restart_target;     /* a jump before the first checkpoint of a play from boot: the frame the restart is for */
 /* A restart for a jump that failed (Recorder_SeekRestart): its client, told `ok restart` already, connects again and finds
  * this game; its `seek` to the same frame is refused with this, not restarted (and failed) again. */
@@ -2170,7 +2175,7 @@ static int seek_load(size_t slot, char *why, size_t why_size)
     if (!Memories_StateAtBoundary()) {
         snprintf(why, why_size, "not at a state point (this VSync was called from native code); step and try again");
         fprintf(stderr, "memories-pc: replay: seek: the checkpoint was not loaded: %s\n", why);
-        return -1;
+        return -3;
     }
     seek_from = *checkpoint;
     memset(&image, 0, sizeof(image));
@@ -2242,7 +2247,7 @@ static int seek_load(size_t slot, char *why, size_t why_size)
     }
     if (result == -2) snprintf(why, why_size, "not at a state point (this VSync was called from native code); step and try again");
     fprintf(stderr, "memories-pc: replay: seek: the checkpoint was not loaded: %s\n", why);
-    return -1;
+    return result == -2 ? -3 : -1;
 }
 
 static void checkpoints_at_exit(void) { checkpoints_stop(1); }
@@ -2374,6 +2379,13 @@ void Recorder_Init(void)
 void Recorder_Pads(uint16_t bits[2], uint16_t fixed[2], int *pad2_connected)
 {
     unsigned index;
+    if (player_play && !playing) {
+        /* After the end (or a stop) the pads are the viewer's again, but not the buttons the replay remote took while they
+         * stay held: a Start that unpaused the end, a Cross that stepped it, an arrow that jumped (replay_remote.h). */
+        const uint16_t taken = ReplayRemote_GameMask();
+        bits[0] = (uint16_t)(bits[0] & ~taken);
+        fixed[0] = (uint16_t)(fixed[0] & ~taken);
+    }
     if (!recording && !playing) return;
     if (phase != RUNNING) {
         /* Until the start state is in: the same nothing, recording or playing. */
@@ -2615,6 +2627,8 @@ int Recorder_Seek(unsigned target, char *why, size_t why_size)
 {
     size_t slot = 0;
     int source;
+    const int by_remote = seek_by_remote;   /* this seek's only: taken whatever the answer */
+    seek_by_remote = 0;
     if (!player_play) {
         snprintf(why, why_size, "no player's replay is playing (MEMORIES_PLAY of a .yfmreplay): there is nothing to jump in");
         return -1;
@@ -2646,7 +2660,7 @@ int Recorder_Seek(unsigned target, char *why, size_t why_size)
     }
     if ((!playing && !play_ended) || phase != RUNNING || !started) {
         snprintf(why, why_size, "the replay has not begun yet (its start state is not in): step and try again");
-        return -1;
+        return -3;
     }
     if (play_has_end && target > play_end_frame) target = play_end_frame;
     if (target == UINT_MAX) target = UINT_MAX - 1u;   /* a file with no end line: `target + 1` below must not wrap to 0 */
@@ -2691,6 +2705,7 @@ int Recorder_Seek(unsigned target, char *why, size_t why_size)
     seek.target = target;
     seek.from_frame = point_frame;
     seek.rate = Platform_ClockRate();
+    seek.remote = by_remote;
     if (source == REPLAY_SEEK_HERE && target <= point_frame) {
         seek.landed = 1;
         seek.landed_frame = point_frame;
@@ -2767,6 +2782,105 @@ int Recorder_SeekLanded(unsigned *frame, unsigned *vblank, unsigned *files_faile
                  seek.landed_frame, seek.cut_by);
     }
     return landed;
+}
+
+void Recorder_SeekByRemote(void) { seek_by_remote = 1; }
+
+int Recorder_SeekRetarget(unsigned frame)
+{
+    if (!seek.active || seek.loaded || seek.restarted || !seek.remote) return 0;
+    if (play_has_end && frame > play_end_frame) frame = play_end_frame;
+    if (frame == UINT_MAX) frame = UINT_MAX - 1u;
+    if (frame <= point_frame) return 0;
+    fprintf(stderr, "memories-pc: replay: seek to frame %u: its target moves to frame %u (a press while it runs)\n", seek.target,
+            frame);
+    seek.target = frame;
+    return 1;
+}
+
+int Recorder_SeekToggleLandPause(void)
+{
+    if (!seek.active) return 0;
+    seek.rate = seek.rate == 0 ? Settings_Get(SET_SPEED) : 0;
+    fprintf(stderr, "memories-pc: replay: seek to frame %u: it lands %s (Start while it runs)\n", seek.target,
+            seek.rate == 0 ? "paused" : "playing");
+    return 1;
+}
+
+void Recorder_Play(RecorderPlay *view)
+{
+    const ReplayCheckpoint *first = ReplaySeek_At(0);
+    memset(view, 0, sizeof(*view));
+    view->player = player_play;
+    view->playing = player_play && playing;
+    view->ended = player_play && play_ended && !playing;
+    view->stopped = player_play && stopped_by[0];
+    view->begun = player_play && phase == RUNNING && started;
+    view->recorded = recording;
+    view->from_state = checkpoints_from_state;
+    view->jumps_off = !ReplaySeek_Every() || checkpoints_cannot;
+    view->from_marker = next_taken == 0;
+    view->index = point_index;
+    view->frame = point_frame;
+    view->has_end = play_has_end;
+    view->end_index = play_end;
+    view->end_frame = play_end_frame;
+    view->seek_active = seek.active;
+    view->seek_remote = seek.remote;
+    view->seek_runs_on = seek.active && !seek.loaded && !seek.restarted;
+    view->seek_target = seek.target;
+    if (checkpoints_from_state && !(first && first->info.start)) {
+        view->seek_floor = 1;
+        view->floor_frame = first ? first->info.frame + 1 : point_frame;
+    }
+}
+
+/* The play's clock (Recorder_PlayClock): read once, the whole recording's H lines, in order or not at all. */
+static int clock_read;
+
+const uint32_t (*Recorder_PlayClock(unsigned *count))[2]
+{
+    if (!clock_read && player_play && play_recording[0]) {
+        FILE *file = fopen(play_recording, "rb");
+        char line[256];
+        unsigned index, frame, last_index_seen = 0, last_frame_seen = 0, lines = 0;
+        int have = 0, bad = 0, at_start = 1, starts;
+        struct timespec began;
+        clock_read = 1;
+        clock_gettime(CLOCK_MONOTONIC, &began);
+        ReplaySeek_ClockFree();
+        while (file && !bad && fgets(line, sizeof(line), file)) {
+            starts = at_start;   /* a long line comes in pieces: only its first is read */
+            at_start = strchr(line, '\n') != NULL;
+            if (!starts || line[0] != 'H' || line[1] != ' ' || sscanf(line + 2, "%u %u", &index, &frame) != 2) continue;
+            /* Both numbers grow, together (the check's own order test lets a frame go back while the VBlank goes on). */
+            if (have && !((index > last_index_seen && frame >= last_frame_seen) ||
+                          (index == last_index_seen && frame > last_frame_seen))) {
+                fprintf(stderr, "memories-pc: replay: remote: the recording's H lines are not in order (VBlank %u frame %u after "
+                                "VBlank %u frame %u): a jump takes a frame a VBlank\n", index, frame, last_index_seen,
+                        last_frame_seen);
+                bad = 1;
+                break;
+            }
+            if (ReplaySeek_ClockAdd(index, frame)) {
+                fprintf(stderr, "memories-pc: replay: remote: out of memory for the play's clock: a jump takes a frame a VBlank\n");
+                bad = 1;
+                break;
+            }
+            have = 1;
+            last_index_seen = index;
+            last_frame_seen = frame;
+            lines++;
+        }
+        if (file) fclose(file);
+        if (bad) ReplaySeek_ClockFree();
+        else if (!lines)
+            fprintf(stderr, "memories-pc: replay: remote: the recording has no H lines: a jump takes a frame a VBlank\n");
+        else
+            fprintf(stderr, "memories-pc: replay: remote: the play's clock is %u H lines, read in %.1f ms\n", lines,
+                    ms_since(&began));
+    }
+    return ReplaySeek_Clock(count);
 }
 
 /* Recording from here: the virtual clock and the stepped mixer from this
@@ -2972,6 +3086,8 @@ void Recorder_BeforeRestart(void)
     if (recording) Recorder_Stop();
     Recorder_FinishPacking(); /* the restart ends this process, threads and all */
 }
+
+void Recorder_Notify(const char *title, const char *text) { notify(title, "%s", text, NULL); }
 
 int Recorder_TakeNotice(char *title, size_t title_size, char *text, size_t text_size)
 {

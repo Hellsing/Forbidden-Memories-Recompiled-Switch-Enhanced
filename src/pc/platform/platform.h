@@ -193,6 +193,10 @@ int Platform_WindowPointer(int *x, int *y, unsigned *buttons);
  * not press: scripted input and, on port 0, the mouse. Game > Japanese
  * buttons leaves these alone (button_layout.h). Async-signal-safe. */
 uint16_t Platform_PadFixedBits(int port);
+/* Port 0's bits from the window's own devices only, as ControlsRuntime reads them (the keyboard and the touch pad as
+ * bound, and the controllers): Platform_Pad(0) without MEMORIES_INPUT and without the mouse. The replay remote's pad
+ * (replay_remote.h). Desktop backends only. Main thread. */
+uint16_t Platform_DevicePad(void);
 /* Controllers (gamepad_evdev.c): polled once a frame on the main thread. */
 void Gamepad_Poll(unsigned frame);
 uint16_t Gamepad_Bits(int port);
