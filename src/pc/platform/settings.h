@@ -77,7 +77,7 @@ typedef enum {
     SET_DUEL_HUD_EDGES,         /* widescreen: the duel's life-point panel and FIELD box at the picture's edges */
     SET_LIBRARY_FOLD_VARIANTS,  /* the Library shows a card and its variants as one entry */
     SET_BUILD_DECK_FOLD_VARIANTS,  /* the Build Deck's chest does too */
-    SET_GUARDIAN_STAR_HELPER,   /* View > Guardian star helper: green/red names in the summon box */
+    SET_GUARDIAN_STAR_HELPER,   /* View > Guardian star helper: + / - marks in the summon box */
     SET_COUNT
 } SettingId;
 

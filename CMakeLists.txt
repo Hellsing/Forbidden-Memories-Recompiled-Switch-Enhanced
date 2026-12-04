@@ -95,4 +95,8 @@ if(BUILD_TESTING)
     # the card staging in Duel_SetupCardRecord.
     memories_host_test(duel_card_origin tests/host/duel_card_origin_test.c)
     target_compile_definitions(memories_host_duel_card_origin_test PRIVATE MEMORIES_PC)
+
+    # The guardian star helper's marks (stars.h, notes/guardian-star-helper.md).
+    memories_host_test(stars_marks
+        tests/host/stars_marks_test.c src/pc/cards/stars_marks.c)
 endif()

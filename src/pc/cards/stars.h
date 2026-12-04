@@ -77,12 +77,34 @@ int Stars_NetScore(int star, const int *enemy, int count);
 /* The better of two stars by Stars_NetScore against `enemy`: the first or
  * the second, or 0 when they are even. */
 int Stars_BetterStar(int first, int second, const int *enemy, int count);
-/* The same against the opponent's played monsters now (stars_duel.c); the
- * guardian star helper's score. Face-down monsters count too. */
+/* What `star` nets against the opponent's played monsters now (stars_duel.c):
+ * what it gains attacking each, less what each gains attacking it. Positive
+ * is ahead of the field, negative behind, 0 even. Face-down monsters count;
+ * the helper's marks are Stars_FieldMarks. */
 int Stars_FieldScore(int star);
 /* The better of the two stars against the opponent's played monsters now:
  * the star id, or 0 when they are even. Face-down monsters count too. */
 int Stars_FieldBetter(int first, int second);
+/* The guardian star helper's marks for `star` against the opponent's played
+ * monsters now (stars_duel.c): one plus per advantage, one minus per
+ * disadvantage. Attack-position monsters decide the marks while at least
+ * one of them is non-neutral; otherwise every monster counts. */
+typedef struct {
+    int plus, minus;
+} Stars_Marks;
+Stars_Marks Stars_FieldMarks(int star);
+/* Whether a card record's flags put it in attack position: neither defense
+ * nor face down (duel_card_layout.h). */
+int Stars_AttackPosition(unsigned short flags);
+/* The same, for `count` matchups: `net[i]` is positive for an advantage and
+ * negative for a disadvantage, `attack[i]` says whether enemy `i` is in
+ * attack position (NULL: none is). */
+Stars_Marks Stars_MarksCount(const int *net, const unsigned char *attack, int count);
+/* `name` with `count` copies of `sign` after it, in `out`: 1 when it fits
+ * `max_cells` and `size`, 0 when it does not. A two-byte glyph's low byte
+ * may be 0xFF; `sign` itself must be a single-byte glyph below 0xF0. */
+int Stars_MarksText(const unsigned char *name, unsigned char sign, int count,
+                    int max_cells, unsigned char *out, int size);
 /* The two stars a card is summoned with (stars_duel.c), 0 for none. */
 void Stars_CardStars(int card_id, int *first, int *second);
 /* Whether a card with these stars has only one: no second, or the same. */

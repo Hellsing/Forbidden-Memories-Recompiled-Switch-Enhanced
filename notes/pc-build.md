@@ -4653,29 +4653,30 @@ Not done: a frame on the portraits of opponents whose cards are all owned.
 ### View > Guardian star helper
 
 View > Guardian star helper (`guardian_star_helper`,
-`MEMORIES_GUARDIAN_STAR_HELPER=1`, off by default) marks which of the two
+`MEMORIES_GUARDIAN_STAR_HELPER=1`, off by default) marks each of the two
 names in the **SELECT A GUARDIAN STAR** box (`func_8001B170.c`, string
-`0x21`) is the better star to summon against the opponent's played monsters:
-the better one is green (text ramp 3), the worse red (ramp 6), an even pair
-white (or a mod's `card_text_colors` colour). The score is
-`sum(Bonus(star, enemy) - Bonus(enemy, star))` over those monsters, the same
-arithmetic as the `"choice": "best"` summon pick, and `Stars_Bonus` keeps a
-mod's `guardian_stars` table in charge.
+`0x21`) by its own matchups against the opponent's played monsters: one
+green `+` per advantage, else one red `-` per disadvantage after the name;
+neither keeps the mod's `card_text_colors` colour (white by default). A star
+is never red just because the other star is better. Attack-position monsters
+decide the marks while at least one of them is non-neutral; otherwise every
+monster counts. The matchup is `Bonus(star, enemy) - Bonus(enemy, star)`,
+`Stars_Bonus` keeping a mod's `guardian_stars` table in charge.
 
 The opponent's **monster row** is read from `D_801A7AD8` (records
 `side * 15 + 5` to `side * 15 + 9`; `notes/duel-card-record.md`, "Which row
 the two object collectors read"), not its hand (`0-4`) or its spells and
-traps (`10-14`). Face-down monsters count too: the record still has the star
-the monster was given, and the choice is made against what the opponent has
-played. That is the active star `func_80023144` puts in `D_8009B344` for the
-field card bar, which shows it for a face-down opponent monster too, so the
-helper reads a star the player can already see. `Stars_PickForCard` shares
-that collector; it used to read the hand
-for `"choice": "best"`, which `v0.1.0-dev.3` fixes. The colour is written
-through `CardTextColors_Apply`'s guardian-star part and restored as the game
-restores every text colour, so no later text keeps it. `pc_stars_duel`
-(`tests/pc/stars_duel_test.c`) pins the rows, the side and the face-down and
-type rules; `pc_stars` covers the net score and the better-star comparison.
+traps (`10-14`). Face-down monsters count too, but are never in attack
+position. That is the active star `func_80023144` puts in `D_8009B344` for
+the field card bar, which shows it for a face-down opponent monster too, so
+the helper reads a star the player can already see. `Stars_PickForCard`
+shares that collector; it used to read the hand for `"choice": "best"`,
+which `v0.1.0-dev.3` fixes. The name with its signs is composed by
+`CardTextColors_GuardianName`; the colour is written through
+`CardTextColors_Apply`'s guardian-star part and restored as the game
+restores every text colour, so no later text keeps it. `host_stars_marks`
+(`tests/host/stars_marks_test.c`) covers the position rule, the mark counts
+and the text composition.
 
 ### Duel rank
 

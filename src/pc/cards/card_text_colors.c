@@ -5,13 +5,22 @@
 #include "pc/mods/json.h"
 #include "pc/mods/mods.h"
 #include "pc/platform/settings.h"
+#include "pc/text/glyphs.h"
 #include "game/duel_effect.h"
+#include "game/text_constants.h"
 #include <stdio.h>
 #include <string.h>
 
 /* The SELECT A GUARDIAN STAR box (func_8001B170.c): the only box that names
  * the two stars a monster is summoned with. */
 #define GUARDIAN_STAR_TEXT_ID 0x21
+
+/* Six spaces, the 16px icon and a space take 9 of the box's 22 8px cells
+ * (func_8001B170.c: 0xB0 wide, 8px cells); the name and its signs have 13.
+ * Keep one for the PAL's narrow letters and a mod's long name: a name that
+ * does not fit loses its signs, not the line. */
+#define GUARDIAN_NAME_CELLS 12
+#define GUARDIAN_NAME_SIZE 32
 
 /* There are eight 4bpp text ramps in the retail font texture. */
 #define COLOR_COUNT 8
@@ -28,6 +37,7 @@ typedef struct {
 
 static CardColors colors[CARD_TABLE_ID_END];
 static unsigned char star_colors[STARS_MAX + 1];
+static unsigned char star_names[STARS_MAX + 1][GUARDIAN_NAME_SIZE];
 static SavedColor saved[BOX_COUNT];
 static int built;
 
@@ -161,21 +171,47 @@ void CardTextColors_Apply(struct DuelEffectChannel *channel, int part, int star)
     else if (part == CARD_TEXT_COLOR_GUARDIAN_STAR) {
         tint = colors[id].guardian;
         if (!tint && star >= 1 && star <= STARS_MAX) tint = star_colors[star];
-        /* View > Guardian star helper: in the summon box the better of the
-         * card's two stars against the opponent's played monsters is green
-         * and the worse red; an even pair keeps the mod's colour, white by
-         * default. */
+        /* View > Guardian star helper: each of the card's two stars is
+         * marked by its own matchups against the opponent's played
+         * monsters (stars.h). One advantage is green, one disadvantage red;
+         * with neither the mod's colour, white by default, stays. */
         if (star >= 1 && star <= STARS_MAX && channel->field_36 == GUARDIAN_STAR_TEXT_ID &&
             Settings_Get(SET_GUARDIAN_STAR_HELPER)) {
-            int first, second, better;
-            Stars_CardStars(id, &first, &second);
-            better = Stars_FieldBetter(first, second);
-            if (better == star) tint = FONT_ART_GREEN + 1;
-            else if (better != 0 && (star == first || star == second)) tint = FONT_ART_RED + 1;
+            Stars_Marks marks = Stars_FieldMarks(star);
+            if (marks.plus > 0) tint = FONT_ART_GREEN + 1;
+            else if (marks.minus > 0) tint = FONT_ART_RED + 1;
         }
     }
     if (!tint || !(state = slot(channel, 1))) return;
     state->saved = channel->field_54;
     state->active = 1;
     channel->field_54 = (unsigned char)(tint - 1);
+}
+
+const unsigned char *CardTextColors_GuardianName(
+    struct DuelEffectChannel *channel, int star, const unsigned char *name)
+{
+    Stars_Marks marks;
+    int sign, count;
+
+    if (!name || !channel || channel->field_36 != GUARDIAN_STAR_TEXT_ID ||
+        !Settings_Get(SET_GUARDIAN_STAR_HELPER) || star < 1 || star > STARS_MAX)
+        return name;
+    marks = Stars_FieldMarks(star);
+    if (marks.plus > 0) {
+        sign = Glyphs_Code('+');
+        count = marks.plus;
+    } else if (marks.minus > 0) {
+        sign = Glyphs_Code('-');
+        count = marks.minus;
+    } else {
+        return name;
+    }
+    /* The signs are one-byte retail glyphs; an added glyph would need two,
+     * which the name's own encoding allows but the helper does not. */
+    if (sign < 0 || sign >= TEXT_SINGLE_BYTE_GLYPH_LIMIT) return name;
+    if (!Stars_MarksText(name, (unsigned char)sign, count, GUARDIAN_NAME_CELLS,
+                         star_names[star], (int)sizeof(star_names[star])))
+        return name;
+    return star_names[star];
 }

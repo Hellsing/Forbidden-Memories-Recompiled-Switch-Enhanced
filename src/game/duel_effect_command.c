@@ -54,6 +54,7 @@ void func_80037DA4(DuelEffectChannel *object)
     s32 star = 0;   /* the guardian star an icon stands for (stars.h) */
     s32 naming = 0; /* the card's name: its letters are the card bar's "name" (duel_ui.h) */
     s32 full_type = 0; /* kind 0's real type (cards.h), past the Dragon stats keep for it */
+    s32 guardian_name = 0; /* the star name to mark up (card_text_colors.h) */
 #endif
 
     text = (u8 *G32)(s32)object->stream_58;
@@ -178,8 +179,10 @@ void func_80037DA4(DuelEffectChannel *object)
             goto plain;
         }
 #ifdef MEMORIES_PC
-        if (kind == 1 || kind == 2)
+        if (kind == 1 || kind == 2) {
             CardTextColors_Apply(object, CARD_TEXT_COLOR_GUARDIAN_STAR, star);
+            guardian_name = 1;
+        }
         /* A mod's own name for the type, whether past the disc's 24
            (cards.h) or a rename of one of those: the retail bank only has
            the disc's own spelling. */
@@ -207,6 +210,8 @@ void func_80037DA4(DuelEffectChannel *object)
     }
 #ifdef MEMORIES_PC
     text = (u8 *)Text_Resolve(id, text);   /* a translation's (text.h) */
+    if (guardian_name)
+        text = (u8 *)CardTextColors_GuardianName(object, star, text);
 #endif
 store:
     slot = &TEXT_STREAM_OWNER(object)->streams[object->stream_58];

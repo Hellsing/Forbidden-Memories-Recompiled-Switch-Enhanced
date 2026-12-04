@@ -18,5 +18,12 @@ void CardTextColors_ResetChannel(struct DuelEffectChannel *channel);
 void CardTextColors_DestroyChannel(struct DuelEffectChannel *channel);
 void CardTextColors_Restore(struct DuelEffectChannel *channel);
 void CardTextColors_Apply(struct DuelEffectChannel *channel, int part, int star);
+/* The guardian star helper's version of a star name: `name` with one + per
+ * advantage (green) or one - per disadvantage (red) after it, when the box
+ * is the SELECT A GUARDIAN STAR box and the helper is on; `name` itself
+ * otherwise. The returned pointer is either `name` or a buffer that stays
+ * valid until the next call for the same star. */
+const unsigned char *CardTextColors_GuardianName(
+    struct DuelEffectChannel *channel, int star, const unsigned char *name);
 
 #endif
