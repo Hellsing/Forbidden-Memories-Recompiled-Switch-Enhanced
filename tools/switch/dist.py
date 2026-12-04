@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Build, package and verify the Switch homebrew into dist/.
 
-    python3 tools/switch/dist.py --version dev-local --jobs 8
+    python3 tools/switch/dist.py --jobs 8
 
-The documented flow in one command:
+A local build gets the stable label ``dev-local``; a release passes its own
+label (``--version v0.3.0-switch.1``). The documented flow in one command:
 
   tmp/switch/              build_switch.py: the ELF, the .nro, the objects,
                            the logs and the build provenance
@@ -16,6 +17,12 @@ The documented flow in one command:
 The version is resolved once and passed to the build (MEMORIES_VERSION) and
 to the packager, so the label inside the .nro cannot drift from the file
 names. test_package.py then checks the package.
+
+dist/ holds only the latest build: after a successful build this script
+removes the other ``yfm-redecomp-*-switch.*`` files and the other
+``debug/<version>/`` bundles, then writes the current one. The current
+version's files are overwritten in place; ``debug/<version>/`` is replaced
+rather than merged. --dry-run prints what would be removed.
 
 --debug keeps the ELF, the build provenance and the logs under
 dist/debug/<version>/ for local inspection. That folder is never part of the
@@ -39,6 +46,11 @@ ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT / "tools/switch"
 NAME = "yfm-redecomp"
 VERSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+DEFAULT_VERSION = "dev-local"
+# Everything dist.py or package_switch.py writes for one version.
+BUILD_FILE_RE = re.compile(
+    rf"{re.escape(NAME)}-.+-switch\.(?:nro|zip|size\.json|build-info\.json)(?:\.sha256)?"
+)
 DEBUG_FILES = (
     "memories.elf",
     "build-fingerprint.txt",
@@ -60,6 +72,48 @@ def validate_version(version):
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def stale_builds(out, version):
+    """The older build files and debug bundles a previous run left in dist/."""
+    current = f"{NAME}-{version}-switch."
+    artifacts = []
+    if out.is_dir():
+        artifacts = [
+            path for path in sorted(out.iterdir())
+            if path.is_file()
+            and BUILD_FILE_RE.fullmatch(path.name)
+            and not path.name.startswith(current)
+        ]
+    bundles = []
+    debug = out / "debug"
+    if debug.is_dir():
+        bundles = [
+            path for path in sorted(debug.iterdir())
+            if path.is_dir() and path.name != version
+        ]
+    current_debug = debug / version
+    if current_debug.is_dir():
+        bundles.append(current_debug)
+    return artifacts, bundles
+
+
+def clean_dist(out, version, dry_run=False):
+    """Leave only the current build (and no debug bundle for it) in dist/."""
+    artifacts, bundles = stale_builds(out, version)
+    if not artifacts and not bundles:
+        return
+    print("== dist cleanup ==", flush=True)
+    for path in (*artifacts, *bundles):
+        print(f"+ remove {path}")
+        if not dry_run:
+            if path.is_dir():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+    debug = out / "debug"
+    if not dry_run and debug.is_dir() and not any(debug.iterdir()):
+        debug.rmdir()
 
 
 def git(*arguments):
@@ -141,7 +195,9 @@ def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--version", required=True, help="the build label, as in v0.3.0-switch.1")
+    parser.add_argument("--version", default=DEFAULT_VERSION,
+                        help="the build label, as in v0.3.0-switch.1 "
+                             f"(default: {DEFAULT_VERSION})")
     parser.add_argument("--jobs", type=int, default=8, help="parallel compiles (default 8)")
     parser.add_argument("--build-dir", type=Path, default=ROOT / "tmp/switch")
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
@@ -188,10 +244,14 @@ def main():
             print("+ " + " ".join(test_command))
         if args.debug:
             print(f"+ debug bundle -> {out / 'debug' / version}")
+        clean_dist(out, version, dry_run=True)
         return 0
 
     if not args.no_build:
         run(build_command, env, "build")
+    # A local build keeps one stable name; drop the older versions before
+    # package_switch.py writes the current one.
+    clean_dist(out, version)
     run(package_command, env, "package")
 
     plain = out / f"{NAME}-{version}-switch.nro"

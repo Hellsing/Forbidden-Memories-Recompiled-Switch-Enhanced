@@ -116,17 +116,19 @@ there, then `git pull --ff-only` in WSL.
 
 ```sh
 git pull --ff-only
-python3 tools/switch/dist.py --version dev-local --jobs 8
+python3 tools/switch/dist.py --jobs 8
 cd dist && sha256sum -c *.sha256 && cd ..
 ```
 
 `dist.py` sets `MEMORIES_VERSION`, builds into `tmp/switch`, packages into
-`dist/`, runs the package smoke test and writes a `.build-info.json`. Add
+`dist/`, runs the package smoke test and writes a `.build-info.json`. A local
+build uses the stable label `dev-local`; the previous build's files are
+removed first, so repeated runs overwrite instead of accumulating labels. Add
 `--debug` to copy the ELF, the provenance and the logs to
-`dist/debug/dev-local/`. The first build fetches the pinned LLVM 21.1.8
-archive into `tmp/switch` and checks its SHA-256; no system LLVM is used.
-`DEVKITPRO` defaults to `/opt/devkitpro`, including from a shell that never
-sourced the profile.
+`dist/debug/dev-local/` (also replaced on each run). The first build fetches
+the pinned LLVM 21.1.8 archive into `tmp/switch` and checks its SHA-256; no
+system LLVM is used. `DEVKITPRO` defaults to `/opt/devkitpro`, including from a
+shell that never sourced the profile.
 
 The host tests are separate:
 
@@ -144,6 +146,9 @@ intermediates and OneDrive would sync all of it.
 ```sh
 DEST=/mnt/c/Users/laris/OneDrive/Dokumente/YuGiOh/dist
 mkdir -p "$DEST"
+# Replace the previous copy instead of merging into it.
+find "$DEST" -maxdepth 1 -type f -name 'yfm-redecomp-*-switch.*' -delete
+rm -rf "$DEST/debug"
 cp -a "$HOME/src/YuGiOh/dist/." "$DEST/"
 ```
 

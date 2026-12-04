@@ -41,6 +41,9 @@ jobs:
       - name: Agent tooling tests
         run: python -m unittest discover -s tools/agent/tests -v
 
+      - name: Switch tooling tests
+        run: python -m unittest discover -s tools/switch -p "test_*.py" -v
+
       - name: Python syntax
         run: python -m compileall -q tools/agent tools/switch
 

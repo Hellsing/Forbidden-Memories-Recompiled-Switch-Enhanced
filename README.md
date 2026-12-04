@@ -90,15 +90,19 @@ natively: use [WSL2](notes/wsl2.md), an Ubuntu machine, or the CI workflow.
 ```sh
 # Ubuntu: devkitPro (switch-dev, switch-sdl2, switch-mesa, switch-freetype,
 # switch-libpng, switch-zlib, switch-harfbuzz), pkg-config, python3, git.
-python3 tools/switch/dist.py --version v0.3.0-switch.1
+python3 tools/switch/dist.py --jobs 8
 ```
 
-That builds, packages and smoke-tests in one step. `dist/` gets the versioned
-`.nro`, the SD-card `.zip`, a `.sha256` beside each, and a `.build-info.json`;
-`tmp/switch/` keeps the intermediates. The build fetches the pinned LLVM 21 and
-builds the guest IR pass on the host, then links with devkitA64, libnx and the
-Switch portlibs. CI builds and packages on `ubuntu-24.04`. The toolchain,
-memory layout and packaging are in [Nintendo Switch](notes/switch.md).
+That builds, packages and smoke-tests in one step. A local build gets the
+stable label `dev-local`; a release passes its own label, for example
+`--version v0.3.0-switch.1`. `dist/` keeps only the latest build: the previous
+`yfm-redecomp-*-switch.*` files and debug bundles are replaced, not accumulated.
+It gets the versioned `.nro`, the SD-card `.zip`, a `.sha256` beside each, and
+a `.build-info.json`; `tmp/switch/` keeps the intermediates. The build fetches
+the pinned LLVM 21 and builds the guest IR pass on the host, then links with
+devkitA64, libnx and the Switch portlibs. CI builds and packages on
+`ubuntu-24.04`. The toolchain, memory layout and packaging are in
+[Nintendo Switch](notes/switch.md).
 
 ### Host tests
 

@@ -235,17 +235,22 @@ test, and resolves the version once so the label in the `.nro` cannot drift
 from the file names:
 
 ```sh
-python3 tools/switch/dist.py --version v0.3.0-switch.1 --jobs 8
+python3 tools/switch/dist.py --jobs 8
 ```
 
 It sets `MEMORIES_VERSION`, runs `build.py`, `package_switch.py` and
 `test_package.py`, then writes
 `yfm-redecomp-<version>-switch.build-info.json` beside them (commit, sizes,
-hashes). `dist.py` also writes `yfm-redecomp-<version>-switch.size.json`: the
-`.nro` segments and, from the ELF, the code size by build module, which names
-the model overlays apart from the resident game. `--debug` also copies the
-ELF, the build provenance and the logs to `dist/debug/<version>/`; that folder
-is local only and never packaged or uploaded.
+hashes). A local build defaults to the label `dev-local`; a release passes
+`--version v0.3.0-switch.1`. After a successful build, `dist.py` removes the
+other `yfm-redecomp-*-switch.*` files and the other `debug/<version>/` bundles,
+so repeated local builds do not accumulate labels; the current version's files
+are overwritten and its debug bundle is replaced. `--dry-run` prints the
+planned removals. `dist.py` also writes `yfm-redecomp-<version>-switch.size.json`:
+the `.nro` segments and, from the ELF, the code size by build module, which
+names the model overlays apart from the resident game. `--debug` also copies
+the ELF, the build provenance and the logs to `dist/debug/<version>/`; that
+folder is local only and never packaged or uploaded.
 
 The low-level steps remain available:
 
