@@ -161,7 +161,7 @@ def run(args: argparse.Namespace) -> int:
         check_remote(
             report,
             "origin",
-            "Hellsing/Yu-Gi-Oh-Forbidden-Memories-Recompiled",
+            "Hellsing/Forbidden-Memories-Recompiled-Switch-Enhanced",
         )
         check_config(report)
         build_ready, build_detail = check_platform(report)

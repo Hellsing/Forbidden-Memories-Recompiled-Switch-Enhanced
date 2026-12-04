@@ -1,16 +1,16 @@
-# Yu-Gi-Oh! Forbidden Memories Recompiled for Nintendo Switch
+# Yu-Gi-Oh! Forbidden Memories Recompiled — Switch Enhanced
 
 **Yu-Gi-Oh! Forbidden Memories** (PS1, USA) as a native homebrew for a Nintendo
 Switch with custom firmware (Atmosphère). Bring your own disc image; no game
 data is included except the text of the European translations.
 
-This is a standalone Switch port based on
+This is the standalone **Switch Enhanced** build based on
 [Yu-Gi-Oh! Forbidden Memories Recompiled](https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled),
 which rebuilt the game from C that matches the original byte for byte and
 ported it to Windows, Linux, macOS and Android. This repository ships the
 Switch homebrew and nothing else. It is not affiliated with or endorsed by the
 original authors or Konami. Problems with the Switch build belong in this
-repository's [issues](https://github.com/Hellsing/Yu-Gi-Oh-Forbidden-Memories-Recompiled/issues).
+repository's [issues](https://github.com/Hellsing/Forbidden-Memories-Recompiled-Switch-Enhanced/issues).
 
 ![Your field at 4x resolution with 3D Monsters](docs/screenshots/field.jpg)
 
@@ -31,7 +31,7 @@ repository's [issues](https://github.com/Hellsing/Yu-Gi-Oh-Forbidden-Memories-Re
 ## Install
 
 1. Download `yfm-redecomp-<version>-switch.zip` from
-   [Releases](https://github.com/Hellsing/Yu-Gi-Oh-Forbidden-Memories-Recompiled/releases/latest).
+   [Releases](https://github.com/Hellsing/Forbidden-Memories-Recompiled-Switch-Enhanced/releases/latest).
 2. Unpack it onto the SD card's root (or copy
    `yfm-redecomp-<version>-switch.nro` alone into `sdmc:/switch/`: it makes
    `sdmc:/switch/yfm-redecomp/` with `game/`, `mods/` and `user/` on its first
