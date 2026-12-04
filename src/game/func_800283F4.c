@@ -44,6 +44,7 @@
 #ifdef MEMORIES_PC
 #include "pc/cards/card_browse.h"
 #include "pc/cards/card_layout.h"
+#include "pc/cards/cards.h"
 #include "pc/cards/stars.h"
 #endif
 
@@ -87,6 +88,10 @@ void DuelEffect_UpdateCardViewerState(void)
         p[3].field_2C = 0;
         p[3].field_2E = 0xFF;
         func_80029164(3, (s16)gDuel_wViewerCardID);
+#ifdef MEMORIES_PC
+        D_800EA0E8[3].frame_origin = gDuel_bViewerOrigin;
+        gDuel_bViewerOrigin = CARD_ORIGIN_NONE;
+#endif
         obj = (DisplayObject *)func_800291E0(3, -1, -1);
         adj = gDuel_bCardViewerYOffset;
         *(s16 *)&obj->field_30.h.field_30 = -0x8C;

@@ -3,6 +3,7 @@
 
 #ifdef MEMORIES_PC
 #include "../types.h"
+#include "duel_card_layout.h"
 #include "pc/cards/cards.h"
 
 /* The origin a staged record carries after Duel_SetupCardRecord has written
@@ -22,6 +23,42 @@ static inline u8 DuelCard_OriginAfterStaging(u8 current, int same_card,
         *pending = CARD_ORIGIN_NONE;
     }
     return origin;
+}
+
+/* The card record layout keeps each side's hand in records 0-4/15-19 and its
+ * field rows in 5-14/20-29 (duel_card_layout.h, D_800907D8). A hand record at
+ * rest draws its printed identity color; a field card draws by how it arrived. */
+static inline int DuelCard_IsFieldSlot(int index)
+{
+    return index >= 0 && index % DUEL_CARD_SIDE_RECORD_COUNT >= 5;
+}
+
+/* The small 2D card (hand and flat field) uses the board color on a field
+ * record, and on a hand record only while it carries the fusion animation's
+ * origin. */
+static inline int DuelCard_SmallUsesBoardColor(int index, int origin)
+{
+    return DuelCard_IsFieldSlot(index) || origin != CARD_ORIGIN_NONE;
+}
+
+/* The large card view's color: a mod's style wins, then a summon origin
+ * (dynamic_origins on and a monster), then the card's identity color. */
+static inline int DuelCard_ViewFrameColor(int style_color, int origin,
+                                          int identity_color, int is_monster,
+                                          int dynamic)
+{
+    if (style_color >= 0) {
+        return style_color;
+    }
+    if (dynamic && is_monster) {
+        if (origin == CARD_ORIGIN_FUSION) {
+            return CARD_FRAME_PURPLE;
+        }
+        if (origin == CARD_ORIGIN_RITUAL) {
+            return CARD_FRAME_RITUAL;
+        }
+    }
+    return identity_color;
 }
 #endif
 

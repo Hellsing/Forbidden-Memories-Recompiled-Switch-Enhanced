@@ -8,6 +8,7 @@
  * that fit nowhere in the save, a name, and a share of the drops. */
 #define _POSIX_C_SOURCE 200809L
 #include "cards.h"
+#include "game/duel_card_origin.h"
 #include "art.h"
 #include "card_layout.h"
 #include "card_layout_art.h"
@@ -322,6 +323,19 @@ int Cards_FrameColorForOrigin(int id, int origin)
     if (table != CARD_FRAME_PURPLE && table != CARD_FRAME_RITUAL) return -1;
     if (frames[id] != table_frames[id] && frames[id] != FRAME_TYPE) return -1;
     return Cards_MonsterEffects(id, &effects) ? CARD_FRAME_ORANGE : CARD_FRAME_MONSTER;
+}
+int Cards_FrameColorForView(int id, int origin)
+{
+    CardLayoutStyle style;
+    int style_color = -1;
+    if (!Cards_Valid(id)) return -1;
+    /* The same style rule Cards_FrameColor applies: a style that matches the
+     * type leaves the type's color, so the origin can still win. */
+    if (CardLayout_StyleOf(id, &style) && style.color != type_frame_color(id))
+        style_color = style.color;
+    return DuelCard_ViewFrameColor(style_color, origin, Cards_FrameColor(id),
+                                   Cards_IsMonsterType(Cards_Type(id)),
+                                   Cards_DynamicOrigins());
 }
 int Cards_ExodiaPiece(int id)
 {

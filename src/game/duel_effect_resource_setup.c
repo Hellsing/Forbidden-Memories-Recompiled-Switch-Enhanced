@@ -25,6 +25,9 @@ FileTransferDescriptor *func_80029164(s32 slot, s32 value)
 
     D_800EA0E8[slot].field_30 = value;
 #ifdef MEMORIES_PC
+    /* A new card request starts with no summon origin; the callers that know
+     * one (fusion, ritual, viewer, battle) set it after this returns. */
+    D_800EA0E8[slot].frame_origin = CARD_ORIGIN_NONE;
     /* A card past the disc's has its base's artwork (Cards_BaseId). */
     object = File_TryRequestAsyncTransfer(
         0, 0, (Cards_BaseId(value) - 1) * 7 + CARD_COUNT, 7, func_800289BC, 0, 0);
@@ -196,9 +199,13 @@ shared_tail:
     );
 #ifdef MEMORIES_PC
     /* A mod's frame color (Cards_FrameColor) is the frame's palette row;
-     * the layout stays the type's. */
-    if (Cards_FrameColor(card_id) >= 0) {
-        setup = 0x100 + Cards_FrameColor(card_id);
+     * the layout stays the type's. A known summon origin (fusion/ritual)
+     * colors the large card view too. */
+    {
+        int color = Cards_FrameColorForView(card_id, entry->frame_origin);
+        if (color >= 0) {
+            setup = 0x100 + color;
+        }
     }
 #endif
     DisplayObject_ConfigureSpriteAtPosition(object, 2, 4, 1, 0, variant, 0x1C, setup + 8);

@@ -35,9 +35,9 @@ typedef struct DuelEffectResourceRecord {
      * &D_800EA0E8[index]. The four halfwords are read as two pairs, each
      * summed and clamped before being encoded as decimal digits; what the
      * pairs are is not recorded here, because a sum and a clamp are not
-     * evidence of a name. 0x3D through 0x3F stay unnamed: that function's
-     * listing does not read them off the record, and no source under src/
-     * names them through this type. */
+     * evidence of a name. 0x3D through 0x3F stay unnamed by that listing:
+     * it does not read them off the record. The port names 0x3D as
+     * frame_origin below; the other two stay padding. */
     s16 field_32;
     s16 field_34;
     s16 field_36;
@@ -45,7 +45,15 @@ typedef struct DuelEffectResourceRecord {
     u8 field_3A;
     u8 field_3B;
     u8 field_3C;
+#ifdef MEMORIES_PC
+    /* Where the card in this record came from (cards.h CARD_ORIGIN_*), for
+     * the large card view's dynamic color. The disc leaves 0x3D-0x3F unused;
+     * func_80029164 resets this on every new card request. */
+    u8 frame_origin;
+    u8 pad_3D[2];
+#else
     u8 pad_3D[3];
+#endif
 } DuelEffectResourceRecord;
 
 typedef char DuelEffectResourceRecord_size_must_be_0x40[
@@ -67,6 +75,11 @@ typedef char DuelEffectResourceRecord_field_3A_offset_must_be_0x3A[
 typedef char DuelEffectResourceRecord_field_3C_offset_must_be_0x3C[
     DUEL_EFFECT_RESOURCE_RECORD_OFFSET(field_3C) == 0x3C ? 1 : -1
 ];
+#ifdef MEMORIES_PC
+typedef char DuelEffectResourceRecord_frame_origin_offset_must_be_0x3D[
+    DUEL_EFFECT_RESOURCE_RECORD_OFFSET(frame_origin) == 0x3D ? 1 : -1
+];
+#endif
 
 /* The array itself. Seven sources declared it identically and all seven
  * already include this header, which exists to describe one of its entries,

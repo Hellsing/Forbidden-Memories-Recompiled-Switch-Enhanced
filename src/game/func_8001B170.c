@@ -15,6 +15,9 @@
 #include "display_object_core.h"
 #include "duel_apply_card_object_flags.h"
 #include "duel_card.h"
+#ifdef MEMORIES_PC
+#include "duel_card_origin.h"
+#endif
 #include "duel_card_staging.h"
 #include "duel_card_record_lifecycle.h"
 #include "duel_side_state.h"
@@ -172,6 +175,13 @@ state_four:
             scratch = (DuelCardRecord *)SCRATCHPAD_ADDR(0x1F800000);
             *scratch = D_801A7AD8[object->field_6A];
             func_80024D34(D_8009B19C, object->field_6B);
+#ifdef MEMORIES_PC
+            /* The animation has taken the color; a source record that is not
+               the destination must not keep the summon origin, or a later
+               card of the same id could stage there and inherit purple. */
+            if (object->field_6A != D_8009B19C)
+                D_801A7AD8[object->field_6A].frame_origin = CARD_ORIGIN_NONE;
+#endif
             card = &D_801A7AD8[D_8009B19C];
             flags = card->flags | (scratch->flags & 0x7E00);
             card->flags = flags & ~0x400;

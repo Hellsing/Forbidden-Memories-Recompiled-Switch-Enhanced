@@ -15,6 +15,7 @@
 #include "duel_draw_card_output_position.h"
 #ifdef MEMORIES_PC
 #include "../psyq/libgs.h"
+#include "duel_card_origin.h"
 #include "pc/cards/cards.h"
 #include "pc/cards/card_layout.h"
 #include "pc/cards/card_layout_art.h"
@@ -342,9 +343,18 @@ void func_80016784(DisplayObject *object, s32 arg1, s32 arg2, s32 arg3) {
                     }
 #ifdef MEMORIES_PC
                     /* A mod's frame color (Cards_FrameColor): the face's
-                     * palette row, after the type's kind word or stats. */
-                    if (Cards_FrameColor(card->card_id) >= 0) {
-                        k->cxcy.h.cy = 0xF1 + Cards_FrameColor(card->card_id);
+                     * palette row, after the type's kind word or stats. A
+                     * field card, or the fusion animation's hand record,
+                     * follows the summon origin; a hand card at rest keeps
+                     * its printed identity color. */
+                    {
+                        int color = DuelCard_SmallUsesBoardColor(
+                                        object->field_6A, card->frame_origin)
+                            ? Cards_FrameColorForOrigin(card->card_id,
+                                                        card->frame_origin)
+                            : -1;
+                        if (color < 0) color = Cards_FrameColor(card->card_id);
+                        if (color >= 0) k->cxcy.h.cy = 0xF1 + color;
                     }
 #endif
                     z->tpage = 0xE;

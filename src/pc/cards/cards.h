@@ -145,6 +145,10 @@ int Cards_FrameColor(int id);
  * (duel_card.h), so a screen rebuilding the card keeps it. */
 enum { CARD_ORIGIN_NONE, CARD_ORIGIN_FUSION, CARD_ORIGIN_RITUAL };
 int Cards_FrameColorForOrigin(int id, int origin);
+/* The frame color for a card view that knows where the card came from: a
+ * mod's style wins, then a fusion/ritual origin with dynamic_origins on, then
+ * the card's printed identity color. */
+int Cards_FrameColorForView(int id, int origin);
 /* Whether the mod whose "card_frames" was read last turned
  * "dynamic_origins" on. */
 int Cards_DynamicOrigins(void);

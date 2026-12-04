@@ -15,3 +15,4 @@ dated, and states the context, the decision, and what it costs.
 | [0007](0007-fusion-borders-are-printed.md) | Fusion borders follow the printed card | Accepted |
 | [0008](0008-switch-only-repository.md) | The repository is Switch-only | Accepted |
 | [0009](0009-nro-size-profile.md) | The `.nro` size is measured, not guessed | Accepted |
+| [0010](0010-summon-colors-reach-card-views.md) | Summon colors reach the card views | Accepted |

@@ -16,6 +16,7 @@
 #include "duel_card_display_state.h"
 #include "duel_card_staging.h"
 #include "duel_effect_request.h"
+#include "duel_effect_resource_record.h"
 #include "duel_side_state.h"
 #include "display_object_work_slots.h"
 #include "display_object_helpers.h"
@@ -63,6 +64,10 @@ void DuelEffect_StartRitual(void)
             request->field_1A = 1;
             SD_SEPlayFull(2);
             func_80029164(1, D_8009B1A0);
+#ifdef MEMORIES_PC
+            /* The ritual animation's large card is the summoned monster. */
+            D_800EA0E8[1].frame_origin = CARD_ORIGIN_RITUAL;
+#endif
         }
     } else if (!(
         (D_8009B0F4_abs & FILE_TRANSFER_REQUEST_BLOCKED_MASK) |

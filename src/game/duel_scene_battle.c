@@ -135,6 +135,9 @@ void DuelScene_UpdateBattle(void)
     DuelSelectionRecord *cur;
     u8 *pw;
     DuelEffectResourceRecord *effects;
+#ifdef MEMORIES_PC
+    u8 origin;
+#endif
 
 #ifdef MEMORIES_PC
     /* An attack trap's card_effects can remove a participant during the
@@ -191,6 +194,11 @@ void DuelScene_UpdateBattle(void)
         o->field_6C = one;
         o->update = cb;
         func_80029164(0, S(pw + D_800E9EF0[0]->field_6A * 0x1C + big, 0x36C0));
+#ifdef MEMORIES_PC
+        /* The attacker's large preview keeps a fusion/ritual color. */
+        D_800EA0E8[0].frame_origin =
+            D_801A7AD8[D_800E9EF0[0]->field_6A].frame_origin;
+#endif
         o = slots[1];
         D_8009B22A = 0;
         D_8009B1B8 = 0;
@@ -241,11 +249,20 @@ void DuelScene_UpdateBattle(void)
                         s32 big1 = 0x48000;
 
                         id = S(pw1 + D_800E9EF0[1]->field_6A * 0x1C + big1, 0x36C0);
+#ifdef MEMORIES_PC
+                        origin = D_801A7AD8[D_800E9EF0[1]->field_6A].frame_origin;
+#endif
                         goto request;
                     }
                 } else {
+#ifdef MEMORIES_PC
+                    origin = D_801A7AD8[D_8009B1B8].frame_origin;
+#endif
                 request:
                     func_80029164(1, id);
+#ifdef MEMORIES_PC
+                    D_800EA0E8[1].frame_origin = origin;
+#endif
                     return;
                 }
             } else {
@@ -307,6 +324,10 @@ void DuelScene_UpdateBattle(void)
                     effects[1].field_3C |= 0x40;
                 }
             } else if (D_8009B22A != 0) {
+#ifdef MEMORIES_PC
+                /* A trap with no defender request: no summon color. */
+                D_800EA0E8[1].frame_origin = CARD_ORIGIN_NONE;
+#endif
                 o = (DisplayObject *)func_800291E0(1, -1, -1);
             }
             if (o != 0) {

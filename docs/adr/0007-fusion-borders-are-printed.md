@@ -1,6 +1,6 @@
 # 0007 — Fusion borders follow the printed card, not the fusion table
 
-- **Status:** Accepted
+- **Status:** Amended by [0010](0010-summon-colors-reach-card-views.md)
 - **Date:** 2026-12-03
 - **Deciders:** project maintainer
 - **Related:** [0006](0006-card-frames.md), `mods/card-borders`,
@@ -76,9 +76,10 @@ Costs:
   CSV and the catalog disagree.
 - Two video-game-only cards carry `frame_type = none`. They stay on their
   type colour unless the board colours them by a summon.
-- The card viewer of a freshly fusion-summoned monster still shows the card's
-  table colour rather than purple; only the board carries the summon origin
-  (unchanged from 0006, out of scope here).
+- The card viewer of a freshly fusion-summoned monster still showed the card's
+  table colour rather than purple; only the board carried the summon origin
+  (unchanged from 0006, out of scope here). [0010](0010-summon-colors-reach-card-views.md)
+  resolves this.
 - On the board the summon still wins over identity: a printed Fusion Monster
   played from the hand is gold, because `dynamic_origins` is defined as "by
   how it arrived". Fusion Summon it and it is purple. Changing that would
@@ -97,3 +98,11 @@ Costs:
   reported as wrong.
 - **Propagate the summon origin into the card viewer.** Deferred: it touches
   matching C in more call sites and needs its own verification.
+
+## Amendment
+
+[0010](0010-summon-colors-reach-card-views.md) adopts the deferred propagation:
+the summon origin now reaches the large card view, the small 2D card and the
+Triangle viewer, still under `#ifdef MEMORIES_PC`. The printed-card rule stays
+for the hand and the non-duel views; the board's `dynamic_origins` rule is
+unchanged.

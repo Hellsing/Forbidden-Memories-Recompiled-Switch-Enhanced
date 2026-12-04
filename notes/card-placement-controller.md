@@ -63,9 +63,28 @@ none, then the pending origin is applied and consumed (`duel_card_origin.h`).
 `func_80024D34` then builds the field object from that record, so a landed
 fusion keeps its dynamic color while a hand play stays in its type color.
 Applying the origin before the staging -- as `func_8001B170` used to -- is the
-bug: it clears the byte it was just given. The short-lived fusion origin that
-`func_80017F04` reads for the animation is removed from a non-destination hand
-record again, so a later card of the same id cannot inherit it. Do not
+bug: it clears the byte it was just given.
+
+The origin then reaches every card view:
+
+- `func_80015EF4`'s 3D field card reads it through `func_80024D34`'s
+  `icon_variant`.
+- The small 2D card (`func_80016784`) uses
+  `DuelCard_SmallUsesBoardColor`/`Cards_FrameColorForOrigin`: a field record,
+  or the fusion animation's hand record while it carries the origin, follows
+  the board; a hand card at rest keeps its printed identity color.
+- The large card (`func_800291E0`) reads `DuelEffectResourceRecord.frame_origin`
+  through `Cards_FrameColorForView`: a mod's style wins, then the summon
+  origin, then the printed identity. `func_80029164` resets the byte on every
+  request; the fusion, ritual, viewer and battle call sites set it afterwards.
+- The Triangle viewer publishes the field record's origin through
+  `gDuel_bViewerOrigin`; `DuelEffect_UpdateCardViewerState` copies it into slot
+  3 and clears the global.
+
+The short-lived fusion origin that `func_80017F04` reads for the animation is
+removed from a non-destination source record only at the end of the
+presentation (`func_8001B170`, after `func_80024D34`), so the animation is
+drawn in color and a later card of the same id cannot inherit it. Do not
 blanket-clear `frame_origin` in the presentation: that discards the color a
 fusion just earned. Everything here sits inside `#ifdef MEMORIES_PC` and does
 not affect the matched bytes.

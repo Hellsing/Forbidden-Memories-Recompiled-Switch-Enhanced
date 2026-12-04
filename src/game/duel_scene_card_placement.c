@@ -306,6 +306,14 @@ void DuelScene_UpdateCardPlacement(void)
                     return;
 request_combination:
                     func_80029164(0, D_8009B150 & CARD_ID_FIELD_MASK);
+#ifdef MEMORIES_PC
+                    /* The detail card built later in this placement shows
+                       the fusion's color; an equip combination is not a
+                       summon. */
+                    D_800EA0E8[0].frame_origin =
+                        ((s16)D_8009B150 & 0x8000) ? CARD_ORIGIN_FUSION
+                                                   : CARD_ORIGIN_NONE;
+#endif
                 }
                 return;
             }
@@ -544,16 +552,6 @@ request_combination:
                     slots[1] = 0;
                     slots[0] = 0;
                     object = (DisplayObject *)func_80017F04(card, 64, 82);
-#ifdef MEMORIES_PC
-                    /* The animation object took the color above (a hand
-                       record that is not the destination was given the
-                       fusion's origin only for this). Do not leave it on the
-                       hand record: a later card of the same id would stage
-                       there with previous_id == v and inherit purple. The
-                       destination record keeps its own origin. */
-                    if (object->field_6A != D_8009B19C)
-                        card->frame_origin = CARD_ORIGIN_NONE;
-#endif
                     D_800E9EF0[0] = object;
                     object->field_20.word = 0;
                     D_8009B210 = 3;

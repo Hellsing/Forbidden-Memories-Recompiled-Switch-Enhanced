@@ -37,6 +37,14 @@ extern u16 gDuel_wViewerCardID PSX_SECTION(".data");
 extern u16 gDuel_wViewerCardID;
 #endif
 
+#ifdef MEMORIES_PC
+/* The summon origin of the field card a Triangle viewer request is opening.
+ * Duel_GetCardViewerRequestId publishes it; DuelEffect_UpdateCardViewerState
+ * copies it into the large card's resource record and clears it, so a
+ * non-duel viewer cannot inherit a duel's color. */
+extern u8 gDuel_bViewerOrigin;
+#endif
+
 /* The vertical offset the viewer draws at, set by the same screens that
  * publish the id above: build_deck_pane_input.c and the main menu's
  * MainMenu_UpdateTradeScreen (src/overlays/main_menu/trade_update.c) both

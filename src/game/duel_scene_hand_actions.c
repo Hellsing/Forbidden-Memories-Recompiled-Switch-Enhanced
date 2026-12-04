@@ -1,4 +1,5 @@
 #ifdef MEMORIES_PC
+#include "pc/cards/cards.h"
 #include "pc/cards/monster_effects_duel.h"
 #endif
 /*
@@ -342,6 +343,11 @@ void DuelScene_UpdateHandActions(void)
             gDuel_bCardViewerYOffset = 0x14;
             gDuel_bEffectState = 2;
             gDuel_wViewerCardID = card_id;
+#ifdef MEMORIES_PC
+            /* A hand card's large view keeps its printed color; only a field
+               card's Triangle request publishes a summon origin. */
+            gDuel_bViewerOrigin = CARD_ORIGIN_NONE;
+#endif
             return;
         }
         if (gInput_wPad1Repeat & 0xA000) {

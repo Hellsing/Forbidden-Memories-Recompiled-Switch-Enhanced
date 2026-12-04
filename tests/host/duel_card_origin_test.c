@@ -48,5 +48,45 @@ int main(void)
     assert(DuelCard_OriginAfterStaging(CARD_ORIGIN_FUSION, 1, &pending) ==
            CARD_ORIGIN_FUSION);
 
+    /* Records 0-4 and 15-19 are the two hands; 5-14 and 20-29 are the
+     * field rows. Only a field card, or a hand record already carrying a
+     * summon origin (the fusion animation), draws with the board's rule. */
+    assert(DuelCard_IsFieldSlot(0) == 0);
+    assert(DuelCard_IsFieldSlot(4) == 0);
+    assert(DuelCard_IsFieldSlot(15) == 0);
+    assert(DuelCard_IsFieldSlot(19) == 0);
+    assert(DuelCard_IsFieldSlot(5) == 1);
+    assert(DuelCard_IsFieldSlot(14) == 1);
+    assert(DuelCard_IsFieldSlot(20) == 1);
+    assert(DuelCard_IsFieldSlot(29) == 1);
+
+    assert(DuelCard_SmallUsesBoardColor(0, CARD_ORIGIN_NONE) == 0);
+    assert(DuelCard_SmallUsesBoardColor(19, CARD_ORIGIN_NONE) == 0);
+    assert(DuelCard_SmallUsesBoardColor(5, CARD_ORIGIN_NONE) == 1);
+    assert(DuelCard_SmallUsesBoardColor(0, CARD_ORIGIN_FUSION) == 1);
+    assert(DuelCard_SmallUsesBoardColor(19, CARD_ORIGIN_RITUAL) == 1);
+
+    /* The large card view: a mod's style wins, then the summon origin, then
+     * the card's printed/identity color. A non-monster keeps its kind's
+     * color, and dynamic_origins off disables the origin colors. */
+    assert(DuelCard_ViewFrameColor(
+               CARD_FRAME_ORANGE, CARD_ORIGIN_FUSION, CARD_FRAME_MONSTER, 1,
+               1) == CARD_FRAME_ORANGE);
+    assert(DuelCard_ViewFrameColor(
+               -1, CARD_ORIGIN_FUSION, CARD_FRAME_MONSTER, 1, 1) ==
+           CARD_FRAME_PURPLE);
+    assert(DuelCard_ViewFrameColor(
+               -1, CARD_ORIGIN_RITUAL, CARD_FRAME_MONSTER, 1, 1) ==
+           CARD_FRAME_RITUAL);
+    assert(DuelCard_ViewFrameColor(
+               -1, CARD_ORIGIN_FUSION, CARD_FRAME_MONSTER, 1, 0) ==
+           CARD_FRAME_MONSTER);
+    assert(DuelCard_ViewFrameColor(
+               -1, CARD_ORIGIN_FUSION, CARD_FRAME_MAGIC, 0, 1) ==
+           CARD_FRAME_MAGIC);
+    assert(DuelCard_ViewFrameColor(
+               -1, CARD_ORIGIN_NONE, CARD_FRAME_PURPLE, 1, 1) ==
+           CARD_FRAME_PURPLE);
+
     return 0;
 }

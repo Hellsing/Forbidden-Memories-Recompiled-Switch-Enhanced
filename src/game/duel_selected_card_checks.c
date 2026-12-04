@@ -7,10 +7,18 @@
 #include "duel_card.h"
 #include "duel_card_layout.h"
 #include "duel_card_can_act_this_turn.h"
+#ifdef MEMORIES_PC
+#include "duel_card_viewer.h"
+#include "pc/cards/cards.h"
+#endif
 
 /* The two per-card checks DuelScene_UpdateFieldActions makes on the grid card
    under the cursor: whether it can still act this turn, and whether Triangle
    opens the card viewer for it. */
+
+#ifdef MEMORIES_PC
+u8 gDuel_bViewerOrigin = CARD_ORIGIN_NONE;
+#endif
 
 int DuelCard_CanActThisTurn(DuelCardRecord *object)
 {
@@ -38,6 +46,11 @@ s32 Duel_GetCardViewerRequestId(DuelCardRecord *card)
         valid = (u32)mask < 1;
     }
 
+#ifdef MEMORIES_PC
+    if ((gInput_wPad1Pressed[0] & PAD_BUTTON_TRIANGLE) &&
+        (card->flags & DUEL_CARD_FLAG_OCCUPIED) && valid)
+        gDuel_bViewerOrigin = card->frame_origin;
+#endif
     if ((gInput_wPad1Pressed[0] & PAD_BUTTON_TRIANGLE) &&
         (card->flags & DUEL_CARD_FLAG_OCCUPIED) && valid)
         return card->card_id;
