@@ -168,10 +168,13 @@ state_four:
             }
             D_8009B174 |= 0x40;
 #ifdef MEMORIES_PC
-            /* Played from the hand: not a fusion or ritual summon, whatever
-               the target slot held before (a fusion monster returned to the
-               hand and played again is a normal summon now). */
-            D_801A7AD8[D_8009B19C].frame_origin = CARD_ORIGIN_NONE;
+            /* The placement scene's answer: a fusion it completed (so the
+               landed card keeps its color), else none -- a monster played
+               from the hand is a normal summon whatever the target slot
+               held before (a fusion monster returned to the hand and played
+               again is a normal summon now). */
+            D_801A7AD8[D_8009B19C].frame_origin = gDuel_bPlacementOrigin;
+            gDuel_bPlacementOrigin = CARD_ORIGIN_NONE;
 #endif
             scratch = (DuelCardRecord *)SCRATCHPAD_ADDR(0x1F800000);
             *scratch = D_801A7AD8[object->field_6A];

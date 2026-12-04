@@ -52,6 +52,17 @@ instruction-scheduling inputs, not attempts to introduce volatile state or
 hardware-register bindings. No generated assembly or compiler checkout is
 modified.
 
+## Port-only: the summon origin
+
+On the port, a completed fusion sets `gDuel_bPlacementOrigin`
+(`CARD_ORIGIN_FUSION`) and the record's own `frame_origin`; initialization
+clears the global on every placement. `func_8001B170` applies the global to
+`D_801A7AD8[D_8009B19C]` before `func_80024D34` builds the field object, then
+clears it, so a landed fusion keeps its dynamic color while a hand play stays
+in its type color. Do not blanket-clear `frame_origin` in the presentation:
+that discards the color a fusion just earned. Everything here sits inside
+`#ifdef MEMORIES_PC` and does not affect the matched bytes.
+
 ## Behavioral evidence
 
 The local instruction differential exercises 16,929 cases and 24,378 callbacks,

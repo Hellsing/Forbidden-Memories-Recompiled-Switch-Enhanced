@@ -119,6 +119,10 @@ extern s16 D_8009B154;
 #ifdef MEMORIES_PC
 /* DEF's part of it past ATK's (duel_scene_card_placement.c). */
 extern s16 gDuel_wEquipDefenseExtra;
+/* How the card the placement scene resolved arrived (cards.h CARD_ORIGIN_*),
+ * for the presentation that follows (func_8001B170): a fusion it completed,
+ * else none. Port-only. */
+extern u8 gDuel_bPlacementOrigin;
 #endif
 
 extern DuelSideState D_800E9FF0[DUEL_SIDE_COUNT];

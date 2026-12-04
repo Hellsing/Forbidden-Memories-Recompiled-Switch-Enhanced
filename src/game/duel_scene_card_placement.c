@@ -40,6 +40,10 @@
 /* What DEF got beyond ATK from this summon's equips, which Reverse Trap
    takes back with D_8009B154 (func_8001B170.c). */
 s16 gDuel_wEquipDefenseExtra = 0;
+/* How the card the placement scene resolved arrived (cards.h CARD_ORIGIN_*),
+   for the presentation that follows (func_8001B170): a fusion it completed,
+   else none. Port-only. */
+u8 gDuel_bPlacementOrigin = CARD_ORIGIN_NONE;
 /* The equip being applied: its ATK and DEF bonus, the larger (or, both
    below zero, the smaller) the climb counts to, and the monster's DEF
    modifier before it. */
@@ -107,6 +111,7 @@ void DuelScene_UpdateCardPlacement(void)
         D_8009B154 = 0;
 #ifdef MEMORIES_PC
         gDuel_wEquipDefenseExtra = 0;
+        gDuel_bPlacementOrigin = CARD_ORIGIN_NONE;
 #endif
         n = 5;
         y = 82;
@@ -380,6 +385,10 @@ request_combination:
                             /* The slot holds the fusion's result now: its
                                field object is built below and keeps this. */
                             card->frame_origin = CARD_ORIGIN_FUSION;
+                            /* func_8001B170 re-stages this record for the
+                               field and would read it as a plain hand play:
+                               this is its answer (cards.h). */
+                            gDuel_bPlacementOrigin = CARD_ORIGIN_FUSION;
 #endif
                         }
                         value = Duel_CalcCardStats(card);
