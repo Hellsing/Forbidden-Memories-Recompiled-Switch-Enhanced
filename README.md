@@ -81,20 +81,20 @@ published only after a console pass. See [Nintendo Switch](notes/switch.md),
 ## Build
 
 Linux and macOS Apple Silicon are supported. Windows cannot build the `.nro`
-natively: use WSL2, an Ubuntu machine, or the CI workflow.
+natively: use [WSL2](notes/wsl2.md), an Ubuntu machine, or the CI workflow.
 
 ```sh
 # Ubuntu: devkitPro (switch-dev, switch-sdl2, switch-mesa, switch-freetype,
 # switch-libpng, switch-zlib, switch-harfbuzz), pkg-config, python3, git.
-MEMORIES_VERSION=v0.3.0-switch.1 python3 tools/switch/build.py
-python3 tools/switch/package_switch.py --version v0.3.0-switch.1
-python3 tools/switch/test_package.py --version v0.3.0-switch.1
+python3 tools/switch/dist.py --version v0.3.0-switch.1
 ```
 
-The build fetches the pinned LLVM 21 and builds the guest IR pass on the host,
-then links with devkitA64, libnx and the Switch portlibs. CI builds and
-packages on `ubuntu-24.04`. The toolchain, memory layout and packaging are in
-[Nintendo Switch](notes/switch.md).
+That builds, packages and smoke-tests in one step. `dist/` gets the versioned
+`.nro`, the SD-card `.zip`, a `.sha256` beside each, and a `.build-info.json`;
+`tmp/switch/` keeps the intermediates. The build fetches the pinned LLVM 21 and
+builds the guest IR pass on the host, then links with devkitA64, libnx and the
+Switch portlibs. CI builds and packages on `ubuntu-24.04`. The toolchain,
+memory layout and packaging are in [Nintendo Switch](notes/switch.md).
 
 ### Host tests
 

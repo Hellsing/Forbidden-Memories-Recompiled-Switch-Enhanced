@@ -115,25 +115,62 @@ there, then `git pull --ff-only` in WSL.
 ## Build and verify
 
 ```sh
-python3 tools/switch/build.py --jobs 8
-python3 tools/switch/package_switch.py --version dev-local
-python3 tools/switch/test_package.py --version dev-local
+git pull --ff-only
+python3 tools/switch/dist.py --version dev-local --jobs 8
+cd dist && sha256sum -c *.sha256 && cd ..
+```
 
+`dist.py` sets `MEMORIES_VERSION`, builds into `tmp/switch`, packages into
+`dist/`, runs the package smoke test and writes a `.build-info.json`. Add
+`--debug` to copy the ELF, the provenance and the logs to
+`dist/debug/dev-local/`. The first build fetches the pinned LLVM 21.1.8
+archive into `tmp/switch` and checks its SHA-256; no system LLVM is used.
+`DEVKITPRO` defaults to `/opt/devkitpro`, including from a shell that never
+sourced the profile.
+
+The host tests are separate:
+
+```sh
 cmake -S . -B tmp/switch/cmake-test -DBUILD_TESTING=ON
 cmake --build tmp/switch/cmake-test -j 8
 ctest --test-dir tmp/switch/cmake-test --output-on-failure
 ```
 
-The first build fetches the pinned LLVM 21.1.8 archive into `tmp/switch` and
-checks its SHA-256; no system LLVM is used. A successful run ends with
-`Link succeeded: .../tmp/switch/memories.nro`. A failed one leaves per-object
-logs under `tmp/switch/logs`.
+## Collect the artifacts on Windows
+
+Build on ext4 and copy only `dist/`. `tmp/switch/` holds about 5 GB of
+intermediates and OneDrive would sync all of it.
+
+```sh
+DEST=/mnt/c/Users/laris/OneDrive/Dokumente/YuGiOh/dist
+mkdir -p "$DEST"
+cp -a "$HOME/src/YuGiOh/dist/." "$DEST/"
+```
+
+The same folder is visible in Explorer at
+`\\wsl.localhost\Ubuntu-24.04\home\laris\src\YuGiOh\dist`.
+
+Verify the copy on Windows before using it:
+
+```powershell
+Get-ChildItem dist\*.sha256 | ForEach-Object {
+  $expected = (Get-Content $_ -TotalCount 1).Split()[0]
+  $file = Join-Path $_.DirectoryName ($_.Name -replace '\.sha256$','')
+  $actual = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+  if ($actual -ne $expected) { throw "hash mismatch: $file" }
+}
+"all sidecars match"
+```
+
+`dist/` is gitignored. OneDrive uploads each build; pause it or copy to a
+local folder if that matters. Unzip the ZIP on the SD card's root, or copy the
+`.nro` to `sdmc:/switch/`.
 
 ## Verified on this Windows host (2026-12-04)
 
 | Item | Value |
 | --- | --- |
-| Commit | `10a9815bd` |
+| Provenance | `dist/*.build-info.json` (commit, sizes, hashes) |
 | Distro | Ubuntu 24.04.5 LTS, WSL2 |
 | LLVM | 21.1.8 (pinned archive) |
 | devkitA64 GCC | 16.1.0 |
@@ -142,7 +179,7 @@ logs under `tmp/switch/logs`.
 | Switch build | PASS, no disc |
 | Package smoke test | PASS (13 checks) |
 | Host tests | 8/8 passed |
-| `.nro` SHA-256 | `ae28e7ef960a695292f705a556d5a24e699a5a6de6928a090eba4870e643f167` |
+| Artifact hashes | beside each file in `dist/*.sha256` |
 | Console run | NOT PERFORMED |
 
 The WSL2 build is a local Linux build with the same pinned toolchain as CI. It

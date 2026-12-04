@@ -210,22 +210,41 @@ OS only). At start (`src/pc/platform/switch.c`):
 
 ### Packaging and releases
 
+`tmp/switch/` keeps the build's intermediates (objects, IR, logs). `dist/`
+holds only what ships. One command runs the build, the package and the smoke
+test, and resolves the version once so the label in the `.nro` cannot drift
+from the file names:
+
+```sh
+python3 tools/switch/dist.py --version v0.3.0-switch.1 --jobs 8
+```
+
+It sets `MEMORIES_VERSION`, runs `build.py`, `package_switch.py` and
+`test_package.py`, then writes
+`yfm-redecomp-<version>-switch.build-info.json` beside them (commit, sizes,
+hashes). `--debug` also copies the ELF, the build provenance and the logs to
+`dist/debug/<version>/`; that folder is local only and never packaged or
+uploaded.
+
+The low-level steps remain available:
+
 ```sh
 MEMORIES_VERSION=v0.3.0-switch.1 python3 tools/switch/build.py
 python3 tools/switch/package_switch.py --version v0.3.0-switch.1
 python3 tools/switch/test_package.py --version v0.3.0-switch.1
 ```
 
-writes to `dist/`:
+`dist/` gets:
 
 - `yfm-redecomp-<version>-switch.nro`: the program alone;
 - `yfm-redecomp-<version>-switch.zip`: unpacked onto the SD card's root,
   `switch/yfm-redecomp.nro` and `switch/yfm-redecomp/` with a README, the
   license, `languages/`, `game/` and the shipped data mods;
-- a `.sha256` beside each.
+- a `.sha256` beside each, and the `.build-info.json` manifest.
 
 `test_package.py` checks the `.nro` header, the ZIP's structure, the language
 packs, the hashes, and that no disc image, save, state or log was packaged.
+`dist/` is ignored by git; it is never committed.
 
 `.github/workflows/switch-release.yml` does the same on an `ubuntu-24.04`
 runner, installing devkitPro there, on every push to `master` and every pull
