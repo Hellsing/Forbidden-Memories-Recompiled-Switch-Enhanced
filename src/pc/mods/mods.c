@@ -5835,14 +5835,15 @@ int Mods_ReplayPicturesDiffer(char *out, size_t size)
 
 /* Whether this mod changes nothing a replay's frames show, so that a replay made without it plays the same: no
  * code, no data, no roster, nothing but metadata and `audio` (the replaced sound is mixed over the game's own,
- * which keeps running underneath: replace.h). Not `textures` and not `assets`: a texture pack is applied where
- * the picture is made, and the game reads pictures back into its own memory (StoreImage: the duel's card
- * readback, the model textures' tint, the ritual effect). The repo's x64-gate-textures duel replay, played with
- * and without the pack, has 3114 of 4580 frame hashes apart and, at 3 of 94 RAM checkpoints (VBlanks 5059 to 5179),
- * 15 bytes of guest RAM apart at 0x801E006C (the same replay twice differs only in 6 bytes at the first
- * checkpoint): a replay made with a pack is not the same play without it. `assets` go through the same code
- * (TexturePack_LoadAssets). An unknown key counts too: a needless "different mods" costs less than a silent
- * divergence. */
+ * which keeps running underneath: replace.h). Not `textures` and not `assets`, which `allowed` leaves out: they
+ * count by their frames. A texture pack's colours are what the software GPU draws into VRAM (soft_gpu.c samples
+ * the pack's shadow for a replaced texel), and VRAM is hashed whole: the repo's x64-gate-textures duel replay,
+ * played with and without the pack, has 3114 of 4580 frame hashes apart. A StoreImage of a drawn area would carry
+ * those colours on into guest RAM; that replay shows none, its RAM the same with and without the pack at every
+ * checkpoint (player_replay_test.py, textures_do_not_reach_guest_ram; the 15 bytes once found apart at
+ * 0x801E006C are attributed to host stack bytes in the sound driver's request words, sound.h SD_COMMAND_CLEAR).
+ * Whether a pack should then be look-only is open. `assets` go through the same code (TexturePack_LoadAssets).
+ * An unknown key counts too: a needless "different mods" costs less than a silent divergence. */
 int Mods_LookOnly(int index)
 {
     static const char *const allowed[] = {"id", "name", "version", "author", "description", "api", "min_api", "restart",

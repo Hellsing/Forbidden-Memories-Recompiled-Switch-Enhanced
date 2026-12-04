@@ -1193,34 +1193,47 @@ def look_only_mods_are_not_compared(work: Path, fixtures: Path) -> None:
           f"{' and '.join(counted)} count")
 
 
-def textures_reach_guest_ram(work: Path) -> None:
-    """Why a texture pack is not look-only (Mods_LookOnly): the repo's x64-data-mods recording, a duel under the
-    recolored sheets, played with the pack and without it, has not only other frame hashes but other guest RAM
-    where the game reads a picture back (StoreImage: the duel's card readback). One state is taken in each play at
-    the same frame, inside the stretch where they part (VBlanks 5059 to 5179, 15 bytes at 0x801E006C), and
-    the RAMs are compared: the pack on and off differ, the pack on twice does not. Needs the disc's files at game/DATA (the pack is made from them)."""
+def textures_do_not_reach_guest_ram(work: Path) -> None:
+    """A texture pack changes the frames, not the guest's RAM: the repo's x64-data-mods recording, a duel under the
+    recolored sheets, is played with the pack, without it and with it again, each taking a state every 60 VBlanks
+    (MEMORIES_RECORD_STATES), and the guest RAM is compared at every checkpoint the three share. The frame hashes
+    show the pack was on (on and off apart, on and on again the same). The 15 bytes at 0x801E006C this case once
+    found apart (at 3 of 94 checkpoints, VBlanks 5059 to 5179) are attributed to the sound driver's copy of the last
+    request's words that its builder never writes (0x801E005C.., sound.h, SD_COMMAND_CLEAR), which held what host
+    code had left on the game stack; they were not a read-back picture. Needs the disc's files at game/DATA (the
+    pack is made from them)."""
     if not (ROOT / "game/DATA").is_dir():
         print("player_replay_test: textures and guest RAM: skipped (no game/DATA)")
         return
     source = ROOT / "tests/pc/replays/x64-data-mods"
-    recorded = replay.parse(source / "recording.txt")
-    frame = next(frame for (index, frame), _ in sorted(recorded["H"].items()) if index >= 5120)
-    states = {}
-    for name in ("on", "off", "on-again"):   # the third, the first again: what a RAM difference is more than
+    checkpoints, hashes = {}, {}
+    for name in ("on", "off", "on-again"):
         folder = work / f"ram-{name}-replay"
         shutil.copytree(source, folder, ignore=shutil.ignore_patterns("__pycache__"))
         game = replay.Replay(folder)
         if name == "off":
             game.meta["header"]["mods"] = [mod for mod in game.meta["header"]["mods"] if mod != "x64-gate-textures"]
-        states[name] = work / f"ram-{name}.state"
-        played = replay.play_recorded(game, EXE, work / f"ram-{name}", 900, {"MEMORIES_SAVE_STATE": f"{frame}:{states[name]}"})
-        assert played and states[name].is_file(), f"the {name} play made no state"
-    assert replay.first_ram_difference(states["on"], states["on-again"]) is None, "the same play twice has other RAM: no control"
-    difference = replay.first_ram_difference(states["on"], states["off"])
-    assert difference, "the texture pack did not change guest RAM at the checkpoint: it may be look-only after all"
-    for state in states.values():
-        state.unlink()
-    print(f"player_replay_test: a texture pack changes guest RAM at frame {frame} ({difference}): it counts")
+        played = replay.play_recorded(game, EXE, work / f"ram-{name}", 900, {"MEMORIES_RECORD_STATES": "60"})
+        assert played, f"the {name} play did not end as recorded"
+        parsed = replay.parse(played)
+        hashes[name] = parsed["H"]
+        checkpoints[name] = {index: Path(state) for index, (_, state) in parsed["S"].items()}
+    apart = sum(1 for key, value in hashes["on"].items() if hashes["off"].get(key) != value)
+    assert apart, "the play without the pack has the same frames: the pack was not on, and the RAMs say nothing"
+    assert hashes["on"] == hashes["on-again"], "the play with the pack twice has other frames: no control"
+    shared = sorted(set(checkpoints["on"]) & set(checkpoints["off"]) & set(checkpoints["on-again"]))
+    assert len(shared) >= 90 and any(5059 <= index <= 5179 for index in shared), \
+        f"too few checkpoints shared ({len(shared)}), or none in VBlanks 5059 to 5179"
+    for index in shared:
+        for name in ("on-again", "off"):
+            difference = replay.first_ram_difference(checkpoints["on"][index], checkpoints[name][index])
+            assert difference is None, \
+                f"the play with the pack and the play {name} have other guest RAM at VBlank {index}: {difference}"
+    for states in checkpoints.values():
+        for state in states.values():
+            state.unlink(missing_ok=True)
+    print(f"player_replay_test: a texture pack moves {apart} of {len(hashes['on'])} frame hashes and leaves guest RAM "
+          f"as it was at all {len(shared)} checkpoints (VBlanks {shared[0]} to {shared[-1]}; on, off, on again)")
 
 
 def a_missing_mod_is_told_and_the_play_goes_on(work: Path, fixtures: Path, file: Path) -> None:
@@ -2136,7 +2149,7 @@ def main() -> int:
         fixtures = mod_fixtures(work)
         modded = mods_follow_the_replay(work, fixtures)
         look_only_mods_are_not_compared(work, fixtures)
-        textures_reach_guest_ram(work)
+        textures_do_not_reach_guest_ram(work)
         a_missing_mod_is_told_and_the_play_goes_on(work, fixtures, modded)
         mods_from_a_state(work, fixtures)
         a_play_that_stops_keeps_the_replays_mods(work, modded)
