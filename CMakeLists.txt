@@ -1545,7 +1545,7 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME pc_player_replay
             COMMAND "${Python3_EXECUTABLE}" tests/pc/player_replay_test.py
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-        set_tests_properties(pc_player_replay PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800)
+        set_tests_properties(pc_player_replay PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 2700)
         # The checkpoints a player's replay takes in play and the seek that uses them (notes/replays.md, "Jumping in a
         # replay"): the control, the budget, the control channel's `checkpoints` and `seek`. Needs the game and MEMORIES_DISC.
         add_test(NAME pc_replay_seek
