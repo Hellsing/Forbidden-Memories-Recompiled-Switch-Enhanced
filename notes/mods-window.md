@@ -690,5 +690,5 @@ replay sees the same pictures with the cache cold, warm or off, and the thread t
 nothing a state or the game's RAM holds. What a run knows only from first sight is which
 records are drawn from their PNGs above the console's size (`more-cards.md`, HD pictures);
 a state keeps the last cards shown (`card-art-shown`) and its load makes them again, so a
-replay from a start state draws them as its recording did but for its first two frames,
-as master did before the cache ([replays.md](replays.md), Mods).
+replay from a start state draws them as its recording did, from its first frame
+([replays.md](replays.md), Mods).

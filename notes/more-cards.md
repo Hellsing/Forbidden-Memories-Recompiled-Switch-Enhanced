@@ -759,9 +759,10 @@ seen in this run yet, so a state loaded in another run (a replay from a start
 state, a load after a restart) draws them from their PNGs as the run that
 saved it did; on a cold cache that is about 30 ms a card (a duel's state of a
 20x mod, loaded on a Galaxy A22 in a new run with the folder empty, took 20.6 s
-in all). The first two frames after the
-load are drawn before the pack finds the made blocks in VRAM again
-(`rediscover`, between frames), as with every made picture before the cache.
+in all). The pack finds the made blocks in VRAM
+again (`rediscover`) at the end of the first frame after the load and reads
+their PNGs in the same Service, so the next frame draws them, as the run that
+saved the state did (`replays.md`, Mods).
 A state from before this has no such list: a card already in VRAM whose block
 has not been made in this run stays at the console's size until it is read
 again. From there

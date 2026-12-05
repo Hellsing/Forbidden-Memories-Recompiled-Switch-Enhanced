@@ -434,6 +434,37 @@ static void stp_palette(void)
     TexturePack_Unload();
 }
 
+/* A state loaded in a run that never drew the card (a replay from a start state, played
+ * in a fresh process): VRAM holds the card's made bytes with no tag, the card is made
+ * again on the load (cards.c, Cards_ArtShownLoaded) and its PNG was never read. The
+ * Service at the end of the first frame after the load finds the bytes again and reads
+ * the PNG, so the next frame draws the picture, as it does in the run that saved the
+ * state, whose image was already read: one Service, not two (else the frame after that
+ * Service, the second after the load, is not the recording's). Runs after made_image,
+ * whose PNG it uses. */
+static void found_again_after_a_load(void)
+{
+    uint16_t pixels[640], clut[64];
+    char path[1024];
+    uint32_t rgb;
+    int i;
+    TexturePack_Service(); /* the made entries sorted in again after the last test's unload */
+    for (i = 0; i < 640; i++) pixels[i] = i < 60 ? 0x0707 : (uint16_t)((i * 17 + 9) % 59 + 1) * 0x101;
+    for (i = 0; i < 64; i++) clut[i] = (uint16_t)(0x6000 + i * 11);
+    /* VRAM as the state restored it, before the card is made: nothing tags these words. */
+    SoftGpu_Load(896, 64, 20, 32, pixels);
+    SoftGpu_Load(896, 320, 64, 1, clut);
+    snprintf(path, sizeof(path), "%s/made/art.png", root);
+    assert(TexturePack_AddMade(pixels, 20, 32, 8, clut, 64, path, 2, 0, 4, 4) == 1);
+    TextureDump_TagsLoaded(NULL, 0); /* a state's tags never hold the made bytes' */
+    assert(TexturePack_EntryFor(896, 64, 1, 896, 320, 0, 0) == 0);
+    TexturePack_Service();
+    assert(TexturePack_EntryFor(896, 64, 1, 896, 320, 0, 0) != 0);
+    assert(TextureDump_Sample(896, 64, 1, 5 << 16, 5 << 16, &rgb) == 1 && rgb == 0xff0000);
+    assert(TextureDump_Sample(896, 64, 1, 30 << 16, 5 << 16, &rgb) == 1 && rgb == 0x0000ff);
+    TexturePack_Unload();
+}
+
 static int named_load(const char *json, unsigned rank, char *problems, size_t size)
 {
     JsonDocument *doc = Json_Parse(json, problems, size);
@@ -972,6 +1003,7 @@ int main(void)
     TexturePack_DecodeStats(&now, &ahead, &shared, &threads);
     assert(now == made_now && ahead == made_ahead && shared == made_shared);
     stp_palette();
+    found_again_after_a_load();
     puts("texture pack tests passed");
     return 0;
 }

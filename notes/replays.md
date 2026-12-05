@@ -354,10 +354,15 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
 - **Mod cards' art** (`card_art_cache.c`): a record is the same bytes whether the cache is cold, warm or off, so
   it changes nothing a play sees. The pictures drawn from a card's PNG above the console's size are known from a
   card's first sight in the run; a start state carries the last 160 cards shown (`card-art-shown`) and its load
-  makes them again, so a play from here draws them as its recording did from its third frame on. Its first two
-  frames still differ, and the play says it is out of step at frame 1: the pack finds the made pictures in VRAM
-  again (`rediscover`) only between frames, after the first frame is drawn. Master before the art cache did the
-  same (its pictures were all made at the start, and found again as late). Without the chunk, a duel's hand of
+  makes them again, so a play from here draws them as its recording did, every frame. The pack finds the made
+  pictures in VRAM again (`rediscover`) at the end of the first frame after the load, in the recording and in the
+  play alike, and reads the PNGs that asks for in the same Service (`TexturePack_Service`): the recording's run
+  had read them already, and a play in a fresh process read them one Service later, so the frame after that
+  Service (the second after the load: the first is drawn before any Service, from the console's bytes in every
+  run) drew the hand from the console's bytes, held in the other display buffer through the next, and the play
+  said it was out of step at frame 1 (before December 2026, master too). Other palettes over the same words, which
+  only the scaled picture samples, still arrive one Service later in a fresh process; the frame hashes do not see
+  them. Without the chunk, a duel's hand of
   such cards differed in 372 of 373 frames of the same play. A start state saved before that chunk existed has
   none: such a card stays at the console's size until the game reads it again.
 - **Which mods are look-only** (`Mods_LookOnly`, mods.c): no code, no disc data, no roster folder
