@@ -38,6 +38,7 @@
 #include "pc/debug/crash_test.h"
 #include "pc/debug/control.h"
 #include "pc/debug/hud.h"
+#include "pc/debug/recorder.h"
 #include "pc/debug/replay_remote.h"
 #include "pc/guest/state.h"
 #include "save_icon.h"
@@ -4006,6 +4007,11 @@ void HERE(Platform_Frame)(unsigned frame)
     Tower_Frame();
     Update_Frame();
     if (Menu_TakeChanged()) menu_dirty = 1;
+#ifdef __ANDROID__
+    /* The menu takes the recorder's notices where it is drawn, which is only when something asks for it: on a phone
+     * nobody touches (a recording stopped by a control client, one recovered at startup) nothing else would. */
+    if (window && !Menu_NoticeShown() && Recorder_NoticeWaiting()) menu_dirty = 1;
+#endif
     if (window) {
         run_event_script(frame);
     }

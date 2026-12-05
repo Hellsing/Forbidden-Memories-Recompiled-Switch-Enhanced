@@ -213,6 +213,9 @@ int Recorder_BootRequest(const char *path, char *why, size_t why_size);
 int Recorder_BootRestart(char *why, size_t why_size);
 /* A player's replay is playing (or has ended, the game paused). */
 int Recorder_PlayingReplay(void);
+/* The game's pads are a recording's (a play of any kind, up to its end or a stop) or are recorded: what the port
+ * does with them must not depend on anything the file does not hold (a notice shown, title_menu.c). */
+int Recorder_PadsInReplay(void);
 /* Something a replay cannot hold is about to happen (`what`, a phrase that
  * starts a sentence: "Load state"): a player's recording stops before it,
  * a player's replay stops playing; both with a notice. Main thread. */
@@ -229,5 +232,8 @@ int Recorder_PlayWarning(const char *file, char *text, size_t size);
 void Recorder_Notify(const char *title, const char *text);
 /* The notice the recorder has for the player, once: 1 with it, else 0. */
 int Recorder_TakeNotice(char *title, size_t title_size, char *text, size_t text_size);
+/* Whether one is waiting (a pack that ended is told first), for a window that repaints its menu only when asked:
+ * the notice is taken where the menu is drawn, so the window asks for that (sdl.c). The game's thread only. */
+int Recorder_NoticeWaiting(void);
 
 #endif

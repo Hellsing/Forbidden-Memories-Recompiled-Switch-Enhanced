@@ -14,6 +14,9 @@
  *     path are refused while it is packed too;
  *   - the leftovers of games that did not finish go at startup, and nothing
  *     else (ReplayFile_RemoveLeftovers);
+ *   - a recording the game was closed in (no E line) is ended at its last
+ *     whole H line and packs into a whole replay, and nothing else is touched
+ *     (ReplayFile_Salvage, Android's start);
  *   - the recorder's notices queue (notice_queue.h): a failure is never taken
  *     by a later notice;
  *   - a code mod's mod-data/ in the file: copied, listed, packed and unpacked,
@@ -1541,6 +1544,194 @@ static void markers_take_a_seek_line(void)
     CHECK(ReplayFile_TakeNextRecord(file, sizeof(file)) == 0 && !strcmp(file, "y.yfmreplay"));
 }
 
+/* --- a recording the game was closed in (ReplayFile_Salvage) --- */
+
+static char salvaged_files[8][1100];
+static unsigned long long salvaged_sizes[8];
+static int salvaged_ends[8];
+static int salvaged_count;
+
+static void note_salvaged(const char *file, unsigned long long size, int had_end, void *context)
+{
+    CHECK(context == &salvaged_count);
+    if (salvaged_count < 8) {
+        snprintf(salvaged_files[salvaged_count], sizeof(salvaged_files[0]), "%s", file);
+        salvaged_sizes[salvaged_count] = size;
+        salvaged_ends[salvaged_count] = had_end;
+    }
+    salvaged_count++;
+}
+
+/* A working folder for `name` in replays/ holding `text` as its recording.txt, and a start state when `state`. */
+static void make_salvage(const char *name, const char *text, int state, char *file, size_t file_size)
+{
+    char recording[1100], state_path[1100], why[300];
+    snprintf(file, file_size, "%s/user/replays/%s", root, name);
+    CHECK(!ReplayFile_Begin(file, recording, sizeof(recording), state_path, sizeof(state_path), why, sizeof(why)));
+    write_file(recording, text, strlen(text));
+    if (state) write_file(state_path, state_bytes, sizeof(state_bytes));
+}
+
+static int salvaged_index(const char *file)
+{
+    int i;
+    for (i = 0; i < salvaged_count && i < 8; i++)
+        if (!strcmp(salvaged_files[i], file)) return i;
+    return -1;
+}
+
+/* What the kill left is ended at its last whole H line and packed; nothing else is touched, and the sweep keeps its rule. */
+static void a_recording_the_game_was_closed_in_is_ended_at_its_last_frame(void)
+{
+    static const char boot_cut[] = "yfm-recording 1\nbuild 0badf00d\nstart boot\nF build: test\nF os: test\nF settings: \n"
+                                   "F mods: none\nF clock: virtual\nH 0 0 0123456789abcdef\nI 1 0040 0000 0000 0000 0\n"
+                                   "H 1 1 1111111111111111\nP 1 1 speed=200\nH 2 1 2222222222222222\nI 3 0000 0000 0000 0000 0\n";
+    static const char torn_tail[] = "H 3 2 33333";   /* the kill came in the middle of the line */
+    static const char here_cut[] = "yfm-recording 1\nbuild 0badf00d\nstart state start.state\nF build: test\nF os: test\n"
+                                   "F settings: language=2 a=b\nF mods: none\nF clock: virtual\nI 3 0040 0000 0000 0000 0\n"
+                                   "H 3 3 0123456789abcdef\nH 5 4 4444444444444444\n";
+    static const char no_hash[] = "yfm-recording 1\nbuild 0badf00d\nstart boot\nF build: test\nF clock: virtual\n"
+                                  "I 0 0040 0000 0000 0000 0\n";
+    static const char no_start[] = "yfm-recording 1\nH 1 1 0123456789abcdef\n";
+    /* Written with \r\n (an editor's copy): read the same. */
+    static const char crlf_cut[] = "yfm-recording 1\r\nbuild 0badf00d\r\nstart boot\r\nF clock: virtual\r\n"
+                                   "H 0 0 0123456789abcdef\r\nH 7 6 7777777777777777\r\nI 8 0040 0000 0000 0000 0\r\n";
+    char replays[1100], boot[1100], here[1100], stateless[1100], hashless[1100], startless[1100], ended[1100], kept[1100],
+        done[1100], crlf[1100], newer[1100], tried[1100], cut[1100], empty[1200], path[1300], text[sizeof(boot_cut) + 64],
+        why[400];
+    size_t length;
+    int saved, failed, i;
+    snprintf(replays, sizeof(replays), "%s/user/replays", root);
+    CHECK(ReplayFile_PackWait(NULL, 20000) == 1);
+    take_all(&saved, &failed, NULL, 0);
+    Mods_ImportRemoveTree(replays);   /* what the cases before left: this one counts what is in the folder */
+    CHECK(!Paths_MakeDirs(replays));
+    /* From boot, its last line torn: cut after the last whole H line (the P and I lines after it are of frames that never
+     * ended), and its E at that line's VBlank and frame. */
+    make_salvage("boot.yfmreplay", boot_cut, 0, boot, sizeof(boot));
+    snprintf(path, sizeof(path), "%s.parts/recording.txt", boot);
+    snprintf(text, sizeof(text), "%s%s", boot_cut, torn_tail);
+    write_file(path, text, strlen(text));
+    /* From here with its start state; written with \r\n; ended already (stopped, killed while it was packed: packed as it
+     * is); a newer recording to the name of a .yfmreplay that is there (ended, and its pack replaces the file); from here
+     * without its start state; with no H line; with no start line; the one this start records to; one ended whose
+     * .yfmreplay is there (its pack ended before the kill); one whose salvage's pack failed at an earlier start; one with
+     * no recording; and one whose pack is cut off (the game closed again: no mark), tried again at the next start. */
+    make_salvage("newer.yfmreplay", boot_cut, 0, newer, sizeof(newer));
+    write_file(newer, "an older replay", 15);
+    make_salvage("tried.yfmreplay", boot_cut, 0, tried, sizeof(tried));
+    ReplayFile_SalvageFailed(tried);
+    CHECK(snprintf(path, sizeof(path), "%s.parts/salvage-failed", tried) < (int)sizeof(path) && exists(path));
+    make_salvage("cut.yfmreplay", boot_cut, 0, cut, sizeof(cut));
+    make_salvage("crlf.yfmreplay", crlf_cut, 0, crlf, sizeof(crlf));
+    make_salvage("here.yfmreplay", here_cut, 1, here, sizeof(here));
+    make_salvage("stateless.yfmreplay", here_cut, 0, stateless, sizeof(stateless));
+    make_salvage("hashless.yfmreplay", no_hash, 0, hashless, sizeof(hashless));
+    make_salvage("startless.yfmreplay", no_start, 0, startless, sizeof(startless));
+    make_salvage("ended.yfmreplay", BOOT_RECORDING, 0, ended, sizeof(ended));
+    make_salvage("kept.yfmreplay", boot_cut, 0, kept, sizeof(kept));
+    make_salvage("done.yfmreplay", BOOT_RECORDING, 0, done, sizeof(done));
+    write_file(done, "a replay", 8);
+    CHECK(snprintf(empty, sizeof(empty), "%s/empty.yfmreplay.parts", replays) < (int)sizeof(empty));
+    CHECK(!Paths_MakeDirs(empty));
+
+    salvaged_count = 0;
+    CHECK(ReplayFile_Salvage(kept, note_salvaged, &salvaged_count) == 6);
+    CHECK(salvaged_count == 6);
+    i = salvaged_index(boot);
+    CHECK(i >= 0 && !salvaged_ends[i]);
+    i = salvaged_index(newer);
+    CHECK(i >= 0 && !salvaged_ends[i]);
+    CHECK(salvaged_index(cut) >= 0);
+    CHECK(salvaged_index(tried) < 0 && salvaged_index(done) < 0);
+    /* Nothing is marked before a pack (only a pack that failed is), and the newer recording's older file is gone before
+     * its pack starts: a pack cut off leaves an ended folder with no file. */
+    CHECK(snprintf(path, sizeof(path), "%s.parts/salvage-failed", boot) < (int)sizeof(path) && !exists(path));
+    CHECK(!exists(newer));
+    i = salvaged_index(ended);
+    CHECK(i >= 0 && salvaged_ends[i] && salvaged_sizes[i] == strlen(BOOT_RECORDING));
+    i = salvaged_index(crlf);
+    CHECK(i >= 0 && !salvaged_ends[i]);
+    snprintf(text, sizeof(text), "%.*sE 7 6\n", (int)(strstr(crlf_cut, "I 8 ") - crlf_cut), crlf_cut);
+    snprintf(path, sizeof(path), "%s.parts/recording.txt", crlf);
+    CHECK(same_file(path, text, strlen(text)));
+    if (i >= 0) CHECK(salvaged_sizes[i] == strlen(text));
+    i = salvaged_index(boot);
+    snprintf(text, sizeof(text), "%.*sE 2 1\n", (int)(strstr(boot_cut, "I 3 ") - boot_cut), boot_cut);
+    snprintf(path, sizeof(path), "%s.parts/recording.txt", boot);
+    CHECK(same_file(path, text, strlen(text)));
+    if (i >= 0) CHECK(salvaged_sizes[i] == strlen(text));
+    i = salvaged_index(here);
+    CHECK(i >= 0);
+    snprintf(text, sizeof(text), "%sE 5 4\n", here_cut);
+    snprintf(path, sizeof(path), "%s.parts/recording.txt", here);
+    CHECK(same_file(path, text, strlen(text)));
+    if (i >= 0) CHECK(salvaged_sizes[i] == strlen(text));
+    snprintf(path, sizeof(path), "%s.parts/recording.txt.salvage", here);
+    CHECK(!exists(path));
+    /* The others, as they were. */
+    snprintf(path, sizeof(path), "%s.parts/recording.txt", stateless);
+    CHECK(same_file(path, here_cut, strlen(here_cut)));
+    snprintf(path, sizeof(path), "%s.parts/recording.txt", hashless);
+    CHECK(same_file(path, no_hash, strlen(no_hash)));
+    snprintf(path, sizeof(path), "%s.parts/recording.txt", startless);
+    CHECK(same_file(path, no_start, strlen(no_start)));
+    snprintf(path, sizeof(path), "%s.parts/recording.txt", ended);
+    CHECK(same_file(path, BOOT_RECORDING, strlen(BOOT_RECORDING)));
+    snprintf(path, sizeof(path), "%s.parts/recording.txt", kept);
+    CHECK(same_file(path, boot_cut, strlen(boot_cut)));
+    snprintf(path, sizeof(path), "%s.parts/recording.txt", done);
+    CHECK(same_file(path, BOOT_RECORDING, strlen(BOOT_RECORDING)));
+    CHECK(same_file(done, "a replay", 8));
+    snprintf(path, sizeof(path), "%s.parts/recording.txt", tried);
+    CHECK(same_file(path, boot_cut, strlen(boot_cut)));
+    CHECK(is_directory(empty));
+
+    /* Packed as the recorder packs them, they are whole replays, ended where the kill left them; the newer recording
+     * takes the name of the older file. The crlf one is not packed here, as a pack that failed (the recorder marks it),
+     * nor the cut one, as a pack the game's close cut off (nothing marks it). */
+    for (i = 0; i < salvaged_count && i < 6; i++)
+        if (strcmp(salvaged_files[i], crlf) && strcmp(salvaged_files[i], cut))
+            CHECK(!ReplayFile_PackStart(salvaged_files[i], salvaged_sizes[i], 2, why, sizeof(why)));
+    ReplayFile_SalvageFailed(crlf);
+    CHECK(ReplayFile_PackWait(NULL, 20000) == 1);
+    take_all(&saved, &failed, why, sizeof(why));
+    CHECK(saved == 4 && !failed);
+    CHECK(exists(ended) && !exists(crlf) && !exists(cut));
+    {
+        unsigned char *bytes = entry(boot, "recording.txt", &length);
+        CHECK(bytes && strstr((const char *)bytes, "H 2 1 2222222222222222\nE 2 1\n") && !strstr((const char *)bytes, "I 3 "));
+        free(bytes);
+        CHECK(!has_entry(boot, "start.state") && has_entry(here, "start.state"));
+        bytes = entry(newer, "recording.txt", &length);
+        CHECK(bytes && strstr((const char *)bytes, "H 2 1 2222222222222222\nE 2 1\n"));
+        free(bytes);
+    }
+    snprintf(path, sizeof(path), "%s.parts", boot);
+    CHECK(!exists(path));
+    /* A second start: the crlf one, whose pack failed, is the sweep's; the cut one is handed over again, ended now, and
+     * packs. */
+    salvaged_count = 0;
+    CHECK(ReplayFile_Salvage(kept, note_salvaged, &salvaged_count) == 1 && salvaged_count == 1);
+    i = salvaged_index(cut);
+    CHECK(i >= 0 && salvaged_ends[i]);
+    snprintf(path, sizeof(path), "%s.parts/recording.txt", crlf);
+    CHECK(exists(path));
+    if (i >= 0) CHECK(!ReplayFile_PackStart(cut, salvaged_sizes[i], 2, why, sizeof(why)));
+    CHECK(ReplayFile_PackWait(NULL, 20000) == 1);
+    take_all(&saved, &failed, why, sizeof(why));
+    CHECK(saved == 1 && !failed && exists(cut));
+    /* A third finds nothing. */
+    salvaged_count = 0;
+    CHECK(ReplayFile_Salvage(kept, note_salvaged, &salvaged_count) == 0 && salvaged_count == 0);
+    /* The sweep's rule is unchanged: what was not ended is fresh, and stays. */
+    CHECK(ReplayFile_RemoveLeftovers(kept, 3600) == 0);
+    snprintf(path, sizeof(path), "%s.parts/recording.txt", stateless);
+    CHECK(exists(path));
+    Mods_ImportRemoveTree(replays);
+    CHECK(!Paths_MakeDirs(replays));
+}
+
 int main(int argc, char **argv)
 {
     char progress[1200], user[1100];
@@ -1572,6 +1763,7 @@ int main(int argc, char **argv)
     leftovers_go_and_nothing_else();
     notices_queue_and_failures_stay();
     markers_take_a_seek_line();
+    a_recording_the_game_was_closed_in_is_ended_at_its_last_frame();
     if (failures) {
         fprintf(stderr, "replay_pack_test: %d checks failed\n", failures);
         return 1;

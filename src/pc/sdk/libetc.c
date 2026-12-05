@@ -395,6 +395,14 @@ __attribute__((noinline)) static int vsync(int mode, void *caller)
                     LOG(LOG_FRAMES, "frame interval over %u frames: mean %.0f us, deviation %.0f us, min %u us, max %u us",
                         intervals, mean, spread > 0 ? sqrt(spread) : 0.0, interval_min, interval_max);
                 }
+                {
+                    /* The HUD's audio line while a replay records or plays (the stepped mixer's FIFO), for a run
+                     * nobody watches: the counts are the totals since the FIFO started. */
+                    unsigned queued, dropped, underruns, skipped;
+                    if (Platform_AudioFifoStats(&queued, &dropped, &underruns, &skipped))
+                        LOG(LOG_FRAMES, "audio FIFO %u ms queued, underruns %u, skipped %u frames, dropped %u", queued * 1000u / 44100u,
+                            underruns, skipped, dropped);
+                }
 #ifdef _WIN32
                 {
                     unsigned lost, undone, skipped;

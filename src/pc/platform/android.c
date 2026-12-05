@@ -74,6 +74,7 @@
 #include <unistd.h>
 #include <jni.h>
 #include "pc/guest/state.h"
+#include "pc/debug/recorder.h"
 #include "pc/mods/hd_pack.h"
 #include "pc/mods/import.h"
 #include "pc/mods/mods.h"
@@ -1349,6 +1350,7 @@ static void restart_on_host(void *result)
 int Platform_RestartGame(void)
 {
     int result = 0;
+    Recorder_BeforeRestart(); /* the activity ends this process, atexit never runs: the recording's E line and its file */
     ModsWindow_StopJobs(); /* the activity ends this process: atexit never runs */
     Memories_OnHostStack(restart_on_host, &result); /* JNI: never from the game stack */
     return result;
@@ -1910,7 +1912,8 @@ void __wrap_exit(int status)
  * image without. */
 static void read_environment(const char *folder)
 {
-    char path[1024], line[1024];
+    static char line[16384]; /* a MEMORIES_INPUT of a whole session (a duel and its battle) is a few thousand characters */
+    char path[1024];
     FILE *file;
     snprintf(path, sizeof(path), "%s/environment.txt", folder);
     if (!(file = fopen(path, "r"))) return;

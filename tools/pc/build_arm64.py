@@ -79,6 +79,23 @@ HOST_HEAP_UNITS = {
     # state, brings a guest heap from another session. Only this unit and box_art.c allocate and free them.
     "src/pc/cards/disc_art.c",
     "src/pc/cards/box_art.c",
+    # A replay's own blocks, which a play from here must keep across its first
+    # load, the start state, saved in another session whose heap tokens meet
+    # them (that load frees or overwrites a block whose token a saved one
+    # meets): the recorder's script, its C and A lines and the header it plays
+    # with (recorder.c), and the pack thread's buffers, which a load on the
+    # game's thread (a recording from here started as the last pack runs, F7,
+    # the start state of a play while a leftover recording is salvaged) could
+    # take from under it: the header it writes (replay_file.c) and the zip
+    # writer's (import.c, whose readers serve Import mod..., the HD pack and a
+    # play's unpacking too). Each unit frees only blocks it allocated, and
+    # hands none to another to free. None allocates as an ordinary session
+    # starts (only for a replay, an import, the HD pack or what one of those
+    # left behind), so the tokens of the blocks every session makes do not
+    # move: no REGIONS_FORMAT change (a state saved before this was not tried).
+    "src/pc/debug/recorder.c",
+    "src/pc/debug/replay_file.c",
+    "src/pc/mods/import.c",
 }
 
 

@@ -121,7 +121,7 @@ build with the old combination; the eight smoke cases unchanged.
 | `quit` | exit |
 | `jump TARGET [OPPONENT [DECK]]` | another screen, as Debug > Jump to goes there (step 6; added with it) |
 | `record PATH` / `record stop` | a player's recording from here, as Game > Record replay makes one (notes/replays.md): PATH a `.yfmreplay`, or a plain recording with its start state beside it; the `ok` comes at the next point, after the start state is loaded |
-| `record_boot PATH` | Game > Record replay from boot...: the game restarts and records PATH (a `.yfmreplay`, with no start state) from its first frame; the `ok` comes before the restart (a restart that works never returns, so no reply can wait for it): when it fails the request is taken back and the connection is closed, so the client sees EOF as it does after a working restart, and tells them apart by connecting again (only a game that did not restart answers); no client follows the new game (a restart drops `MEMORIES_CONTROL`), and the game, with the environment it had, ends the recording when it exits; refused while a recording or a play runs |
+| `record_boot PATH` | Game > Record replay from boot...: the game restarts and records PATH (a `.yfmreplay`, with no start state) from its first frame; the `ok` comes before the restart (a restart that works never returns, so no reply can wait for it): when it fails the request is taken back and the connection is closed, so the client sees EOF as it does after a working restart, and tells them apart by connecting again (only a game that did not restart answers); no client follows the new game (a restart drops `MEMORIES_CONTROL`; on Android the new process reads it from `environment.txt` again, and `follow_restart(reconnect_only=True)` follows it), and the game, with the environment it had, ends the recording when it exits; refused while a recording or a play runs |
 
 **Landed** (`src/pc/debug/control.c`, `control_net.c`, `control_protocol.c`;
 `tools/pc/yfm_control.py` is the client, section 5):
@@ -403,6 +403,13 @@ build with the old combination; the eight smoke cases unchanged.
     (`MEMORIES_CONTROL_WAIT`), as after `seek`'s restart; a jump's restart then runs to its frame once resumed,
     and lands with no answer owed (nobody asked it). A restart that fails listens again on the same port, and
     `follow_restart` finds the same game after a while.
+
+    **On Android** (a game reached through `adb forward`, which the client did not start) every restart keeps the
+    channel: the new process reads `MEMORIES_CONTROL` from `environment.txt` again and listens on the same port, and
+    the forward stays. `Game.follow_restart(timeout, reconnect_only=True)` follows it with no process handling: it
+    waits for the old connection's end, then connects again until a game answers `info` (through the forward a
+    connect succeeds and is closed at once while nothing listens on the phone yet). It serves `record_boot` too,
+    whose new game there does listen. `seek` answers `err Jumping in a replay is not on Android yet.`
   - `info`: `ok frame F vblank V mode M build B jumps J clock C replay R` (M the raw
     mode byte `D_8009B26C`, B the build id in hex, J the jumps taken so far,
     step 6, C `virtual` or `real`, the clock running, and R, last, `none`, `playing`
