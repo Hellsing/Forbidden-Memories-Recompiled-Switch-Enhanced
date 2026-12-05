@@ -77,6 +77,11 @@ static size_t command_count, command_at;
 /* Recorder_Prepare's results, for Recorder_Init: the markers it took and a plain recording MEMORIES_PLAY names. */
 static int prepared;
 static int boot_taken = REPLAY_MARKER_NONE, next_taken = REPLAY_MARKER_NONE;
+/* Recorder_ModsRefusedInPlace: a mod went off in place with its cards left in, so no recording of this session could be
+ * played back (its mod list would leave out cards the game holds). Every start is refused until the game restarts. */
+static int mods_off_in_place;
+#define MODS_OFF_IN_PLACE_WHY "A mod was refused for lack of memory as the game started and its cards stayed in: " \
+    "a recording of this session could not be played back. Restart the game first."
 static char boot_file[1024], next_file[1024];
 static long long next_seek = -1;    /* next.txt's `seek <frame>`: the play restarted for a jump before its first checkpoint */
 static char *plain_play;
@@ -2364,7 +2369,9 @@ void Recorder_Init(void)
          * checkpoint (checkpoint_start). The mods' data is unpacked by now (each as its mod's code started). */
         if (ReplaySeek_Every() && checkpoints_from_state && !start_files) start_files = list_play_files(NULL);
     }
-    if (record && *record) {
+    if (record && *record && mods_off_in_place) {
+        fprintf(stderr, "memories-pc: record: not recording %s: a mod went off in place as the game started\n", record);
+    } else if (record && *record) {
         snprintf(out_path, sizeof(out_path), "%s", record);
         out = fopen(record, "w");
         if (!out) {
@@ -2946,6 +2953,10 @@ int Recorder_Start(const char *path, char *why, size_t why_size)
                  playing ? "A replay is playing." : "A replay was played: File > Stop replay goes back to the title first.");
         return -1;
     }
+    if (mods_off_in_place) {
+        snprintf(why, why_size, "%s", MODS_OFF_IN_PLACE_WHY);
+        return -1;
+    }
     if (strlen(path) >= sizeof(zip_path)) {
         snprintf(why, why_size, "The path is too long.");
         return -1;
@@ -3036,6 +3047,31 @@ int Recorder_Stop(void)
 
 int Recorder_Recording(void) { return recording; }
 int Recorder_PlayingReplay(void) { return player_play; }
+int Recorder_RestartForMods(void)
+{
+    if (playing || plain_play || player_play) return -1;   /* the restart would come up without the play */
+    if (boot_taken == 0) {
+        /* Nothing of the recording is on the disk yet (Recorder_Init begins it, after the mods are
+         * applied and the cards built): the marker goes back, and the restarted game records from its
+         * first frame with the mod refused at the scan. */
+        if (recording || ReplayFile_SetNextRecord(boot_file)) return -1;
+        if (Platform_RestartGame() >= 0) return 0;
+        ReplayFile_DropNextRecord(); /* as Recorder_BootRestart: no later start may record from it */
+        return -1;
+    }
+    return Platform_RestartGame();
+}
+
+void Recorder_ModsRefusedInPlace(void)
+{
+    mods_off_in_place = 1; /* F8, Game > Record replay and MEMORIES_RECORD too, for the rest of this session */
+    if (boot_taken != 0 || recording || playing || plain_play) return;
+    boot_taken = REPLAY_MARKER_NONE; /* Recorder_Init records nothing, and keeps no name from the sweeps */
+    notify("Recording not started",
+           "A mod was refused for lack of memory as the game started, and the game could not restart without it: "
+           "a recording made now could not be played back. The Mods window says which mod; Game > Record replay "
+           "from boot... asks again.", NULL, NULL);
+}
 int Recorder_PadsInReplay(void) { return playing || recording; }
 
 void Recorder_RequestStart(void)
@@ -3043,6 +3079,8 @@ void Recorder_RequestStart(void)
     if (player_play) {
         notify("Recording not started", "A replay was played: File > Stop replay goes back to the title first.",
                NULL, NULL);
+    } else if (mods_off_in_place && !recording && !playing) {
+        notify("Recording not started", MODS_OFF_IN_PLACE_WHY, NULL, NULL);
     } else if (!recording && !playing) {
         start_asked = 1;
     }

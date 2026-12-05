@@ -80,6 +80,16 @@
  * the language and the picture's included, the host's not), so the game starts as it was recorded. A file made
  * by a newer format, or on the real-time clock, is refused with a notice. Once; Recorder_Init calls it too. */
 void Recorder_Prepare(void);
+/* Mods_SetRestart's restart (main.c), after Recorder_Prepare: a mod refused for memory as it is applied
+ * restarts the game once without it. Not a start that took a replay to play (the marker or MEMORIES_PLAY): the
+ * restart would lose it, so -1 and the mod goes off in place. A start that took a recording from boot
+ * (replays/next-record.txt) puts the marker back first, so the restarted game records from its first frame with
+ * the mod left out at the scan. Does not return when the game restarts. */
+int Recorder_RestartForMods(void);
+/* main.c, once the cards are built, when Mods_RefusedInPlace says a mod went off in place: its cards may be in
+ * the list while the recording's mods would not name it, so a recording from boot this start took is not made
+ * (it could not be played back), with a notice. Nothing of it is on the disk yet. */
+void Recorder_ModsRefusedInPlace(void);
 /* ResetCallback: read MEMORIES_PLAY's file, open MEMORIES_RECORD's. */
 void Recorder_Init(void);
 /* run_vblank, before anything reads the pads: the bits from every source

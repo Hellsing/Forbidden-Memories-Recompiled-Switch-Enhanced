@@ -92,8 +92,9 @@ use the generated map's address ordering to search logarithmically, then check
 every equal-address candidate's current overlay residency. No callable target
 is cached across a module switch; the interpreter fallback is unchanged.
 
-Texture-pack tables, resampled pixels and decoded PNG caches are exclusively
-host data with LP64 pointers. Their allocations retain native libc ownership
+Texture-pack tables, resampled pixels, decoded PNG caches, fusion rules and the
+cards' art records and the buffers they are made in (`src/pc/cards/card_art_cache.c`,
+`art.c`) are exclusively host data with LP64 pointers. Their allocations retain native libc ownership
 and consume no guest tokens. They are rebuilt by the renderer rather than
 serialized as guest heaps. A parsed manifest (`src/pc/mods/json.c`) and the overlap
 report (`overlap.c`) are host data too: only `src/pc` reads them, through 64-bit
@@ -105,7 +106,9 @@ renames `malloc` but not `strdup`, so a copy kept in such a block comes from
 `saved_text` (`src/pc/mods/saved_text.inc`). A model's name and path and a starter
 deck's name are copies, and a model's `base` is a card id once the cards are built.
 Statics of `src/pc` are not in a state, so `definitions[]` and the like may. A state from before this (no `REGIONS_FORMAT` in
-its last region) is refused: its heap tokens do not match. Game allocations, guest
+its last region) is refused: its heap tokens do not match. So is one of an earlier
+`REGIONS_FORMAT` (3 since the cards' art records left the arena), and with it a `.yfmreplay`
+recorded from here on arm64 by such a build: its start state is that kind of state. Game allocations, guest
 globals, mod storage and callback bridges keep their registered memory contracts.
 
 ## Code and test entry points

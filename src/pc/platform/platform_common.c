@@ -297,8 +297,11 @@ static void service(void)
 }
 
 /* The interrupt clock's tick is running (on_tick): the software GPU makes
- * no frozen copy there (soft_gpu.h, SoftGpu_InTick). */
+ * no frozen copy there (soft_gpu.h, SoftGpu_InTick), and the card art cache
+ * only reads memory there (card_art_cache.h, Platform_InInterrupt). */
 static volatile int ticking;
+
+int Platform_InInterrupt(void) { return ticking != 0; }
 
 static void on_tick(uintptr_t eip, void *context)
 {
