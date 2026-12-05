@@ -504,6 +504,33 @@ def a_refusal_in_place_drops_the_recording(work: Path) -> None:
     print("player_replay_test: a refusal in place as the recording from boot began dropped it, with a notice")
 
 
+def a_refusal_in_place_refuses_later_recordings(work: Path) -> None:
+    """A mod refused in place at a plain start (refused-mods.txt cannot be written, so no restart): its cards stay
+    while a recording's mod list would leave it out, so a recording asked for later in that session is refused."""
+    tag = "inplace-later"
+    user = work / f"{tag}-player"
+    (user / "refused-mods.txt.tmp").mkdir(parents=True)
+    (user / "mods/fusing").mkdir(parents=True)
+    (user / "mods/fusing/mod.json").write_text(json.dumps(REFUSED_MOD), encoding="utf-8")
+    game = yfm_control.Game(EXE, out=work / tag, env={"MEMORIES_USER_DIR": str(user), "MEMORIES_FUSION_ROWS_MAX": "1",
+                                                      "MEMORIES_TRACE": "mods", "SDL_AUDIODRIVER": "dummy"},
+                            settings={"mod.3d-monsters": 0, "mod.hand-camera": 0})
+    try:
+        game.wait_until(lambda g: g.info()["frame"] >= 300, 3000, what="frame 300")
+        try:
+            game.command(f"record {work / (tag + '.yfmreplay')}")
+            raise AssertionError("a recording started after a mod went off in place")
+        except yfm_control.ControlError as refused:
+            assert "Restart the game first" in str(refused), refused
+    finally:
+        game.close()
+    log = Path(game.log_path).read_text(encoding="utf-8", errors="replace")
+    assert "fusing: refused: not enough memory for its fusions" in log
+    assert "record: recording to" not in log, "a recording was made after a refusal in place"
+    assert not (work / f"{tag}.yfmreplay").exists()
+    print("player_replay_test: after a refusal in place, a recording asked for later in the session is refused")
+
+
 def record_at_run_time(work: Path) -> Path:
     file = work / "shop.yfmreplay"
     user = work / "player"
@@ -2236,6 +2263,7 @@ def main() -> int:
         mod_data_hostile_ini(work)
         a_refusal_while_recording_from_boot(work)
         a_refusal_in_place_drops_the_recording(work)
+        a_refusal_in_place_refuses_later_recordings(work)
     except BaseException:
         print(f"player_replay_test: kept {str(work).encode('ascii', 'backslashreplace').decode()}")   # the console may not take the path
         raise

@@ -349,7 +349,9 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
   the player's own starts are as they were. One during a start that records from boot restarts with
   `replays/next-record.txt` written again (`Recorder_RestartForMods`), so the recording starts with the mod left
   out at the scan; when it goes off in place instead, its cards stay in the list, and no recording is made, with
-  a notice (`Recorder_ModsRefusedInPlace`, main.c).
+  a notice (`Recorder_ModsRefusedInPlace`, main.c). For the rest of that session no recording starts at all
+  (F8, Game > Record replay, `MEMORIES_RECORD`), since its mod list would leave out cards the game holds;
+  a restart (or Game > Record replay from boot...) clears it.
 - **Mod cards' art** (`card_art_cache.c`): a record is the same bytes whether the cache is cold, warm or off, so
   it changes nothing a play sees. The pictures drawn from a card's PNG above the console's size are known from a
   card's first sight in the run; a start state carries the last 160 cards shown (`card-art-shown`) and its load
