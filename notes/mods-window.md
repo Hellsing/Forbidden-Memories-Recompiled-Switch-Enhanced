@@ -626,3 +626,43 @@ started (`Recorder_Prepare`), so a restart would come up without them. The mod g
 there and then, and a replay that names it says so among its differences ("mod X 1:
 recorded, here it is refused: ...", `Mods_ReplayDifferences`), as it does for a replay
 whose mod is too big for the device at the scan.
+
+## A card's art
+
+A card a mod adds has its picture made from its PNGs when the game first reads it
+(`src/pc/cards/card_art_cache.c`), not while the game starts; an `art_transparent` entry's
+with its see-through parts, a record of its own. A thread makes them ahead
+of the game, a duel's decks first as soon as they are known, then on from the last card
+seen, and keeps them in `cache/card-art` in the user folder; the mods' folders are never
+written to. A file is named by the PNGs' paths, sizes and times (the time of the last
+change too, which a tool that keeps a file's dates cannot keep; FAT and exFAT have no
+such time) and the build. It holds a length and a hash: one that does not check out counts
+as not there and is replaced.
+What an earlier build left goes as the thread starts.
+
+`MEMORIES_ART_CACHE_MB` sets how much the folder may hold, 512 by default, counted as
+files of 16 KB each, what a file takes on a disk of 4 KB blocks (larger clusters take
+more); anything but a whole number up to 1048576 is ignored and 0 keeps nothing. Once it
+is full of the run's cards the thread stops, so no start decodes what it would throw away,
+and a card the game reads takes the place of the oldest file, which can be one of the
+deck in use if the size is set lower than the decks need.
+If a write fails (a full or read-only folder) the thread stops for that run and records
+are made as the game reads them. A file that is not a PNG gets its note at the start,
+one that fails later when it is read, in every run: such a record is never kept. A
+card whose PNG `stat` cannot read is not kept either: its name would say nothing of
+the file.
+
+The thread and everything it reaches is on the host heap (`HOST_HEAP_UNITS`,
+`tools/pc/build_arm64.py`), so states can be saved and loaded while it works; builds with
+the test hooks abort if it reaches the guest heap (`translated_alloc.c`). With
+`MEMORIES_CLOCK=interrupt` or `MEMORIES_PROFILE` the disc delivers inside the clock's
+interrupt, where nothing here may lock, allocate or read a file: `Cards_PrepareArt` makes
+the record before the disc read is asked for, and the delivery takes it from memory.
+
+A record is the bytes the PNG has always made, read from the folder or made again, so a
+replay sees the same pictures with the cache cold, warm or off, and the thread touches
+nothing a state or the game's RAM holds. What a run knows only from first sight is which
+records are drawn from their PNGs above the console's size (`more-cards.md`, HD pictures);
+a state keeps the last cards shown (`card-art-shown`) and its load makes them again, so a
+replay from a start state draws them as its recording did but for its first two frames,
+as master did before the cache ([replays.md](replays.md), Mods).

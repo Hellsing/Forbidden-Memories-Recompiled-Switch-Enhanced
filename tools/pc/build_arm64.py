@@ -96,6 +96,11 @@ HOST_HEAP_UNITS = {
     "src/pc/debug/recorder.c",
     "src/pc/debug/replay_file.c",
     "src/pc/mods/import.c",
+    # Everything the thread of card_art_cache.c reaches: it runs while the game saves
+    # and loads states, so no block of its may be a region. art.c decodes, resamples
+    # and quantizes there; libpng and zlib are native libraries, not translated.
+    "src/pc/cards/art.c",
+    "src/pc/cards/card_art_cache.c",
 }
 
 

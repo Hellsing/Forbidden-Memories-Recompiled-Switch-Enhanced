@@ -81,6 +81,7 @@ are compared.
 | `MEMORIES_TRACE=mods` | log what the mod system finds, loads and overrides |
 | `MEMORIES_MOD_BUDGET_MB` | the memory mods may take in all, in place of what the game works out; only a whole number above 0 counts ([Mods too big for the machine](mods-window.md#mods-too-big-for-the-machine)) |
 | `MEMORIES_FUSION_ROWS_MAX` | fusion rules past this many fail as if memory ran out, to test the refusal; only a whole number above 0 counts |
+| `MEMORIES_ART_CACHE_MB` | how much the folder of mod cards' art (`cache/card-art` in the user directory) may hold, 512 by default; a whole number up to 1048576, 0 keeps nothing ([A card's art](mods-window.md#a-cards-art)) |
 
 ## The manifest
 
