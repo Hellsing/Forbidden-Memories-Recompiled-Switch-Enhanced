@@ -3036,6 +3036,7 @@ int Recorder_Stop(void)
 
 int Recorder_Recording(void) { return recording; }
 int Recorder_PlayingReplay(void) { return player_play; }
+int Recorder_StartTaken(void) { return playing || plain_play || boot_taken == 0; }
 int Recorder_PadsInReplay(void) { return playing || recording; }
 
 void Recorder_RequestStart(void)

@@ -290,6 +290,9 @@ int main(int argc, char **argv)
     /* Platform_Open begins the loading screen once its window is open, before
      * it reads the mods (loading.h). */
     Loading_SetQuit(quit_while_loading);
+    /* A mod refused for memory as it is applied restarts the game once without it (mods.h), but not a start
+     * that took a replay to play or a recording from boot: the restart would lose it, so the mod goes off in place. */
+    Mods_SetRestart(Recorder_StartTaken() ? NULL : Platform_RestartGame, Memories_StateBuildId());
     if (Platform_Open("Yu-Gi-Oh! Forbidden Memories") != 0) {
         return 1;
     }
@@ -299,6 +302,7 @@ int main(int argc, char **argv)
     Loading_Step("Text and fonts", 0, 0);
     Text_Build();   /* the mods' translations and fonts, which the cards' names may use */
     Cards_Build();
+    Mods_Applied();
     Loading_Step("Sorting cards", 0, 0);
     Text_SortCards();
     Loading_Step("Starting the game", 0, 0);

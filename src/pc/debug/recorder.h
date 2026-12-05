@@ -80,6 +80,10 @@
  * the language and the picture's included, the host's not), so the game starts as it was recorded. A file made
  * by a newer format, or on the real-time clock, is refused with a notice. Once; Recorder_Init calls it too. */
 void Recorder_Prepare(void);
+/* After Recorder_Prepare: this start took something a restart now would lose: a replay to play (the marker or
+ * MEMORIES_PLAY) or a recording from boot (replays/next-record.txt). A mod refused for memory then goes off in
+ * place instead of restarting the game (main.c, Mods_SetRestart). */
+int Recorder_StartTaken(void);
 /* ResetCallback: read MEMORIES_PLAY's file, open MEMORIES_RECORD's. */
 void Recorder_Init(void);
 /* run_vblank, before anything reads the pads: the bits from every source

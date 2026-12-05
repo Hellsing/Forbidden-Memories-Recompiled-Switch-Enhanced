@@ -342,6 +342,11 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
   included, and refuses any difference. (`Settings_VisitNamed`, which the signature reads, shows the replay's
   values and not the hidden ones; the files that keep the viewer's own settings, the modpacks' aside file and the
   profiles, read `Settings_VisitStoredNamed`, which never shows the replay's.)
+- **A mod the device has no memory for** ([mods-window.md](mods-window.md#mods-too-big-for-the-machine)): one the
+  replay names that is too big at the scan, or that memory runs out for as it is applied, is off for the play, and
+  the differences say so (`mod X 1: recorded, here it is refused: ...`). A refusal during a play never restarts the
+  game, which would come up without the play (the marker is taken), and neither does one during a start that
+  records from boot (`Recorder_StartTaken`, main.c).
 - **Which mods are look-only** (`Mods_LookOnly`, mods.c): no code, no disc data, no roster folder
   (`duelists/`, `decks/`, `drops/`, `portraits/` beside the manifest), and no top-level manifest key but metadata
   (`id`, `name`, `version`, `author`, `description`, `min_api`, `restart`, `enabled`, `legacy_setting`,
