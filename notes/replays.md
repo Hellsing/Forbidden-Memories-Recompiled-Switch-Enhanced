@@ -349,10 +349,16 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
   divergence. **A texture pack and named images (`textures`, `assets`) count, and so does the HD pack**, which the
   design had as look-only: they were tested and are not. Played with and without the pack, the repo's
   x64-gate-textures duel replay has 3114 of 4580 frame hashes apart (the hashes cover the framebuffer, which
-  alone would not matter) and, besides, guest RAM apart: 15 bytes at 0x801E006C at 3 of 94 checkpoints
-  (VBlanks 5059 to 5179), where the game reads a picture back with `StoreImage` (the duel's card readback; the model
-  textures' tint and the ritual effect do too), while the same replay played twice differs only in 6 bytes at the
-  first checkpoint (`player_replay_test.py`, `textures_reach_guest_ram`). The repo has no `assets` fixture of its
+  alone would not matter). Guest RAM was found apart too, 15 bytes at 0x801E006C at 3 of 94 checkpoints (VBlanks
+  5059 to 5179), and read as the game's `StoreImage` read-backs. It is attributed instead to 0x801E005C.., the sound
+  driver's copy of a request's words its builder never writes, which held what host code had left on the game
+  stack (`SD_COMMAND_CLEAR`, `src/game/sound.h`: the same leak made two Linux plays of one replay differ under
+  ASLR). With those words cleared, guest RAM is the same with the pack, without it and with it again at all 94
+  checkpoints (a state every 60 VBlanks), while 3114 frame hashes move (`player_replay_test.py`,
+  `textures_do_not_reach_guest_ram`; on Linux the state at VBlank 5120 was the same before the clear too), so a
+  pack counts by its frames alone (the software GPU draws its colours into VRAM; a `StoreImage` of a drawn area
+  would carry them into guest RAM, and this replay has none); whether
+  it should then be look-only is open. The repo has no `assets` fixture of its
   own; they go through the same load code (`TexturePack_LoadAssets`), so they count. A replay made with a pack
   is told to a friend who lacks it (`kind` `data` in `F mod-set`; `replay.py` skips only `look`). **For the
   out-of-step check (the next part):** its frame hashes cover the framebuffer and a pack moves them for the
