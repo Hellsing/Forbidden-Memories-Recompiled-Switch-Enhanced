@@ -160,6 +160,12 @@ class ManifestTest(unittest.TestCase):
             (folder / "mod.json").write_text('{"id": 0x' + "f" * 5000 + "}", encoding="utf-8")   # past int()'s digits
             with self.assertRaises(json.JSONDecodeError):
                 manifest.read_json(folder / "mod.json")
+            # What json.c refuses: a '.' after hexadecimal digits, and a comment a NUL cuts short (the game
+            # reads the file as a C string, which ends there).
+            for refused in ('{"id": 0x1.0}', '{"id": 0x1.5}', '{"id": 1} /* \x00 */', '{"id": 1, /* \x00 */ "b": 2}'):
+                (folder / "mod.json").write_text(refused, encoding="utf-8")
+                with self.assertRaises(json.JSONDecodeError, msg=refused):
+                    manifest.read_json(folder / "mod.json")
             (folder / "mod.json").write_text('{"id": "plain"}', encoding="utf-8")
             noted = []
             self.assertEqual(manifest.read_json(folder / "mod.json", noted), {"id": "plain"})

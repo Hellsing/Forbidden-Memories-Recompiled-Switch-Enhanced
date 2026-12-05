@@ -222,6 +222,7 @@ class JsonObject(dict):
 
 
 HEX_DIGITS = "0123456789abcdefABCDEF"
+ASCII_ALNUM = frozenset("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")   # C's isalnum
 # A number as json.c parse_number starts one: hexadecimal after 0x, or the
 # decimal digits (any leading zeros), then a fraction and exponent left as
 # they are for _whole.  What follows it is Python's to refuse.
@@ -236,7 +237,11 @@ def _as_json(text: str) -> str:
     are spaces between values (C's isspace); a comment ("//" to the end of
     the line, or /* to */) is a space, and one that never ends is left for
     Python to refuse, as json.c refuses it; a number in hexadecimal ("0x1F")
-    or with leading zeros ("010", decimal) is written in decimal."""
+    or with leading zeros ("010", decimal) is written in decimal, and one
+    in hexadecimal that a '.' or a letter or digit follows ("0x1.0") is left
+    for Python to refuse, as json.c refuses it. json.c reads a C string: the
+    text ends at its first NUL, inside a comment too."""
+    text = text.split("\x00", 1)[0]
     out, i, n, last = [], 0, len(text), ""   # last: the last character outside strings and spaces
     while i < n:
         c = text[i]
@@ -251,6 +256,11 @@ def _as_json(text: str) -> str:
         number = JSON_NUMBER_TOKEN.match(text, i) if c == "-" or c.isdigit() else None
         if number:
             sign, hexadecimal, whole, rest = number.groups()
+            after = text[number.end():number.end() + 1]
+            if hexadecimal and after and (after == "." or after in ASCII_ALNUM):
+                out.append(text[i:number.end()])   # "0x1" as it is: no JSON
+                i, last = number.end(), "0"
+                continue
             out.append(sign + (str(int(hexadecimal, 16)) if hexadecimal else (whole.lstrip("0") or "0") + rest))
             i, last = number.end(), "0"
             continue

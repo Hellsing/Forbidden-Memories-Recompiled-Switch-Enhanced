@@ -192,8 +192,14 @@ class SameAsTheGame(unittest.TestCase):
         self.assertEqual(overlaps.parse('\v[1e3, 2.50e1, -0]\f'), [1000, 25, 0])
         for refused in ('[,]', '{"a":,}', '[1,,]', '2.5000000000000001e1', '1e-1', '2147483648', 'NaN', '[01.5]',
                         '[0x]', '[0x1G]', '[0x1.5]', '[0x80000000]', '[- 0x1]', '[1 / 2]', '[1] /', '[1] /* never ends',
-                        '[1, /* */ 2 /*', '[1 // no end of the list'):
+                        '[1, /* */ 2 /*', '[1 // no end of the list', '[0x1.0]', '[0x10.]', '[0x1e5x]',
+                        '[1] /* \x00 */', '[1 // \x00\n]'):
             self.assertIsNone(overlaps.parse(refused), refused)
+        # The model itself, as manifest.read_json uses it with neither the NUL cut nor whole numbers: what json.c
+        # refuses is no JSON to Python either.
+        for refused in ('[0x1.0]', '[0x1.5]', '[0x1G]', '[1] /* \x00 */', '[1, /* \x00 */ 2]'):
+            with self.assertRaises(ValueError, msg=refused):
+                json.loads(overlaps._as_json(refused))
         # Hexadecimal after 0x, leading zeros as decimal, and comments, as
         # json.c reads a hand-written mod.json; not inside a string.
         self.assertEqual(overlaps.parse('[010, 08, 00, -007, 010e1, 0x10, -0x10, 0X1f, 0x7FFFFFFF, -0x80000000]'),
