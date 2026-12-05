@@ -1,10 +1,18 @@
 /* The fusion table against a plain list of the same rules: the latest rule for a
  * pair, in either order of the cards, before and after sealing and with rules
- * added after it was sealed. */
-#include "pc/cards/fusion_table.h"
+ * added after it was sealed. The table's file is built in here, with a malloc that
+ * gives NULL for 0 bytes, as a C library may. */
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
+
+static void *zero_is_null(size_t size)
+{
+    return size ? malloc(size) : NULL;
+}
+#define malloc zero_is_null
+#include "../../src/pc/cards/fusion_table.c"
+#undef malloc
 
 #define RULES 40000
 #define CARDS 300
@@ -85,6 +93,13 @@ int main(void)
     assert(FusionTable_Find(1, 2, &result, &at) && result == 3);
     assert(FusionTable_Find(2, 3, &result, &at) && result == 6 && at == 3);
     assert(!FusionTable_Find(1, 4, &result, &at));
+    /* All of them taken out before sealing (a refused mod's): sealed, empty, and added to again. */
+    FusionTable_Clear();
+    assert(FusionTable_Add(1, 2, 3, 1) && FusionTable_Add(2, 3, 6, 2));
+    FusionTable_Remove(0, 2);
+    assert(!FusionTable_Count() && FusionTable_Seal());
+    assert(!FusionTable_Find(1, 2, &result, &at));
+    assert(FusionTable_Add(4, 1, 8, 4) && FusionTable_Find(1, 4, &result, &at) && result == 8 && at == 4);
     FusionTable_Clear();
     /* The limit stands for memory running out. */
     FusionTable_LimitRows(2);

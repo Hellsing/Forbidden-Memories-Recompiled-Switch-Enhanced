@@ -90,6 +90,19 @@ int FusionTable_Seal(void)
     int highest = 0;
     if (sealed) return 1;
     if (seal_failed) return 0;
+    if (count == 0) {
+        /* Emptied by FusionTable_Remove (a refused mod's rules): nothing to sort, and malloc(0)
+         * may give NULL, which is no lack of memory. Add starts the arrays again. */
+        free(rows);
+        free(lows);
+        free(starts);
+        rows = NULL;
+        lows = NULL;
+        starts = NULL;
+        room = top = 0;
+        sealed = 1;
+        return 1;
+    }
     for (int i = 0; i < count; i++)
         if (lows[i] > highest) highest = lows[i];
     sorted = malloc((size_t)count * sizeof(*sorted));

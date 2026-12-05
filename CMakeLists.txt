@@ -1247,8 +1247,8 @@ if(BUILD_TESTING)
         add_test(NAME pc_card_art_cache COMMAND memories_card_art_cache_test)
         set_tests_properties(pc_card_art_cache PROPERTIES TIMEOUT 60)
     endif()
-    # The fusions mods add (src/pc/cards/fusion_table.c), against a plain list.
-    add_executable(memories_fusion_table_test tests/pc/fusion_table_test.c src/pc/cards/fusion_table.c)
+    # The fusions mods add (src/pc/cards/fusion_table.c, built into the test), against a plain list.
+    add_executable(memories_fusion_table_test tests/pc/fusion_table_test.c)
     target_include_directories(memories_fusion_table_test PRIVATE src)
     if(NOT MSVC)
         target_compile_options(memories_fusion_table_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
