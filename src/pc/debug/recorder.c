@@ -394,10 +394,21 @@ static void notify(const char *title, const char *format, const char *a, const c
  * caller said something already, as Recorder_HostAction does) or why not.
  * The game's thread only: notify's buffers are not thread-safe, which is why
  * the pack's own thread never calls it (replay_file.h). */
+#define PACK_SALVAGED 2       /* `quiet` of a recording the game was closed in (ReplayFile_Salvage) */
+#define PACK_SALVAGED_ENDED 3 /* ...of one it was closed in while it was packed: told as saved */
+
 static void report_pack(const char *file, int failed, const char *why, int quiet)
 {
-    if (failed) notify("Replay not saved", "The recording could not be packed into %s: %s", file, why);
-    else if (!quiet) notify("Replay saved", "%s%s", file, NULL);
+    if (failed) {
+        notify("Replay not saved", "The recording could not be packed into %s: %s", file, why);
+        /* A salvage's pack that failed is not tried at every start: its folder is the sweep's. */
+        if (quiet == PACK_SALVAGED || quiet == PACK_SALVAGED_ENDED) ReplayFile_SalvageFailed(file);
+    } else if (quiet == PACK_SALVAGED) {
+        /* The sentence alone: a phone's notice has no room for the path, which the log keeps. */
+        fprintf(stderr, "memories-pc: replay: recovered %s\n", file);
+        notify("Replay recovered", "The game was closed while it recorded; the replay was saved up to there.", NULL, NULL);
+    }
+    else if (!quiet || quiet == PACK_SALVAGED_ENDED) notify("Replay saved", "%s%s", file, NULL);
     else fprintf(stderr, "memories-pc: replay: saved %s\n", file);
 }
 
@@ -440,6 +451,20 @@ static void hold_pack(const char *file)
     span.tv_nsec = (long)(pack_hold_ms % 1000) * 1000000L;
     nanosleep(&span, NULL);
 }
+
+#ifdef __ANDROID__
+/* A recording the game was closed in, ended at its last frame (ReplayFile_Salvage): packed as a stopped one is, and
+ * told as recovered when its pack ends (report_pack). One that had its end (closed while it was packed) is told as saved. */
+static void salvaged(const char *file, unsigned long long recording_size, int had_end, void *context)
+{
+    char why[400];
+    const int quiet = had_end ? PACK_SALVAGED_ENDED : PACK_SALVAGED;
+    (void)context;
+    if (!ReplayFile_PackStart(file, recording_size, quiet, why, sizeof(why))) return;
+    fprintf(stderr, "memories-pc: replay: %s Packing %s on the game's thread.\n", why, file);
+    report_pack(file, ReplayFile_Finish(file, why, sizeof(why)) != 0, why, quiet);
+}
+#endif
 
 int Recorder_FinishPacking(void)
 {
@@ -2263,6 +2288,7 @@ static void tell_unverified(void)
 /* This process is the restart of a jump before the first checkpoint of a play from boot (D6, next.txt's `seek` line): the
  * play runs uncapped from its first frame to the target and lands there as any jump does. A client that followed the
  * restart (notes/agent-control.md, `seek`) asks the same `seek F` again and is answered where it lands. */
+#ifndef __ANDROID__ /* no jumps there yet (Recorder_Init) */
 static void seek_after_restart(unsigned target)
 {
     /* As Recorder_Seek has it, so the client's `seek F` once more is this jump's (a next.txt written by hand may say more). */
@@ -2280,6 +2306,7 @@ static void seek_after_restart(unsigned target)
     tell_unverified();
     seek_run();
 }
+#endif
 
 void Recorder_Init(void)
 {
@@ -2297,6 +2324,13 @@ void Recorder_Init(void)
         end_pauses = pause && *pause && strcmp(pause, "0");
     }
     if (hold && *hold && (pack_hold_ms = (unsigned)strtoul(hold, NULL, 10)) != 0) ReplayFile_SetPackHook(hold_pack);
+#ifdef __ANDROID__
+    /* A recording the app was killed in (in the background, most likely), ended at its last frame and packed, before the
+     * sweep below would take its folder for a leftover. Only here: the app runs one game process (SDLActivity is
+     * singleInstance; Restart and OpenWith run no game), so a recording with no E line is no other game's under way, as it
+     * may be on a desktop, where two games can share the folder. */
+    ReplayFile_Salvage(boot_asked ? boot_file : NULL, salvaged, NULL);
+#endif
     /* What an earlier game left in replays/ (a pack cut off by a kill or a crash): not the file this start
      * records to from its first frame, which has its own folder made below, and not what is fresh (a
      * game that shares the folder). The marker was taken by Recorder_Prepare: its name is still here. */
@@ -2369,9 +2403,15 @@ void Recorder_Init(void)
     if (state && *state) phase = WAITING;
     else begin();
     if (next_seek >= 0) {
+#ifdef __ANDROID__
+        /* Nothing there writes the line (Recorder_SeekRestart refuses); one written by hand is not taken either. */
+        fprintf(stderr, "memories-pc: replay: the jump replays/next.txt asked for is not taken: jumping in a replay is not "
+                        "on Android yet; the replay plays from its start\n");
+#else
         if (player_play && playing && !recording && !(state && *state)) seek_after_restart((unsigned)next_seek);
         else fprintf(stderr, "memories-pc: replay: the jump replays/next.txt asked for is not taken: it is for a player's replay "
                              "from boot, played and not recorded\n");
+#endif
         next_seek = -1;
     }
 }
@@ -2629,6 +2669,14 @@ int Recorder_Seek(unsigned target, char *why, size_t why_size)
     int source;
     const int by_remote = seek_by_remote;   /* this seek's only: taken whatever the answer */
     seek_by_remote = 0;
+#ifdef __ANDROID__
+    /* Replays record and play there, but do not jump yet: no checkpoint is taken by default and the remote and the strip
+     * are off, and a jump is refused here even when MEMORIES_REPLAY_CHECKPOINT_EVERY turns the checkpoints on (to measure
+     * them), before anything runs or loads. */
+    (void)slot, (void)source, (void)by_remote;
+    snprintf(why, why_size, "Jumping in a replay is not on Android yet.");
+    return -1;
+#endif
     if (!player_play) {
         snprintf(why, why_size, "no player's replay is playing (MEMORIES_PLAY of a .yfmreplay): there is nothing to jump in");
         return -1;
@@ -2738,7 +2786,7 @@ int Recorder_SeekRestart(long long frame, unsigned control_port, char *why, size
 #ifdef __ANDROID__
     (void)frame;
     (void)control_port;
-    snprintf(why, why_size, "Replays are not on Android yet.");
+    snprintf(why, why_size, "Jumping in a replay is not on Android yet.");
     return -1;
 #else
     restart_failed[0] = '\0';
@@ -2988,29 +3036,20 @@ int Recorder_Stop(void)
 
 int Recorder_Recording(void) { return recording; }
 int Recorder_PlayingReplay(void) { return player_play; }
+int Recorder_PadsInReplay(void) { return playing || recording; }
 
 void Recorder_RequestStart(void)
 {
-#ifdef __ANDROID__
-    /* The phone keeps its mixer thread (platform_common.c): no replay there yet. */
-    notify("Recording not started", "Replays are not on Android yet.", NULL, NULL);
-#else
     if (player_play) {
         notify("Recording not started", "A replay was played: File > Stop replay goes back to the title first.",
                NULL, NULL);
     } else if (!recording && !playing) {
         start_asked = 1;
     }
-#endif
 }
 
 int Recorder_BootRequest(const char *path, char *why, size_t why_size)
 {
-#ifdef __ANDROID__
-    (void)path;
-    snprintf(why, why_size, "Replays are not on Android yet.");
-    return -1;
-#else
     char file[600];
     if (recording || playing || player_play) {
         snprintf(why, why_size, recording ? "Already recording." :
@@ -3036,22 +3075,16 @@ int Recorder_BootRequest(const char *path, char *why, size_t why_size)
         return -1;
     }
     return 0;
-#endif
 }
 
 int Recorder_BootRestart(char *why, size_t why_size)
 {
-#ifdef __ANDROID__
-    snprintf(why, why_size, "Replays are not on Android yet.");
-    return -1;
-#else
     /* Does not return when the game restarts: the next start takes the name
      * (Recorder_Init) and records from its first frame. */
     if (Platform_RestartGame() >= 0) return 0;
     ReplayFile_DropNextRecord(); /* the request is taken back: no later start may record from it */
     snprintf(why, why_size, "The game could not restart itself.");
     return -1;
-#endif
 }
 
 void Recorder_HostAction(const char *what)
@@ -3093,4 +3126,10 @@ int Recorder_TakeNotice(char *title, size_t title_size, char *text, size_t text_
 {
     packs_ended();
     return NoticeQueue_Take(&notices, title, title_size, text, text_size);
+}
+
+int Recorder_NoticeWaiting(void)
+{
+    packs_ended();
+    return notices.count != 0;
 }

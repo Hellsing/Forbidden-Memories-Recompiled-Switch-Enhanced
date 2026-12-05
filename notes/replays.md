@@ -32,7 +32,10 @@ When a recording starts:
   earlier or later changed the game. At 100 % the queue's fill paces the
   game (`pace()`, which calls `AudioFifo_PaceGrid`, the one function the
   pacer test runs too): each VBlank's period is nudged
-  by at most 1/128 toward about 70 ms queued (3072 frames, ±512), and a
+  by at most 1/128 toward about 70 ms queued (3072 frames, ±512, or ± the
+  device's own pull where that is more, up to 1024: `AudioFifo_Burst`, the
+  latest pull that played, 1024 for AAudio on a phone, whose pulls swing
+  the fill a VBlank sees by that much), and a
   frame late after a stall does not catch up while the queue is above
   that, so the latency neither creeps up after stalls nor drifts with a
   device whose clock is a little off. Only when the host sleeps changes:
@@ -54,7 +57,8 @@ When a recording starts:
   it is the consumer's alone (the gate's ordering is unchanged), so the game
   sees the same. The
   HUD's audio line then shows the queue's own numbers: the
-  fill in ms, its underruns and the frames skipped.
+  fill in ms, its underruns and the frames skipped (and `MEMORIES_TRACE=frames`
+  logs them with the frame times, every 120 frames, for a run nobody watches).
 - A **start state** is taken and loaded at once (a short hitch), so the
   recording begins exactly as its playback will, with only what a state
   holds.
@@ -72,8 +76,9 @@ starts from the game as it is (a start state), this one restarts the game and
 records from its first frame, so the file holds **no start state**: nothing of
 the game's RAM, which is the disc's code and data, only what the player
 pressed and their own progress. Choose it when the replay is to be shared.
-It is menu-only (no key, so the Controls list does not grow) and not on
-Android, like the other replay items. It asks first, as Game > Restart game
+It is menu-only (no key, so the Controls list does not grow), and not in
+Android's menus yet, like the other replay items (the control channel's
+`record_boot` works there). It asks first, as Game > Restart game
 and File > Stop replay do ("Restart the game and record a replay from its
 first frame? Unsaved progress is lost."; Cancel is the default): a restart
 drops what is not saved; File > Play replay... asks the same once its file is
@@ -110,8 +115,9 @@ closed) has consumed a Play or Record request that, taken at `Recorder_Init`, wo
 have waited out its 120 s for the next start. That is accepted: the player asks
 again, and a request that cannot be honoured is not left to fire at a later,
 unrelated launch. `Recorder_Prepare` runs on Android too (`main()` is the same
-code there): it finds no marker, since nothing on the phone makes one (the
-replay items are off), and reads `MEMORIES_PLAY` only if the environment sets it.
+code there): its markers come from the control channel's `record_boot` (the
+replay items are not in the phone's menus yet), and it reads `MEMORIES_PLAY`
+when `environment.txt` sets it.
 When the restart itself fails,
 the request is taken back (`ReplayFile_DropNextRecord`, `ReplayFile_DropNext`)
 and the player is told: the menu with a notice, the control channel by
@@ -212,6 +218,28 @@ calls `notify`.
   every frame) or packing (its `.partial` grows) right now, and the time is
   long enough that a game that is paused for ten minutes is not taken for
   dead; what is left is 8 MB until the start after the hour.
+- **A recording the game was closed in** (Android). The phone may kill the
+  app while it is in the background, and a recording goes on there (the
+  clock stops, nothing is lost) until that happens. At the next start,
+  before the sweep above, `ReplayFile_Salvage` ends each `<file>.parts`
+  whose `recording.txt` has no `E` line: what follows its last whole `H`
+  line is cut (a line the kill tore, the inputs of a frame that never came),
+  an `E` at that line's VBlank and frame is written, and it is packed into
+  `<file>` on the pack thread. When the pack ends the notice says "Replay
+  recovered: the game was closed while it recorded; the replay was saved up
+  to there." One that has its `E` line (stopped, and killed while it was
+  packed) is packed as it is, and told as "Replay saved". A salvage whose
+  pack fails (a full disk) is told at that start and marked (a
+  `salvage-failed` file in the folder): the folder is the sweep's after. One
+  whose pack is cut off (the game closed again) is tried again. One with no
+  readable recording, neither an `H` nor an `E` line, or (from here) no
+  `start.state` is left to the sweep, as is one with its `E` line whose
+  `<file>` is there already; one with no `E` line beside a `<file>` is a
+  newer recording to that name: once it is ended the older file is removed,
+  and its pack takes the name. Only on Android, where the app runs one game process at a time
+  (`SDLActivity` is `singleInstance`; Restart and OpenWith run no game): on
+  a desktop a recording with no `E` line may be another game's under way,
+  so the hour's rule alone applies there.
 - **Test knobs**: `MEMORIES_REPLAY_PACK_HOLD_MS` makes every pack's thread
   sleep that long before it reads anything, and `MEMORIES_REPLAY_PACK_WAIT_MS`
   sets the bound of the waits (default 30 s); `player_replay_test.py` uses
@@ -692,8 +720,44 @@ state the state's own check relocates it or refuses it by name). A mod's own sto
 name colors, from its ini) plays from the recorder's copy, unless the data was left out (`big`, the
 mod's `replay_data: false`, `changed`), which the play says and the notice gives as a reason if it parts.
 
-Not on Android yet: there are no menu items, and the phone's mixer stays
-on its own thread.
+## Android
+
+Replays record and play on Android as on the desktop, with the stepped
+mixer (the AAudio stream pulls through `Platform_ThreadMix` and the queue,
+1024 frames at a time, which widens the pacer's band to that). What is not
+there yet:
+
+- **Menu rows.** Game > Record replay, Record replay from boot..., File > Play
+  replay... and Stop replay are not in the phone's menus. F8 (Record replay)
+  works from a keyboard, or a controller button bound to it in Controls. The
+  control channel's `record`, `record_boot` and `MEMORIES_PLAY` (from
+  `environment.txt`) work. The recorder's notices ("Replay saved", "Replay
+  out of step", "Replay recovered", a refusal) are shown: the menu takes them
+  where it is drawn, and a notice waiting makes the window repaint it
+  (`Recorder_NoticeWaiting`), which on a phone nobody touches nothing else
+  did. A notice that is up does not take the title's pad from a replay that
+  records or plays (`Recorder_PadsInReplay`, title_menu.c): the file does not
+  hold whether one was up, and a play from boot with "Replay recovered" up
+  parted at the title (frame 803 on the A22). That held on the desktop too.
+- **Jumps.** No checkpoint is taken by default, the remote and the strip are
+  off, and the control channel's `seek` answers `err Jumping in a replay is
+  not on Android yet.` even when `MEMORIES_REPLAY_CHECKPOINT_EVERY` turns the
+  checkpoints on (which it may, to measure them).
+- **A restart** (a recording from boot, a language, Apply & restart) ends a
+  recording first and waits for its pack (`Recorder_BeforeRestart`), as on
+  the desktop. The new process reads `environment.txt` again, so a control
+  client listens on the same port after it, and an `adb forward` stays: a
+  client follows it by connecting again
+  (`Game.follow_restart(reconnect_only=True)` in `tools/pc/yfm_control.py`).
+- **The background.** Home stops the game's clock; a recording goes on when
+  the app comes back. A kill meanwhile is recovered at the next start
+  (above).
+- **Memory.** On arm64 a block a `src/pc` unit allocates is in every save
+  state and is rolled back by a load (notes/macos-arm64.md), so the
+  recorder's script and header, the pack thread's buffers and the zip
+  writer's (`recorder.c`, `replay_file.c`, `import.c`) are allocated on the
+  host heap (`HOST_HEAP_UNITS`, tools/pc/build_arm64.py): a play from here
+  loads a start state from another session, whose tokens could meet them.
 
 ## Jumping in a replay
 
@@ -715,7 +779,7 @@ and the player's remote (S3: the pad, File > Replay; below, "The remote") are in
   point's lines twice.
 - Every `MEMORIES_REPLAY_CHECKPOINT_EVERY` VBlanks: by default **600** (10 s of game time) on the Windows game (i686 and x64)
   and the Linux game, where the seek's gate runs; **0, off**, on macOS arm64 (untested: a load under the arm64 heap rule has never
-  run there) and Android (A1 sets its number). 0 turns them off anywhere, and with them the seek. The first is taken at the
+  run there) and Android (until jumps come there; a jump is refused there whatever the number). 0 turns them off anywhere, and with them the seek. The first is taken at the
   first point that can take one. A point that cannot (below) does not count: the next one is due again.
 - A play **from here** has its start state (`start.state`, unpacked in `.playing/`) as its first checkpoint, read into the store
   at the play's first point (counted in the budget, never thinned, its pages shared with the next one's) with what the
@@ -931,7 +995,7 @@ replay...'s is: the play is the replay's, in its own folder, not the player's ru
   the remote acted on stay out of the game while they are held (`ReplayRemote_GameMask`, which `Recorder_Pads` clears from a
   pad that is the viewer's again): a Start that unpaused the end, a Cross that stepped it, an arrow that jumped do not reach
   the game as its own presses. A play stopped by a host action or a failed restart has no remote: the pads are the game's
-  again, as before. Off on Android until replays come there (A1).
+  again, as before. Off on Android until A3.
 - **File > Replay**: Back 10 s, Forward 10 s, To the start, Show timeline, enabled while the remote is on. They are the
   remote's presses (`ReplayRemote_Press`), not host actions: none ends the replay or cuts a running jump short.
 - **Seconds are VBlanks, a jump's target is a frame.** "10 s" is 600 VBlanks of the play (60 a second), from the VBlank of the

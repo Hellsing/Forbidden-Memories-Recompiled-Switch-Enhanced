@@ -2283,8 +2283,9 @@ static void record_boot_chosen(int button, int *quit)
 /* The replay rows as the recorder is, and its notices. */
 static void update_replay_items(void)
 {
-#ifndef __ANDROID__
-    char title[64], text[sizeof(notice.text)], chosen[1024];
+    char title[64], text[sizeof(notice.text)];
+#ifndef __ANDROID__ /* no replay rows there yet; the recorder's notices are shown below */
+    char chosen[1024];
     int recording = Recorder_Recording(), replay = Recorder_PlayingReplay(), remote = ReplayRemote_On(), m, i;
     for (m = 0; m < MENU_COUNT; m++)
         for (i = 0; i < menus[m].count; i++) {
@@ -2304,10 +2305,12 @@ static void update_replay_items(void)
         Item *item = &submenus[SUB_REPLAY].items[i];
         item->flags = (item->flags & ~ITEM_DISABLED) | (remote ? 0 : ITEM_DISABLED);
     }
+#endif
     if (!notice.shown && Recorder_TakeNotice(title, sizeof(title), text, sizeof(text))) {
         static const char *const ok[] = {"OK"};
         Menu_ShowNotice(title, text, ok, 1, 0, NULL);
     }
+#ifndef __ANDROID__
     switch (Platform_ChosenReplay(chosen, sizeof(chosen), text, sizeof(text))) {
     case 1: play_replay_ask(chosen); break;
     case -2: replay_not_played(text); break;

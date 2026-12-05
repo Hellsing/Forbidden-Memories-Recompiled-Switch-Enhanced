@@ -225,7 +225,7 @@ static int is_on(const RecorderPlay *play)
 {
 #ifdef __ANDROID__
     (void)play;
-    return 0;   /* no replays there before A1 */
+    return 0;   /* replays play there, but do not jump yet (Recorder_Seek): no remote */
 #else
     /* At its end the game is the viewer's: the remote has the pad only while the game is paused there (the end's pause, or
      * a later one). Before the play's first point (a play from here whose start state is not in yet, or was just loaded

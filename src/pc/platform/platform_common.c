@@ -853,7 +853,7 @@ static void pace(void)
     now = now_us();
     /* The grid, a stall's restart and the FIFO's nudge: fifo.h, which the
      * tests run too. */
-    wake = AudioFifo_PaceGrid(&pace_next, now, period, fifo_paces(), AudioFifo_Queued(&audio_fifo));
+    wake = AudioFifo_PaceGrid(&pace_next, now, period, fifo_paces(), AudioFifo_Queued(&audio_fifo), AudioFifo_Burst(&audio_fifo));
     while (now < wake) {
 #ifdef _WIN32
         sleep_toward(now, wake, ~0u);
@@ -1161,9 +1161,21 @@ int Platform_StartSilentAudio(void (*mix)(int16_t *, size_t), const char *dump_p
     return error ? -1 : 0;
 }
 
+/* The device thread's own mix in the 256-frame steps it always took (key-ons land on mix periods), however much its
+ * device pulls at once: only the FIFO sees the whole pull (AudioFifo_Burst). */
+static void thread_mix_steps(int16_t *out, size_t frames)
+{
+    while (frames) {
+        const size_t step = frames < 256 ? frames : 256;
+        thread_mix(out, step);
+        out += step * 2;
+        frames -= step;
+    }
+}
+
 void Platform_ThreadMix(int16_t *out, size_t frames)
 {
-    AudioFifoGate_Call(&fifo_gate, &audio_fifo, out, frames, thread_mix);
+    AudioFifoGate_Call(&fifo_gate, &audio_fifo, out, frames, thread_mix_steps);
 }
 
 static void stepped_audio(int on)
@@ -1180,6 +1192,9 @@ static void stepped_audio(int on)
         fprintf(stderr, "memories-pc: audio: the game thread mixes as the virtual clock steps; the device plays it "
                         "from a FIFO\n");
     } else if (stepped_by_request) {
+        if (!sink_drains)
+            fprintf(stderr, "memories-pc: audio: the device's last pull was %u frames (the pacer's band is that, from %u to %u)\n",
+                    (unsigned)AudioFifo_Burst(&audio_fifo), AUDIO_FIFO_BAND, AUDIO_FIFO_BAND_MOST);
         stepped_mixer = NULL;
         stepped_by_request = 0;
         mix_fraction = mix_owed = 0;

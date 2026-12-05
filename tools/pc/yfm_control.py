@@ -459,15 +459,74 @@ class Game:
             fields += ["restarted", "1"]
         return {fields[at]: int(fields[at + 1]) for at in range(0, len(fields) - 1, 2)}
 
-    def follow_restart(self, timeout: float = 60.0) -> dict[str, int]:
+    def follow_restart(self, timeout: float = 60.0, reconnect_only: bool = False) -> dict[str, int]:
         """A restart of a player's replay this client did not ask for: the replay remote's L2 (to the start), or its jump
         before the first checkpoint of a play from boot (notes/replays.md, "Jumping in a replay"). The game kept its port
         for the new game and let this client go, which sees the connection end (a command in flight then raises
         ControlError, or OSError on Windows): connect again to the new game as seek's own restart does (on Windows without
         the crash monitor the new game is a new process, which this Game then owns) and return its `info`. A restart that
-        failed leaves the same game listening again: this connects to it after a while, as seek does."""
-        self._follow_restart(timeout, getattr(self, "_game_itself", False))
+        failed leaves the same game listening again: this connects to it after a while, as seek does.
+
+        `reconnect_only`: a game this client did not start, reached through `adb forward` on an Android phone (its
+        MEMORIES_CONTROL comes from environment.txt, so the new process listens on the same port, and the forward stays): a
+        restart this client asked for (`record_boot`) or not. No process is looked at: this waits for the old game's end
+        (the connection's EOF), then connects again until the new game answers."""
+        if reconnect_only:
+            self._reconnect(timeout)
+        else:
+            self._follow_restart(timeout, getattr(self, "_game_itself", False))
         return self.info()
+
+    def _reconnect(self, timeout: float) -> None:
+        """follow_restart(reconnect_only=True). The old game answers nothing once its restart has begun, and its end
+        closes the connection; after that, whatever answers on the port is the new game. Through `adb forward` a connect
+        succeeds even when nothing listens on the phone yet, and is closed at once: so a connection counts only once an
+        `info` has come back on it."""
+        deadline = time.monotonic() + timeout
+        ended = self.connection is None
+        if self.connection is not None:
+            try:
+                self.connection.settimeout(max(0.1, deadline - time.monotonic()))
+                while self.connection.recv(1 << 16):
+                    pass
+                ended = True
+            except socket.timeout:
+                pass
+            except OSError:
+                ended = True   # reset: the game went
+            self.connection.close()
+        if not ended:
+            raise ControlError(f"the restart was not seen: the game kept the connection open for {timeout} s")
+        self.connection = None
+        self._buffer = b""
+        while time.monotonic() < deadline:
+            connection = None
+            try:
+                connection = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+                connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                # A new game may still be starting (MEMORIES_CONTROL_WAIT holds it at its first frame for a client).
+                connection.settimeout(max(0.1, deadline - time.monotonic()))
+                connection.sendall(b"info\n")
+                reply = b""
+                while b"\n" not in reply:
+                    chunk = connection.recv(1 << 16)
+                    if not chunk:
+                        raise OSError("closed before it answered")
+                    reply += chunk
+            except OSError:
+                if connection is not None:
+                    connection.close()
+                time.sleep(0.5)
+                continue
+            first, rest = reply.split(b"\n", 1)
+            if not first.startswith(b"ok"):
+                connection.close()
+                raise ControlError(f"info after a restart: {first.decode(errors='replace')}")
+            connection.settimeout(self.command_timeout)
+            self.connection = connection
+            self._buffer = rest
+            return
+        raise ControlError(f"the old game went, but no game answered on port {self.port} within {timeout} s of the restart")
 
     def _follow_restart(self, timeout: float, game_itself: bool) -> None:
         """The game restarts after its `ok restart`: it listens no more, and lets this client go once it has closed its end
