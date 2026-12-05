@@ -33,6 +33,7 @@ void GuestRuntime_ForbidHeapOnThisThread(int forbid); /* translated_alloc.c */
 #define MOST_MB 1048576ull
 #define WRITES 8 /* records the game's thread made, on their way to the disk */
 #define AHEAD 80 /* a duel's two decks */
+#define TMP_KEPT 3600 /* seconds another process's write may take before scan calls it a leftover */
 
 enum { TO_DO, TAKEN_BY_WORKER, TAKEN_BY_GAME, FINISHED };
 
@@ -87,6 +88,7 @@ static int write_head, write_count;
 static int ahead[AHEAD], ahead_count;
 static int waiting_for, waiting_got;
 static unsigned char *waiting_into;
+static int worker_idle, worker_scanned; /* waiting with nothing to do; past its scan */
 static int writing, writing_parts; /* a handle: the record the worker has made and is writing */
 static const unsigned char *writing_record;
 static int last_seen; /* a handle; atomic */
@@ -482,7 +484,8 @@ static void remove_oldest(void)
 
 /* What is in the folder, at once and not when the list is done, so a short session does
  * not keep an earlier build's files: those go, as does what a killed run left half
- * written or anything else; a file of the right name and size stays (reading it would
+ * written or anything else, but not another game's write on its way; a file of the
+ * right name and size stays (reading it would
  * be a read of everything at every start, and a bad one fails when it is read), the
  * ones no card of this run names go first when there is no room. 0: no folder. */
 static int scan(void)
@@ -496,8 +499,20 @@ static int scan(void)
         unsigned build = 0;
         int used = 0, handle = 0;
         struct stat info;
+        long pid = 0;
         if (item->d_name[0] == '.') continue;
         if (snprintf(path, sizeof(path), "%s/%s", directory, item->d_name) >= (int)sizeof(path)) continue;
+        if (sscanf(item->d_name, "%16llx-%8x.%ld.tmp%n", &key, &build, &pid, &used) == 3 && used &&
+            !item->d_name[used]) {
+            /* A write on its way (write_file): another game's from the same user folder, which
+             * renames it in a moment, unless it is ours by its process id or over an hour old,
+             * what a killed run left. */
+            if (pid != (long)getpid() && !stat(path, &info) && (int64_t)time(NULL) - (int64_t)info.st_mtime < TMP_KEPT)
+                continue;
+            remove(path);
+            continue;
+        }
+        used = 0;
         if (sscanf(item->d_name, "%16llx-%8x%n", &key, &build, &used) != 2 || item->d_name[used] || build != build_id ||
             stat(path, &info) || info.st_size != FILE_SIZE) {
             remove(path);
@@ -614,6 +629,9 @@ static void *work(void *unused)
     GuestRuntime_ForbidHeapOnThisThread(1);
 #endif
     going = scan() && count && record && most_files;
+    pthread_mutex_lock(&lock);
+    worker_scanned = 1;
+    pthread_mutex_unlock(&lock);
     while (going) {
         int handle, parts = 0, asked = 0, failed = 0, whole, written = 0;
         Entry *entry;
@@ -630,7 +648,9 @@ static void *work(void *unused)
                 break;
             }
             if ((handle = next_work(&asked)) != 0) break;
+            worker_idle = 1;
             pthread_cond_wait(&wake, &lock);
+            worker_idle = 0;
         }
         pthread_mutex_unlock(&lock);
         entry = &entries[handle - 1];
@@ -660,6 +680,24 @@ static void *work(void *unused)
     GuestRuntime_ForbidHeapOnThisThread(0);
 #endif
     return NULL;
+}
+
+int ArtCache_Scanned(void)
+{
+    int scanned;
+    pthread_mutex_lock(&lock);
+    scanned = !worker_running || worker_scanned;
+    pthread_mutex_unlock(&lock);
+    return scanned;
+}
+
+int ArtCache_Settled(void)
+{
+    int settled;
+    pthread_mutex_lock(&lock);
+    settled = !worker_running || (worker_idle && !write_count && !ahead_count && !writing);
+    pthread_mutex_unlock(&lock);
+    return settled;
 }
 
 static void make_folders(char *path)

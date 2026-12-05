@@ -649,7 +649,10 @@ written to. A file is named by the PNGs' paths, sizes and times (the time of the
 change too, which a tool that keeps a file's dates cannot keep; FAT and exFAT have no
 such time) and the build. It holds a length and a hash: one that does not check out counts
 as not there and is replaced.
-What an earlier build left goes as the thread starts.
+What an earlier build left goes as the thread starts, as does a write a killed run left
+half done; another game's write on its way from the same user folder (its
+`<key>-<build>.<pid>.tmp`, another process id, not an hour old) is left for that game
+to rename.
 
 `MEMORIES_ART_CACHE_MB` sets how much the folder may hold, 512 by default, counted as
 files of 16 KB each, what a file takes on a disk of 4 KB blocks (larger clusters take

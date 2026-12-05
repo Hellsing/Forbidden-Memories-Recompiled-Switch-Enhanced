@@ -51,4 +51,9 @@ void ArtCache_Prefer(const int *handles, int count);
  * `in_interrupt`, which may be NULL, says the caller is in the clock's interrupt
  * (MEMORIES_CLOCK=interrupt): nothing here then takes a lock, allocates or reads a file. */
 void ArtCache_Start(const char *directory, unsigned build, int (*in_interrupt)(void));
+/* For tests, which must not guess how long a disk takes: 1 once the thread has looked
+ * through the folder (what it removes at once is gone), and 1 when it has nothing left
+ * to do, every write handed to it on the disk (or it has stopped, or never ran). */
+int ArtCache_Scanned(void);
+int ArtCache_Settled(void);
 #endif

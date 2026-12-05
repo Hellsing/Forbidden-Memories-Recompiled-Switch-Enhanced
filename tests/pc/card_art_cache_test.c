@@ -95,6 +95,16 @@ static void put(const char *name, const char *text)
     assert(file && fputs(text, file) >= 0 && !fclose(file));
 }
 
+/* As a mod's file is between runs: written once. Written again it has a new change time,
+ * so another key (to the nanosecond where the system keeps that, as Linux 6.13's
+ * fine-grained times do), which a run that is to read the last run's files must not have. */
+static void put_once(const char *name, const char *text)
+{
+    char path[160];
+    snprintf(path, sizeof(path), "%s/%s", root, name);
+    if (access(path, F_OK)) put(name, text);
+}
+
 static int add_kind(int index, const char *art, const char *thumbnail, int transparent)
 {
     char a[160], t[160];
@@ -112,10 +122,9 @@ static int add(int index, const char *art, const char *thumbnail)
 static void add_many(int first, int n, int c, int *handles)
 {
     for (int i = 0; i < n; i++) {
-        char name[32], path[160], text[2] = {(char)c, 0};
+        char name[32], text[2] = {(char)c, 0};
         snprintf(name, sizeof(name), "p%d.png", first + i);
-        snprintf(path, sizeof(path), "%s/%s", root, name);
-        if (access(path, F_OK)) put(name, text); /* a run leaves a mod's files as they are */
+        put_once(name, text); /* a run leaves a mod's files as they are */
         handles[i] = add(first + i, name, NULL);
         assert(handles[i]);
     }
@@ -136,20 +145,33 @@ static int files_in(const char *suffix)
     return n;
 }
 
-/* The files settle: `wanted` of them, or as many as there will be. */
-static void wait_files(int wanted)
+/* The thread has nothing left to do, every write handed to it on the disk: however long
+ * the disk takes (a slow one takes seconds for a fsync), never a guess at it. */
+static void settle(void)
 {
-    int tries, last = -1, same = 0;
-    for (tries = 0; tries < 2000; tries++) {
-        int now = files_in(NULL);
-        if (wanted >= 0 && now == wanted) return;
-        same = now == last ? same + 1 : 0;
-        last = now;
-        if (wanted < 0 && same > 40) return;
+    for (int tries = 0; tries < 24000; tries++) { /* 120 s */
+        if (ArtCache_Settled()) return;
         wait_ms(5);
     }
-    fprintf(stderr, "%d files, %d wanted\n", last, wanted);
+    fprintf(stderr, "the thread did not settle\n");
     assert(0);
+}
+
+/* The thread has looked through the folder: what it removes at once is gone. */
+static void scanned(void)
+{
+    for (int tries = 0; tries < 24000; tries++) {
+        if (ArtCache_Scanned()) return;
+        wait_ms(5);
+    }
+    fprintf(stderr, "the thread did not scan\n");
+    assert(0);
+}
+
+/* `count` cards have begun to be made, by either thread. */
+static void wait_started(int count)
+{
+    for (int tries = 0; tries < 24000 && __atomic_load_n(&started_making, __ATOMIC_SEQ_CST) < count; tries++) wait_ms(5);
 }
 
 /* A run of the game, in a process of its own. */
@@ -251,8 +273,8 @@ static void fill_fifty(void)
 {
     add_many(0, 50, 'A', fifty);
     ArtCache_Start(cache, BUILD, NULL);
-    wait_files(50);
-    wait_ms(50);
+    settle();
+    assert(files_in(NULL) == 50);
     assert(__atomic_load_n(&made, __ATOMIC_SEQ_CST) == 50);
 }
 
@@ -265,7 +287,7 @@ static void from_disk(void)
         const unsigned char *record = ArtCache_Record(fifty[i], &parts);
         assert(record && record[0] == 'A' && record[CARD_ART_RECORD - 1] == 'A');
     }
-    wait_ms(50);
+    settle();
     assert(__atomic_load_n(&made, __ATOMIC_SEQ_CST) == 0);
     assert(files_in(NULL) == 50);
 }
@@ -284,7 +306,7 @@ static void spoiled_read(void)
     }
     assert(__atomic_load_n(&made, __ATOMIC_SEQ_CST) == 6);
     /* The worker puts them right: no file is short, and the next run reads them. */
-    wait_ms(100);
+    settle();
     assert(files_in(NULL) == 50);
 }
 
@@ -328,8 +350,7 @@ static void short_file_replaced(void)
 {
     add_many(0, 50, 'A', fifty);
     ArtCache_Start(cache, BUILD, NULL);
-    for (int tries = 0; tries < 400 && __atomic_load_n(&made, __ATOMIC_SEQ_CST) < 1; tries++) wait_ms(5);
-    wait_ms(50);
+    settle();
     assert(__atomic_load_n(&made, __ATOMIC_SEQ_CST) == 1);
 }
 
@@ -344,7 +365,8 @@ static void png_a(void)
     ArtCache_Start(cache, BUILD, NULL);
     record = ArtCache_Record(handle, &parts);
     assert(record && record[0] == 'C');
-    wait_files(1);
+    settle();
+    assert(files_in(NULL) == 1);
 }
 
 static void png_b(void)
@@ -385,7 +407,7 @@ static void no_stat(void)
     ArtCache_Start(cache, BUILD, NULL);
     record = ArtCache_Record(handle, &parts);
     assert(record && parts == ART_CACHE_THUMBNAIL && notes == 1);
-    wait_ms(60);
+    settle();
     assert(files_in(NULL) == 0);
 }
 
@@ -395,8 +417,8 @@ static void see_through_pair(int expect_made)
 {
     int parts = 0, plain, clear_one;
     const unsigned char *record;
-    put("s.png", "K");
-    put("st.png", "L");
+    put_once("s.png", "K");
+    put_once("st.png", "L");
     plain = add_kind(0, "s.png", "st.png", 0);
     clear_one = add_kind(1, "s.png", "st.png", 1);
     assert(plain && clear_one && plain != clear_one);
@@ -406,8 +428,8 @@ static void see_through_pair(int expect_made)
     assert(record && record[0] == 'K' && record[CARD_ART_RECORD - 1] == 'L');
     record = ArtCache_Record(clear_one, &parts);
     assert(record && record[0] == 'k' && record[CARD_ART_RECORD - 1] == 'l');
-    wait_files(2);
-    wait_ms(50);
+    settle();
+    assert(files_in(NULL) == 2);
     assert(__atomic_load_n(&made, __ATOMIC_SEQ_CST) == expect_made);
 }
 static void see_through_made(void) { see_through_pair(4); }
@@ -424,7 +446,7 @@ static void bad_thumbnail(void)
     put("bad.png", "x");
     handle = add(0, "g.png", "bad.png");
     ArtCache_Start(cache, BUILD, NULL);
-    wait_ms(60);
+    settle();
     assert(files_in(NULL) == 0);
     assert(!notes);
     record = ArtCache_Record(handle, &parts);
@@ -432,34 +454,48 @@ static void bad_thumbnail(void)
     /* The thumbnail in the record is the picture's, so that is the PNG to draw it from. */
     ArtCache_Paths(handle, &art, &thumbnail);
     assert(art && !thumbnail);
-    wait_ms(60);
+    settle();
     assert(files_in(NULL) == 0);
 }
 
 /* What an earlier build left, or a killed run, goes at once, long before the list is done;
- * a file no card names stays until the room is wanted. */
+ * a file no card names stays until the room is wanted, and so does another game's write
+ * on its way (its .tmp, by another process id, not an hour old). */
 static void stale_files(void)
 {
     static int handles[40];
-    char path[320];
+    char path[320], earlier[320], junk[320], ours[320], old[320], other[320];
+    struct timespec times[2];
     FILE *file;
     add_many(0, 40, 'S', handles); /* 200 ms each */
     snprintf(path, sizeof(path), "%s/cache", root);
     mkdir(path, 0755);
     mkdir(cache, 0755);
-    snprintf(path, sizeof(path), "%s/%016llx-%08x", cache, 0x77ull, BUILD + 1);
-    assert((file = fopen(path, "wb")) && !fclose(file));
-    snprintf(path, sizeof(path), "%s/%016llx-%08x.99.tmp", cache, 0x77ull, BUILD);
-    assert((file = fopen(path, "wb")) && !fclose(file));
-    snprintf(path, sizeof(path), "%s/junk", cache);
-    assert((file = fopen(path, "wb")) && !fclose(file));
+    snprintf(earlier, sizeof(earlier), "%s/%016llx-%08x", cache, 0x77ull, BUILD + 1);
+    assert((file = fopen(earlier, "wb")) && !fclose(file));
+    snprintf(junk, sizeof(junk), "%s/junk", cache);
+    assert((file = fopen(junk, "wb")) && !fclose(file));
+    /* This process's own: what an earlier run with the same id left. */
+    snprintf(ours, sizeof(ours), "%s/%016llx-%08x.%ld.tmp", cache, 0x77ull, BUILD, (long)getpid());
+    assert((file = fopen(ours, "wb")) && !fclose(file));
+    /* Another's, two hours old: a killed run's. */
+    snprintf(old, sizeof(old), "%s/%016llx-%08x.%ld.tmp", cache, 0x79ull, BUILD, (long)getpid() + 1);
+    assert((file = fopen(old, "wb")) && !fclose(file));
+    times[0].tv_sec = times[1].tv_sec = time(NULL) - 7200;
+    times[0].tv_nsec = times[1].tv_nsec = 0;
+    assert(!utimensat(AT_FDCWD, old, times, 0));
+    /* Another's, just written: that game renames it in a moment. */
+    snprintf(other, sizeof(other), "%s/%016llx-%08x.%ld.tmp", cache, 0x7Aull, BUILD, (long)getpid() + 2);
+    assert((file = fopen(other, "wb")) && !fclose(file));
     snprintf(path, sizeof(path), "%s/%016llx-%08x", cache, 0x78ull, BUILD);
     file = fopen(path, "wb");
     assert(file && !fseek(file, FILE_BYTES - 1, SEEK_SET) && fputc(0, file) == 0 && !fclose(file));
     ArtCache_Start(cache, BUILD, NULL);
-    wait_ms(100);
+    scanned();
     assert(__atomic_load_n(&started_making, __ATOMIC_SEQ_CST) < 40);
-    assert(files_in(NULL) == 1 && !files_in(".tmp"));
+    assert(access(earlier, F_OK) != 0 && access(junk, F_OK) != 0);
+    assert(access(ours, F_OK) != 0 && access(old, F_OK) != 0);
+    assert(access(other, F_OK) == 0);
     assert(access(path, F_OK) == 0);
 }
 
@@ -471,8 +507,7 @@ static void capped(void)
 {
     add_many(0, 100, 'A', hundred);
     ArtCache_Start(cache, BUILD, NULL);
-    wait_files(64); /* 1 MB of 16 KB files */
-    wait_ms(100);
+    settle(); /* 1 MB of 16 KB files */
     assert(files_in(NULL) == 64 && __atomic_load_n(&made, __ATOMIC_SEQ_CST) == 64);
 }
 
@@ -483,7 +518,7 @@ static void capped_again(void)
     int parts = 0, on_disk = 0;
     add_many(0, 100, 'A', hundred);
     ArtCache_Start(cache, BUILD, NULL);
-    wait_ms(100);
+    settle();
     assert(__atomic_load_n(&made, __ATOMIC_SEQ_CST) == 0);
     for (int i = 0; i < 100; i++) {
         const unsigned char *record = ArtCache_Record(hundred[i], &parts);
@@ -491,7 +526,7 @@ static void capped_again(void)
     }
     on_disk = __atomic_load_n(&made, __ATOMIC_SEQ_CST);
     assert(on_disk == 36);
-    wait_ms(150);
+    settle();
     assert(files_in(NULL) == 64);
 }
 
@@ -500,8 +535,7 @@ static void second_list(void)
     static int handles[64];
     add_many(1000, 64, 'B', handles);
     ArtCache_Start(cache, BUILD, NULL);
-    for (int tries = 0; tries < 800 && __atomic_load_n(&made, __ATOMIC_SEQ_CST) < 64; tries++) wait_ms(5);
-    wait_ms(80);
+    settle();
     assert(__atomic_load_n(&made, __ATOMIC_SEQ_CST) == 64);
     assert(files_in(NULL) == 64);
 }
@@ -522,14 +556,14 @@ static void cap_of_nothing(void)
 {
     add_many(0, 50, 'A', fifty);
     ArtCache_Start(cache, BUILD, NULL);
-    wait_ms(100);
+    settle();
     assert(files_in(NULL) == 0);
     assert(__atomic_load_n(&made, __ATOMIC_SEQ_CST) == 0);
     for (int i = 0; i < 50; i++) {
         int parts = 0;
         assert(ArtCache_Record(fifty[i], &parts));
     }
-    wait_ms(50);
+    settle();
     assert(files_in(NULL) == 0);
 }
 
@@ -548,7 +582,7 @@ static void write_fails(void)
     signal(SIGXFSZ, SIG_IGN);
     assert(!setrlimit(RLIMIT_FSIZE, &one));
     ArtCache_Start(cache, BUILD, NULL);
-    wait_ms(120);
+    settle(); /* it stops at the first write that fails */
     /* One record to find out, and the list is left alone. */
     assert(__atomic_load_n(&made, __ATOMIC_SEQ_CST) == 1);
     assert(files_in(NULL) == 0 && !files_in(".tmp"));
@@ -568,7 +602,7 @@ static void no_folder(void)
     snprintf(path, sizeof(path), "%s/cache", root);
     assert((file = fopen(path, "wb")) && !fclose(file));
     ArtCache_Start(cache, BUILD, NULL);
-    wait_ms(60);
+    settle();
     assert(__atomic_load_n(&made, __ATOMIC_SEQ_CST) == 0);
     for (int i = 0; i < 100; i++) {
         int parts = 0;
@@ -586,7 +620,7 @@ static void asks_for_what_is_being_made(void)
     const unsigned char *record;
     add_many(0, 1, 'S', handles);
     ArtCache_Start(cache, BUILD, NULL);
-    for (int tries = 0; tries < 400 && !__atomic_load_n(&started_making, __ATOMIC_SEQ_CST); tries++) wait_ms(1);
+    wait_started(1);
     record = ArtCache_Record(handles[0], &parts);
     assert(record && record[0] == 'S' && parts == 3);
     assert(__atomic_load_n(&started_making, __ATOMIC_SEQ_CST) == 1);
@@ -602,7 +636,8 @@ static void game_makes_many(void)
         int parts = 0;
         assert(ArtCache_Record(handles[i], &parts));
     }
-    wait_files(200);
+    settle();
+    assert(files_in(NULL) == 200);
 }
 
 /* The decks first, the last of them first; then on from the last card seen. */
@@ -616,7 +651,7 @@ static void decks_first(void)
     wanted[2] = handles[11];
     ArtCache_Prefer(wanted, 3);
     ArtCache_Start(cache, BUILD, NULL);
-    for (int tries = 0; tries < 2000 && __atomic_load_n(&started_making, __ATOMIC_SEQ_CST) < 4; tries++) wait_ms(5);
+    wait_started(4);
     assert(__atomic_load_n(&order[0], __ATOMIC_SEQ_CST) == 11);
     assert(__atomic_load_n(&order[1], __ATOMIC_SEQ_CST) == 5);
     assert(__atomic_load_n(&order[2], __ATOMIC_SEQ_CST) == 20);

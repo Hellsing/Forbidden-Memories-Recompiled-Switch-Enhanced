@@ -1245,7 +1245,7 @@ if(BUILD_TESTING)
         target_include_directories(memories_card_art_cache_test PRIVATE src)
         target_link_libraries(memories_card_art_cache_test PRIVATE Threads::Threads)
         add_test(NAME pc_card_art_cache COMMAND memories_card_art_cache_test)
-        set_tests_properties(pc_card_art_cache PROPERTIES TIMEOUT 60)
+        set_tests_properties(pc_card_art_cache PROPERTIES TIMEOUT 600)
     endif()
     # The fusions mods add (src/pc/cards/fusion_table.c, built into the test), against a plain list.
     add_executable(memories_fusion_table_test tests/pc/fusion_table_test.c)

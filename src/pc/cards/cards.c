@@ -2563,12 +2563,18 @@ static const unsigned char *own_art(int id, int part)
 static unsigned short art_shown_ids[ART_SHOWN];
 static unsigned art_shown_next;
 
+/* A card first drawn in the clock's tick (MEMORIES_CLOCK=interrupt: a signal on this very thread) comes here
+ * too, between any two steps of a call it cut into: the slot is taken in one compare-and-swap, so the two
+ * never take the same one, and the ring skips none. At worst both add the same card, which a load reads twice. */
 static void art_shown(int id)
 {
-    unsigned i;
+    unsigned i, at, next;
     for (i = 0; i < ART_SHOWN; i++) if (art_shown_ids[i] == id) return;
-    art_shown_ids[art_shown_next] = (unsigned short)id;
-    art_shown_next = (art_shown_next + 1) % ART_SHOWN;
+    at = __atomic_load_n(&art_shown_next, __ATOMIC_RELAXED);
+    do {
+        next = (at + 1) % ART_SHOWN;
+    } while (!__atomic_compare_exchange_n(&art_shown_next, &at, next, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+    art_shown_ids[at] = (unsigned short)id;
 }
 
 int Cards_ArtShown(unsigned short *ids, int max)
