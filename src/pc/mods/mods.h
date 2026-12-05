@@ -312,11 +312,16 @@ unsigned Mods_FusionsHash(int mod); /* 0 with none */
 /* A mod that memory ran out for as it was applied: listed for the next start, which
  * this makes happen, once (mod_budget.h). The player sees `why` on it in the Mods
  * window. If there can be no restart it comes back with the mod off, and the game goes
- * on without it. Mods_SetRestart says how, Mods_Applied that the start got through. */
+ * on without it. Mods_SetRestart says how, Mods_Applied that the start got through.
+ * While a replay is held nothing is listed and nothing restarts: the replay's mods are
+ * not the player's. */
 void Mods_RefuseApplying(const char *id, const char *why);
 void Mods_SetRestart(int (*restart)(void), unsigned build);
 void Mods_Applied(void);
 int Mods_Refused(int mod); /* off for this run for lack of memory; its status says why */
+/* How many Mods_RefuseApplying went on without the mod (no restart) in this process: what
+ * they added before the refusal (a mod's cards, when its fusions are refused) stays. */
+int Mods_RefusedInPlace(void);
 /* "cards", also not in the manifest: read for Mods_VisitCards and kept until
  * Mods_CardsRelease, as Cards_Build ends; or a document of them for the caller, which
  * Json_Frees it. */

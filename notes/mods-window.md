@@ -619,13 +619,24 @@ its line, so the next start tries it; so does a change to one of those three. A 
 mod is off, not failed: it stops no other change from being applied. An out-of-memory
 kill by the system leaves no line: the next start tries again.
 
-A start that took a replay to play or a recording from boot never restarts for a refusal
-(main.c passes no restart when `Recorder_StartTaken`, and `Mods_RefuseApplying` takes
-none while a replay is held): the markers that asked for them were taken as the game
-started (`Recorder_Prepare`), so a restart would come up without them. The mod goes off
-there and then, and a replay that names it says so among its differences ("mod X 1:
-recorded, here it is refused: ...", `Mods_ReplayDifferences`), as it does for a replay
-whose mod is too big for the device at the scan.
+A start that took a replay to play never restarts for a refusal, and writes no line
+(`Mods_RefuseApplying` does neither while a replay is held; `Recorder_RestartForMods`
+refuses a start that plays): the marker that asked for the play was taken as the game
+started (`Recorder_Prepare`), so a restart would come up without it, and the replay's mods
+are not the player's, whose own starts the line would change. The mod goes off there and
+then, and a replay that names it says so among its differences ("mod X 1: recorded, here
+it is refused: ...", `Mods_ReplayDifferences`), as it does for a replay whose mod is too
+big for the device at the scan.
+
+A start that took a recording from boot does restart: nothing of the recording is on the
+disk yet (`Recorder_Init` begins it after the cards are built), so `Recorder_RestartForMods`
+writes `replays/next-record.txt` again first and the restarted game records from its first
+frame with the mod left out at the scan. When the mod goes off in place instead (no line
+could be written, the restart failed, or this is the start after one), what it added before
+the refusal stays, its cards included, while the recording's mod list would not name it: a
+play could not add those cards back. So no recording is made (`Mods_RefusedInPlace`,
+`Recorder_ModsRefusedInPlace`, main.c) and a notice says so; Game > Record replay from
+boot... asks again.
 
 ## A card's art
 

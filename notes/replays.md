@@ -345,8 +345,11 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
 - **A mod the device has no memory for** ([mods-window.md](mods-window.md#mods-too-big-for-the-machine)): one the
   replay names that is too big at the scan, or that memory runs out for as it is applied, is off for the play, and
   the differences say so (`mod X 1: recorded, here it is refused: ...`). A refusal during a play never restarts the
-  game, which would come up without the play (the marker is taken), and neither does one during a start that
-  records from boot (`Recorder_StartTaken`, main.c).
+  game, which would come up without the play (the marker is taken), and writes nothing to `refused-mods.txt`, so
+  the player's own starts are as they were. One during a start that records from boot restarts with
+  `replays/next-record.txt` written again (`Recorder_RestartForMods`), so the recording starts with the mod left
+  out at the scan; when it goes off in place instead, its cards stay in the list, and no recording is made, with
+  a notice (`Recorder_ModsRefusedInPlace`, main.c).
 - **Mod cards' art** (`card_art_cache.c`): a record is the same bytes whether the cache is cold, warm or off, so
   it changes nothing a play sees. The pictures drawn from a card's PNG above the console's size are known from a
   card's first sight in the run; a start state carries the last 160 cards shown (`card-art-shown`) and its load

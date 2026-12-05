@@ -292,8 +292,9 @@ int main(int argc, char **argv)
      * it reads the mods (loading.h). */
     Loading_SetQuit(quit_while_loading);
     /* A mod refused for memory as it is applied restarts the game once without it (mods.h), but not a start
-     * that took a replay to play or a recording from boot: the restart would lose it, so the mod goes off in place. */
-    Mods_SetRestart(Recorder_StartTaken() ? NULL : Platform_RestartGame, Memories_StateBuildId());
+     * that took a replay to play: the restart would lose it, so the mod goes off in place. A recording from boot
+     * is asked for again by the restart (recorder.h). */
+    Mods_SetRestart(Recorder_RestartForMods, Memories_StateBuildId());
     if (Platform_Open("Yu-Gi-Oh! Forbidden Memories") != 0) {
         return 1;
     }
@@ -303,6 +304,9 @@ int main(int argc, char **argv)
     Loading_Step("Text and fonts", 0, 0);
     Text_Build();   /* the mods' translations and fonts, which the cards' names may use */
     Cards_Build();
+    /* A mod that went off in place left what it added (its cards): a recording from boot of this start
+     * could not be played back, so it is not made. */
+    if (Mods_RefusedInPlace()) Recorder_ModsRefusedInPlace();
     Mods_Applied();
     {
         char folder[1024];

@@ -359,10 +359,10 @@ def settings_whole(lines: list[str], meta: dict) -> None:
 
 def record_from_boot_item(work: Path, tag: str = "boot-item", game_settings: dict | None = None,
                           presses: str = "700:0008,706:0000,800:4000,806:0000,950:4000,956:0000",
-                          frames: int = 1500, prepare=None, env: dict | None = None) -> Path:
+                          frames: int = 1500, prepare=None, env: dict | None = None, before_request=None) -> Path:
     """The control channel's `record_boot`, from a game that is well into its run, with `game_settings` (by
     key) in the player's settings.txt: the restarted game reads them and records them, pressing `presses`
-    until frame `frames`."""
+    until frame `frames`. `before_request(user)` runs just before the request, with the game running."""
     file = work / f"{tag}.yfmreplay"
     user = work / f"{tag}-player"
     (user / "decks").mkdir(parents=True)
@@ -385,6 +385,8 @@ def record_from_boot_item(work: Path, tag: str = "boot-item", game_settings: dic
         except yfm_control.ControlError as refused:
             assert ".yfmreplay" in str(refused), refused
         assert not (user / "replays/next-record.txt").exists(), "a refused request was left for the next start"
+        if before_request:
+            before_request(user)
         game.command(f"record_boot {file}")   # "ok", then the restart
         wait_for_package(game, file)
     finally:
@@ -428,6 +430,78 @@ def play_from_boot_item(work: Path, file: Path) -> None:
     assert (user / "replays/.playing/progress/decks/DEADBEEF.txt").is_file(), "the replay's progress was not unpacked"
     count = checked(file, played, "recorded from boot by the restart")
     assert count > 500, count
+
+
+REFUSED_MOD = {"id": "fusing", "name": "Fusing", "version": "1", "enabled": True,
+               "cards": [{"id": "a", "copy": 1, "name": "Fusing A"}, {"id": "b", "copy": 2, "name": "Fusing B"}],
+               "fusions": [{"with": [1, 2], "result": 3}, {"with": [1, 4], "result": 5}]}
+
+
+def a_refusal_while_recording_from_boot(work: Path) -> None:
+    """A mod whose fusions memory runs out for (MEMORIES_FUSION_ROWS_MAX=1, its two rules) as the start that
+    records from boot applies it: that start has added its cards already, so a recording made there would name
+    no such mod and hold its cards, and could not be played back. The start restarts with the request put back
+    (Recorder_RestartForMods); the next has the mod refused at the scan (refused-mods.txt) and records, and the
+    file plays frame for frame on a player who has the mod. Installed while the first game runs, so that the
+    start the request restarts into is the first to see it."""
+    def install_fusing(user: Path) -> None:
+        (user / "mods/fusing").mkdir(parents=True)
+        (user / "mods/fusing/mod.json").write_text(json.dumps(REFUSED_MOD), encoding="utf-8")
+
+    file = record_from_boot_item(work, "refused-boot", dict(SHIPPED_OFF), env={"MEMORIES_FUSION_ROWS_MAX": "1", "MEMORIES_TRACE": "mods"},
+                                 before_request=install_fusing)
+    user = work / "refused-boot-player"
+    listed = (user / "refused-mods.txt").read_text(encoding="utf-8")
+    assert "fusing\t" in listed, f"the refusal was not written down: {listed!r}"
+    log = (work / "refused-boot" / "game.log").read_text(encoding="utf-8", errors="replace")
+    assert "fusing: refused: not enough memory for its fusions" in log, "the start that records was not the one refusing"
+    assert log.count("from boot (the mods hashed in") == 1, "not one recording from boot"
+    assert "Recording not started" not in log, "the recording was dropped instead of asked for again"
+    recorded = facts(recording_lines(file), *MOD_FACTS)
+    assert "fusing" not in recorded.get("mod-set", "") and "fusing" not in recorded.get("mods", ""), recorded
+    viewer = work / "refused-viewer"
+    install_fusing(viewer)
+    played = work / "refused-played.txt"
+    out = run_game(environment(viewer, MEMORIES_PLAY=str(file), MEMORIES_RECORD=str(played)), work / "refused-play.log")
+    assert "replay: playing" in out and not differs(out), f"the play differs: {differs(out)}"
+    assert facts(played, "data-signatures") == facts(recording_lines(file), "data-signatures"), "the cards are not the recording's"
+    count = checked(file, played, "recorded from boot after a refusal")
+    print(f"player_replay_test: a refusal as the recording from boot began restarted it: the mod left out at the "
+          f"scan, {count} frames played as recorded")
+
+
+def a_refusal_in_place_drops_the_recording(work: Path) -> None:
+    """The same refusal when it cannot restart (refused-mods.txt cannot be written: a folder stands where its
+    temporary file goes): the mod goes off in place, its cards stay, and no recording is made, with the notice
+    Recorder_ModsRefusedInPlace gives; nothing of it is left in replays/ for a later start to recover."""
+    tag = "dropped-boot"
+    file = work / f"{tag}.yfmreplay"
+    user = work / f"{tag}-player"
+    (user / "refused-mods.txt.tmp").mkdir(parents=True)
+    game = yfm_control.Game(EXE, out=work / tag, env={"MEMORIES_USER_DIR": str(user), "MEMORIES_DUMP_FRAME": "600",
+                                                      "MEMORIES_DUMP_PATH": str(work / f"{tag}.ppm"),
+                                                      "MEMORIES_FUSION_ROWS_MAX": "1", "MEMORIES_TRACE": "mods",
+                                                      "SDL_AUDIODRIVER": "dummy"},
+                            settings={"mod.3d-monsters": 0, "mod.hand-camera": 0})
+    try:
+        game.wait_until(lambda g: g.info()["frame"] >= 300, 3000, what="frame 300")
+        (user / "mods/fusing").mkdir(parents=True)
+        (user / "mods/fusing/mod.json").write_text(json.dumps(REFUSED_MOD), encoding="utf-8")
+        game.command(f"record_boot {file}")
+        told = log_until(Path(game.log_path), lambda text: "a recording made now could not be played back" in text, 300)
+        assert "Recording not started" in told, f"no notice that the recording was dropped; see {game.log_path}"
+        deadline = time.monotonic() + 300
+        while (game.process.poll() is None or restarted_games(game.process.pid)) and time.monotonic() < deadline:
+            time.sleep(0.5)
+    finally:
+        end_restarted_games(game.process.pid)
+        game.close()
+    log = Path(game.log_path).read_text(encoding="utf-8", errors="replace")
+    assert "fusing: refused: not enough memory for its fusions" in log
+    assert "record: recording to" not in log, "a recording was made after a refusal in place"
+    assert not file.exists() and not Path(str(file) + ".parts").exists(), "a recording, or its parts, was left"
+    assert not (user / "replays/next-record.txt").exists(), "the request was left for a later start"
+    print("player_replay_test: a refusal in place as the recording from boot began dropped it, with a notice")
 
 
 def record_at_run_time(work: Path) -> Path:
@@ -2160,6 +2234,8 @@ def main() -> int:
         mod_data_stays_the_replays_after_a_stop(work, data_file)
         mod_data_from_here(work)
         mod_data_hostile_ini(work)
+        a_refusal_while_recording_from_boot(work)
+        a_refusal_in_place_drops_the_recording(work)
     except BaseException:
         print(f"player_replay_test: kept {str(work).encode('ascii', 'backslashreplace').decode()}")   # the console may not take the path
         raise

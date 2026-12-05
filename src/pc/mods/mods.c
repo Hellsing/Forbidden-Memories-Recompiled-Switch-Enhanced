@@ -5684,6 +5684,7 @@ static void replay_check_options(int index)
 
 static int (*restart_game)(void);
 static unsigned running_build;
+static int refused_in_place;   /* Mods_RefuseApplying went on without the mod, no restart */
 
 void Mods_SetRestart(int (*restart)(void), unsigned build)
 {
@@ -6011,13 +6012,17 @@ void Mods_RefuseApplying(const char *id, const char *why)
     snprintf(text, sizeof(text), "%s: turn it on to try again", why);
     /* Never while a replay is held: Recorder_Prepare has taken the request to play it, so a
      * restart would come up without the play. It goes on without the mod, and the replay's
-     * differences say so (Mods_ReplayDifferences). */
-    if (refused_file(path, sizeof(path)) &&
+     * differences say so (Mods_ReplayDifferences). Nor is the refusal written down then: the
+     * replay's mods are not the player's, and refused-mods.txt would leave the mod out of the
+     * player's own starts until it is turned on again. A recording from boot runs the player's
+     * own mods, so it writes the line (the restart that records again leaves the mod out). */
+    if (!replay_held && refused_file(path, sizeof(path)) &&
         ModBudget_Refuse(path, id, mods[index].file_size, mods[index].file_time, running_build, text) &&
-        restart_game && !replay_held && !ModBudget_Restarted(path) && ModBudget_SetRestarted(path, 1) &&
-        ModBudget_Restarted(path))
+        restart_game && !ModBudget_Restarted(path) && ModBudget_SetRestarted(path, 1) && ModBudget_Restarted(path))
         restart_game();
-    /* No restart: no room to say so, this is the start after one, or a replay plays. On without it. */
+    /* No restart: no room to say so, this is the start after one, a replay plays, or the restart
+     * did not happen. On without it; main.c asks Mods_RefusedInPlace once the cards are built. */
+    refused_in_place++;
     activate(index, 0);
     mods[index].enabled = 0;
     refuse(&mods[index], text);
@@ -6031,6 +6036,7 @@ void Mods_Applied(void)
 }
 
 int Mods_Refused(int index) { return at(index) && mods[index].refused; }
+int Mods_RefusedInPlace(void) { return refused_in_place; }
 
 void Mods_Load(void)
 {

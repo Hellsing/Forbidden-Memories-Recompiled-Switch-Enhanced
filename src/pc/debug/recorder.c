@@ -3036,7 +3036,30 @@ int Recorder_Stop(void)
 
 int Recorder_Recording(void) { return recording; }
 int Recorder_PlayingReplay(void) { return player_play; }
-int Recorder_StartTaken(void) { return playing || plain_play || boot_taken == 0; }
+int Recorder_RestartForMods(void)
+{
+    if (playing || plain_play || player_play) return -1;   /* the restart would come up without the play */
+    if (boot_taken == 0) {
+        /* Nothing of the recording is on the disk yet (Recorder_Init begins it, after the mods are
+         * applied and the cards built): the marker goes back, and the restarted game records from its
+         * first frame with the mod refused at the scan. */
+        if (recording || ReplayFile_SetNextRecord(boot_file)) return -1;
+        if (Platform_RestartGame() >= 0) return 0;
+        ReplayFile_DropNextRecord(); /* as Recorder_BootRestart: no later start may record from it */
+        return -1;
+    }
+    return Platform_RestartGame();
+}
+
+void Recorder_ModsRefusedInPlace(void)
+{
+    if (boot_taken != 0 || recording || playing || plain_play) return;
+    boot_taken = REPLAY_MARKER_NONE; /* Recorder_Init records nothing, and keeps no name from the sweeps */
+    notify("Recording not started",
+           "A mod was refused for lack of memory as the game started, and the game could not restart without it: "
+           "a recording made now could not be played back. The Mods window says which mod; Game > Record replay "
+           "from boot... asks again.", NULL, NULL);
+}
 int Recorder_PadsInReplay(void) { return playing || recording; }
 
 void Recorder_RequestStart(void)

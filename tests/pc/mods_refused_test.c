@@ -70,14 +70,58 @@ int main(int argc, char **argv)
         for (int i = 0; i < Mods_Count(); i++) enabled[i] = Mods_Enabled(i);
         assert(Mods_Validate(enabled, error, sizeof(error)));
         assert(Settings_GetNamed("mod.big", 1) == 1 && Settings_GetNamed("mod.needs-big", 1) == 1);
+        /* Turned on again, the big one leaves what needs it refused and unticked: still nothing stops a change,
+         * and ticking that one too lifts its refusal as well. */
+        Mods_SetEnabled(mod_named("big"), 1);
+        for (int i = 0; i < Mods_Count(); i++) enabled[i] = Mods_Enabled(i);
+        assert(enabled[mod_named("big")] && !enabled[mod_named("needs-big")]);
+        assert(Mods_Validate(enabled, error, sizeof(error)));
+        Mods_SetEnabled(mod_named("needs-big"), 1);
+        assert(!Mods_Refused(mod_named("needs-big")));
+        for (int i = 0; i < Mods_Count(); i++) enabled[i] = Mods_Enabled(i);
+        assert(Mods_Validate(enabled, error, sizeof(error)));
+    } else if (!strcmp(argv[1], "replay-budget")) {
+        /* A replay that names only the big one, which is too big at the scan; what needs it is on in the player's
+         * settings. After the play (its settings laid off, the settings read again: Mods_Load once more) what
+         * needs it is neither on nor in the way: the mods window's choice (Mods_Enabled) validates, and no
+         * change is taken while the replay's mods are held. */
+        char path[1024];
+        FILE *file;
+        setup(root);
+        assert(!setenv("MEMORIES_MOD_BUDGET_MB", "1", 1));
+        write_text("mods/big/mod.json", "{\"id\":\"big\",\"enabled\":true,\"pad\":\"");
+        snprintf(path, sizeof(path), "%s/mods/big/mod.json", root);
+        assert((file = fopen(path, "ab")) != NULL);
+        for (int i = 0; i < 110000; i++) assert(fputs("0123456789012345678901234567890123456789", file) >= 0);
+        assert(fputs("\"}", file) >= 0 && !fclose(file));
+        Mods_ReplayBegin(0);
+        assert(!Mods_ReplayAdd("big", 0, 0, 0, "1", NULL, 0));
+        Settings_Load();
+        Mods_Load();
+        assert(Mods_Refused(mod_named("big")) && !Mods_Active(mod_named("big")));
+        assert(!Mods_Active(mod_named("needs-big")) && !Mods_Enabled(mod_named("needs-big")));
+        Mods_ReplayOver();
+        Settings_DropOverrides();
+        Settings_Load();
+        Mods_Load();
+        assert(!Mods_Active(mod_named("needs-big")) && !Mods_Enabled(mod_named("needs-big")));
+        assert(!Mods_Active(mod_named("big")) && !Mods_Enabled(mod_named("big")));
+        for (int i = 0; i < Mods_Count(); i++) enabled[i] = Mods_Enabled(i);
+        assert(Mods_Validate(enabled, error, sizeof(error)));
+        Mods_SetEnabled(mod_named("big"), 1);   /* held: nothing changes until the game restarts */
+        assert(Mods_Refused(mod_named("big")) && !Mods_Enabled(mod_named("big")));
+        snprintf(listed, sizeof(listed), "%s/refused-mods.txt", root);
+        assert(access(listed, F_OK) != 0);
     } else if (!strcmp(argv[1], "restart")) {
         setup(root);
         Settings_Load();
         Mods_Load();
         assert(Mods_Active(mod_named("big")));
         /* The first time it restarts: the fake comes back, as a failed restart would. */
+        assert(!Mods_RefusedInPlace());
         Mods_RefuseApplying("big", "not enough memory for its fusions");
         assert(restarts == 1 && !Mods_Active(mod_named("big")) && Mods_Refused(mod_named("big")));
+        assert(Mods_RefusedInPlace() == 1);   /* the fake came back: on without it, which main.c is told */
         assert(strstr(Mods_Status(mod_named("big")), "not enough memory") && !Mods_Failed(mod_named("big")));
         /* A second one, with the restart still on the disk, does not. */
         Mods_RefuseApplying("small", "not enough memory for its fusions");
@@ -114,8 +158,11 @@ int main(int argc, char **argv)
         assert(Mods_Active(mod_named("big")) && !Mods_ReplayDifferences(NULL, 0));
         Mods_RefuseApplying("big", "not enough memory for its fusions");
         assert(!restarts && !Mods_Active(mod_named("big")) && Mods_Refused(mod_named("big")));
+        assert(Mods_RefusedInPlace() == 1);
         snprintf(listed, sizeof(listed), "%s/refused-mods.txt", root);
         assert(!ModBudget_Restarted(listed));
+        /* Nothing written down: the player's own next start tries the mod as before. */
+        assert(access(listed, F_OK) != 0);
         assert(Mods_ReplayDifferences(differences, sizeof(differences)) == 1);
         assert(strstr(differences, "mod big 1: recorded, here it is refused: not enough memory for its fusions"));
     } else if (!strcmp(argv[1], "unwritable")) {
