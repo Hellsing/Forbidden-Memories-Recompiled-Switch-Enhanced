@@ -350,7 +350,7 @@ int Cards_RowScroll(int id);
  * foil > R3" for card `shown` of `head`'s entry, the text of string
  * LIBRARY_VARIANT_TEXT_ID. Only the grid and the card view change: what a
  * save keeps of a card (owned, seen) stays by card. */
-#define LIBRARY_VARIANT_TEXT_ID 0xFFFE
+#define LIBRARY_VARIANT_TEXT_ID 0xFFFB   /* each port string has its own id: translation.c checks them */
 void Cards_LibraryBegin(void);
 int Cards_LibraryFolded(void);
 int Cards_LibraryEntryCount(void);
