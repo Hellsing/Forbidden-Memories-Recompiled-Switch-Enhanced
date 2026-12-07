@@ -1294,6 +1294,20 @@ if(BUILD_TESTING)
         target_compile_definitions(memories_saved_text_test PRIVATE _DEFAULT_SOURCE)
         add_test(NAME pc_saved_text COMMAND memories_saved_text_test)
         set_tests_properties(pc_translated_arena PROPERTIES TIMEOUT 60)
+        # A code mod's variables keep their tokens from one process to the next
+        # whatever the heap held when it loaded, and a start state loads
+        # (issue #567): Save, Prepare, Apply, payloads. mmap: not on Windows.
+        if(NOT WIN32)
+            add_executable(memories_state_mod_globals_test tests/pc/state_mod_globals_test.c
+                src/pc/guest/translated_state_memory.c src/pc/guest/translated_state_symbols.c
+                src/pc/guest/translated_runtime.c src/pc/guest/state_io.c src/pc/memory.c)
+            target_include_directories(memories_state_mod_globals_test PRIVATE src)
+            target_compile_definitions(memories_state_mod_globals_test PRIVATE _DEFAULT_SOURCE)
+            target_compile_options(memories_state_mod_globals_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+            find_package(Threads REQUIRED)
+            target_link_libraries(memories_state_mod_globals_test PRIVATE Threads::Threads)
+            add_test(NAME pc_state_mod_globals COMMAND memories_state_mod_globals_test)
+        endif()
         # The registry from several threads, as Import and the picture reader
         # use it beside the game: this file natively, with no game around it.
         find_package(Threads REQUIRED)
