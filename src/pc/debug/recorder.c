@@ -2976,6 +2976,20 @@ int Recorder_Start(const char *path, char *why, size_t why_size)
         snprintf(why, why_size, "%s", MODS_OFF_IN_PLACE_WHY);
         return -1;
     }
+#ifdef MEMORIES_TRANSLATED
+    {
+        /* The start state holds each code mod's variables where this session's loads put them; a new process,
+         * which loads the mods in their load order, would put them elsewhere and refuse it (issue #567). */
+        char which[64];
+        if (!Mods_CodeAsAtStart(which, sizeof(which))) {
+            fprintf(stderr, "memories-pc: record: not recording from here: the code mods did not load as a start "
+                    "loads them (%s)\n", which);
+            snprintf(why, why_size, "A code mod was turned on or off without a restart (%s): a recording from here "
+                     "could not be played back. Restart the game first.", which);
+            return -1;
+        }
+    }
+#endif
     if (strlen(path) >= sizeof(zip_path)) {
         snprintf(why, why_size, "The path is too long.");
         return -1;

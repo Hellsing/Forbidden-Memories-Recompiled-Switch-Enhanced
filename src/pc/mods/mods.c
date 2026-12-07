@@ -3876,6 +3876,41 @@ static int old_android_object(const Mod *mod)
 
 static void (*replay_data_hook)(const char *id, int opt_out);
 
+/* The mods whose code objects this process loaded, in the order it loaded
+ * them: each registered its globals then (GuestRuntime_ModGlobals), and no
+ * object is unloaded. Mods_CodeAsAtStart compares it with a start's. */
+static char code_loaded[MODS_MAX][ID_MAX];
+static int code_loaded_count;
+/* While Mods_CodeAsAtStart asks Mods_Order: equal load orders go by when each mod went in place, as on a play of a
+ * recording made now (its `F mod-set:` lists the mods in that order, and Mods_ReplayPosition breaks ties by it). */
+static int order_as_played;
+
+int Mods_CodeAsAtStart(char *which, size_t size)
+{
+    int enabled[MODS_MAX], order[MODS_MAX + 1], count, i, at = 0;
+    char error[STATUS_MAX];
+    if (which && size) which[0] = 0;
+    for (i = 0; i < mod_count; i++) enabled[i] = mods[i].active;
+    order_as_played = 1;
+    count = Mods_Order(enabled, order, error, sizeof(error));
+    order_as_played = 0;
+    if (count < 0) for (count = 0; order[count] >= 0; count++) {}
+    for (i = 0; i < count; i++) {
+        const Mod *mod = &mods[order[i]];
+        if (!mod->library[0]) continue;   /* data only: no code to place */
+        if (at >= code_loaded_count || strcmp(code_loaded[at], mod->id)) {
+            if (which && size) snprintf(which, size, "%s", mod->id);
+            return 0;
+        }
+        at++;
+    }
+    if (at < code_loaded_count) {   /* loaded, and off since */
+        if (which && size) snprintf(which, size, "%s", code_loaded[at]);
+        return 0;
+    }
+    return 1;
+}
+
 static int load_library(Mod *mod)
 {
     char path[PATH_MAX_];
@@ -3886,6 +3921,7 @@ static int load_library(Mod *mod)
     if (snprintf(path, sizeof(path), "%s/%s", mod->directory, mod->library) >= (int)sizeof(path)) return 0;
     symbol.pointer = load_object(mod, path);
     if (!symbol.pointer) return 0;
+    if (code_loaded_count < MODS_MAX) copy_text(code_loaded[code_loaded_count++], ID_MAX, mod->id);
     entry = symbol.function;
     fill_host(mod);
     memset(&mod->hooks, 0, sizeof(mod->hooks));
@@ -5769,6 +5805,8 @@ static void off_with_refused(void)
 int Mods_ReplayPosition(int index)
 {
     int i;
+    if (order_as_played && index >= 0 && index < mod_count)
+        return mods[index].sequence > INT_MAX ? INT_MAX : (int)mods[index].sequence;
     if (replay_held && index >= 0 && index < mod_count)
         for (i = 0; i < replay_count; i++)
             if (!strcmp(replay_mods[i].id, mods[index].id)) return i;

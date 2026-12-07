@@ -66,10 +66,12 @@ replay's settings over the player's: `Settings_OverrideNamed` and its prefix mas
 nothing rewrites (issue #567: a from-here replay with the default code mods on was
 refused on Android). The heap comes there only after a wrap, and a mod's variable
 given back does not pull the heap's cursor down to it. The same mods activated in
-the same order get the same tokens; a code mod first turned on mid-session ahead of
-one that loaded at the start (by load order) gets other tokens than a fresh start
-gives it, and a state made after it is refused in a new process, as every mods-on
-state was before. A freed span
+the same order get the same tokens, and a play activates a replay's mods in their
+load order, equal ones in the order the recording put them in place. A code mod
+turned on mid-session whose load order puts it ahead of one already loaded, or one
+turned off after its code loaded (code stays), leaves its session's variables where
+a play would not put them: a recording from here is then refused at its start
+([replays.md](replays.md), `Mods_CodeAsAtStart`). A freed span
 can be reused even when a larger temporary allocation moved the cursor above
 it; exhaustion retries from the arena base before failing. The search walks the
 regions in address order, each once, so a big allocation past tens of thousands
