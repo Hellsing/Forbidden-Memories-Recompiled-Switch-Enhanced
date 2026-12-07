@@ -91,12 +91,6 @@ static unsigned char not_exodia[EXODIA_PIECE_COUNT];  /* a replaced piece withou
  * left out, FRAME_TYPE "Type" (cards.h Cards_FrameColor). */
 #define FRAME_TYPE 0xFF
 static unsigned char frames[CARD_TABLE_ID_END];
-/* The colors a mod's "card_frames" table gave, by the same encoding as
- * frames[] (color + 1, 0 none). Unlike frames[] this remembers where the
- * color came from, so a monster played from the hand can be drawn in its
- * type's color on the field while its card view keeps the identity color
- * (Cards_FrameColorForOrigin). */
-static unsigned char table_frames[CARD_TABLE_ID_END];
 /* The mod whose "card_frames" was read last: its "dynamic_origins" setting
  * decides the field colors. */
 static char card_frames_owner[64];
@@ -307,22 +301,15 @@ int Cards_DynamicOrigins(void)
 }
 int Cards_FrameColorForOrigin(int id, int origin)
 {
-    const MonsterEffect *effects;
-    int table;
-    if (!Cards_Valid(id) || !Cards_DynamicOrigins()) return -1;
-    /* Dynamic colors are what a monster became on the field; a fusion result
-     * that is a Spell or Trap keeps its kind's color (card_frames leaves it
-     * alone already). */
-    if (!Cards_IsMonsterType(Cards_Type(id))) return -1;
-    if (origin == CARD_ORIGIN_FUSION) return CARD_FRAME_PURPLE;
-    if (origin == CARD_ORIGIN_RITUAL) return CARD_FRAME_RITUAL;
-    /* Played from the hand: a monster whose identity color is a summon's
-     * (purple or blue) shows its type's color instead. A color an entry chose
-     * itself is left alone: frames[] no longer agrees with the table. */
-    table = table_frames[id] ? table_frames[id] - 1 : -1;
-    if (table != CARD_FRAME_PURPLE && table != CARD_FRAME_RITUAL) return -1;
-    if (frames[id] != table_frames[id] && frames[id] != FRAME_TYPE) return -1;
-    return Cards_MonsterEffects(id, &effects) ? CARD_FRAME_ORANGE : CARD_FRAME_MONSTER;
+    if (!Cards_Valid(id)) return -1;
+    /* The board's one rule (duel_card_origin.h): a summon origin wins while
+     * dynamic_origins is on and the card is a monster, otherwise the card's
+     * identity color, and a card with none its kind's own row. A card played
+     * from the hand is not converted: a printed purple or blue monster keeps
+     * that frame on the board, as it does in the hand and the card view. */
+    return DuelCard_FieldFrameColor(Cards_DynamicOrigins(),
+                                    Cards_IsMonsterType(Cards_Type(id)), origin,
+                                    Cards_FrameColor(id), type_frame_color(id));
 }
 int Cards_FrameColorForView(int id, int origin)
 {
@@ -814,10 +801,8 @@ static void add_card_frames(const char *mod, const char *directory, const JsonVa
                 continue;
             }
             if (color == CARD_FRAME_COUNT) {
-                table_frames[raw] = 0;
                 frames[raw] = FRAME_TYPE;
             } else {
-                table_frames[raw] = (unsigned char)(color + 1);
                 frames[raw] = (unsigned char)(color + 1);
             }
         }
@@ -2089,10 +2074,9 @@ static void add_entry(const char *mod, const char *directory, int index, const J
         gDuel_abCardLevelAttr[id] = level_attr;
         attribute_ids[id] = attribute;
         frames[id] = frame;
-        /* A copy takes its base's table color unless it names its own
-         * "frame"; a card's own frame is never the table's (cards.h
-         * Cards_FrameColorForOrigin). */
-        table_frames[id] = Json_Member(entry, "frame") ? 0 : table_frames[base];
+        /* A copy takes its base's frame, a "card_frames" table's color
+         * included; a card's own "frame" names its identity color
+         * (cards.h Cards_FrameColor). */
         snprintf(frame_style_names[id], sizeof(frame_style_names[id]), "%s", frame_style);
         tag_masks[id] = tags;
         names[id] = name && *name ? encode_name(mod, name, n, id) : NULL;

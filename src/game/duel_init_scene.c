@@ -268,13 +268,14 @@ u8 *func_80017F04(DuelCardRecord *arg0, s32 arg1, s32 arg2)
     p->field_68 = (tbl[k] >> CARD_STAT_TYPE_SHIFT) & CARD_STAT_TYPE_MASK;
     p->field_69 = 0;
 #ifdef MEMORIES_PC
-    /* A mod's frame color, as func_80024C1C gives a field card: this builder
-     * serves the fusion result and other cards that skip it. */
-    if (Cards_FrameColor(arg0->card_id) >= 0) {
-        p->icon_variant = (u16)Cards_FrameColor(arg0->card_id);
-    }
+    /* The one field rule, exactly as func_80024C1C/func_80024D34 give a field
+     * card: a summon origin wins, else the identity color, else its kind's
+     * row (cards.h Cards_FrameColorForOrigin). One write, so the fusion
+     * result, a ritual result, a battle card and a played card cannot
+     * disagree. */
     {
-        int color = Cards_FrameColorForOrigin(arg0->card_id, arg0->frame_origin);
+        int color =
+            Cards_FrameColorForOrigin(arg0->card_id, arg0->frame_origin);
         if (color >= 0) p->icon_variant = (u16)color;
     }
 #endif

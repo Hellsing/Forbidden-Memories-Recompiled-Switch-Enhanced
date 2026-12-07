@@ -50,6 +50,38 @@ static inline int DuelCard_SmallUsesBoardColor(int index, int origin)
     return DuelCard_IsFieldSlot(index) || origin != CARD_ORIGIN_NONE;
 }
 
+/* The summon-origin half of the field rule, shared with the large card view:
+ * a fusion result purple, a ritual result blue, while dynamic_origins is on
+ * and the card is a monster; `none` otherwise. */
+static inline int DuelCard_OriginFrameColor(int dynamic, int is_monster,
+                                            int origin, int none)
+{
+    if (dynamic && is_monster) {
+        if (origin == CARD_ORIGIN_FUSION) {
+            return CARD_FRAME_PURPLE;
+        }
+        if (origin == CARD_ORIGIN_RITUAL) {
+            return CARD_FRAME_RITUAL;
+        }
+    }
+    return none;
+}
+
+/* The one rule every field card answers with, whatever built it: a summon
+ * origin wins, otherwise the card keeps its identity color, and a card with
+ * none keeps its kind's own row. A card played from the hand therefore keeps
+ * a printed purple or blue frame on the board; there is no separate hand-play
+ * conversion. `type_color` is the row the card's kind draws (cards.c
+ * type_frame_color). */
+static inline int DuelCard_FieldFrameColor(int dynamic, int is_monster,
+                                           int origin, int identity_color,
+                                           int type_color)
+{
+    return DuelCard_OriginFrameColor(
+        dynamic, is_monster, origin,
+        identity_color >= 0 ? identity_color : type_color);
+}
+
 /* The large card view's color: a mod's style wins, then a summon origin
  * (dynamic_origins on and a monster), then the card's identity color. */
 static inline int DuelCard_ViewFrameColor(int style_color, int origin,
@@ -59,15 +91,8 @@ static inline int DuelCard_ViewFrameColor(int style_color, int origin,
     if (style_color >= 0) {
         return style_color;
     }
-    if (dynamic && is_monster) {
-        if (origin == CARD_ORIGIN_FUSION) {
-            return CARD_FRAME_PURPLE;
-        }
-        if (origin == CARD_ORIGIN_RITUAL) {
-            return CARD_FRAME_RITUAL;
-        }
-    }
-    return identity_color;
+    return DuelCard_OriginFrameColor(dynamic, is_monster, origin,
+                                     identity_color);
 }
 #endif
 

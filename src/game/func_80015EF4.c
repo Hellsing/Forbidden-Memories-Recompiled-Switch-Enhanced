@@ -188,8 +188,8 @@ void func_80015EF4(void *record, POLY_GT4 *prim, POLY_FT4 *sprite, s32 *color)
     prim->tpage = (0x9E & 0xFF9F) | ((obj->attribute >> 23) & 0x60);
 
     /* A style's own field texture (card_layout_art.h's
-     * CardLayoutArt_FieldFrameCell/FieldBackCell) replaces retail's
-     * Cards_FrameColor palette-row pick above outright: tpage/clut/u/v only,
+     * CardLayoutArt_FieldFrameCell/FieldBackCell) replaces the palette-row
+     * pick above outright: tpage/clut/u/v only,
      * so the corners' already-rotated xy and already-lit rgb (RotColorDpq
      * above) stay exactly what retail computed, and the custom texture
      * rotates with them like any other face of this quad.
@@ -222,19 +222,17 @@ void func_80015EF4(void *record, POLY_GT4 *prim, POLY_FT4 *sprite, s32 *color)
              * face-down card with no field_back_image): the retail base was
              * restored before this block, so only its face-down palette-row
              * correction remains. */
-            if (face_down && Cards_FrameColor(card_id) >= 0) {
-                /* No style back_image to fall back to and face down: retail's
-                 * own monster/magic/trap/ritual rows (0-3) read the same bytes
-                 * at this mirrored-back uv regardless of row, but
-                 * Cards_FrameColor's own extra rows (func_80024C1C.c, 4+ for a
-                 * style's own hand_color) are a PC-port addition, baked into
-                 * obj->icon_variant once at creation and never revisited for
-                 * face state -- that row's own palette is only ever meant to be
-                 * seen face up, so whatever happens to sit at this mirrored uv
-                 * there (confirmed live: a wrong color, not retail's own grey)
-                 * is not a real asset to preserve. Row 0 (plain monster) is
-                 * retail's own neutral face-down look, with no accent to leak
-                 * the card's styled identity through its back. */
+            if (face_down && obj->field_40.h.field_42 >= CARD_FRAME_PURPLE) {
+                /* A face-down card shows retail's own neutral back. Rows 0-3
+                 * are the disc's (monster, magic, trap, ritual) and read the
+                 * same bytes at this mirrored-back uv, so they need nothing.
+                 * Rows 4 and 5 are this port's own (a style's color, orange
+                 * for an effect monster, purple for a fusion) and are only
+                 * ever meant to be seen face up; whatever sits at this uv in
+                 * such a row is not a real asset to preserve (confirmed live:
+                 * a wrong color, not retail's own grey). The dynamic fusion
+                 * color is a run-time answer, not a Cards_FrameColor identity,
+                 * so the correction keys on the row the card actually draws. */
                 prim->clut = (0xF1 << 6) | 0x10;
             }
         }

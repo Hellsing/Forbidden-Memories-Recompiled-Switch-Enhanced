@@ -342,18 +342,18 @@ void func_80016784(DisplayObject *object, s32 arg1, s32 arg2, s32 arg3) {
                         break;
                     }
 #ifdef MEMORIES_PC
-                    /* A mod's frame color (Cards_FrameColor): the face's
-                     * palette row, after the type's kind word or stats. A
-                     * field card, or the fusion animation's hand record,
-                     * follows the summon origin; a hand card at rest keeps
-                     * its printed identity color. */
+                    /* The card's palette row, by the same rule the 3D field
+                     * card follows (cards.h Cards_FrameColorForOrigin): a
+                     * field record -- or the fusion animation's hand record
+                     * -- answers with its summon origin or identity color, a
+                     * hand card at rest with its identity color alone. A
+                     * card played from the hand is not recolored. */
                     {
                         int color = DuelCard_SmallUsesBoardColor(
                                         object->field_6A, card->frame_origin)
                             ? Cards_FrameColorForOrigin(card->card_id,
                                                         card->frame_origin)
-                            : -1;
-                        if (color < 0) color = Cards_FrameColor(card->card_id);
+                            : Cards_FrameColor(card->card_id);
                         if (color >= 0) k->cxcy.h.cy = 0xF1 + color;
                     }
 #endif

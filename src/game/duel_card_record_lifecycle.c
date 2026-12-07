@@ -332,13 +332,9 @@ DuelCardDisplayObject *func_80024C1C(s32 cardId, s32 x, s32 y) {
     obj->icon_variant = val;
 
 end:
-#ifdef MEMORIES_PC
-    /* A mod's frame color (Cards_FrameColor): the palette row
-     * func_80015EF4 draws the field card through. */
-    if (Cards_FrameColor(cardId) >= 0) {
-        obj->icon_variant = Cards_FrameColor(cardId);
-    }
-#endif
+    /* The palette row is func_80024D34's single write of
+     * Cards_FrameColorForOrigin: identity and a summon origin are one
+     * answer, so they are not written in two places here. */
     return obj;
 }
 
@@ -363,12 +359,14 @@ void func_80024D34(s32 a, s32 b)
     obj = func_80024C1C(*(s16 *)replay->record.data, D_800908A0[idx].x,
                         D_800908A0[idx].y);
 #ifdef MEMORIES_PC
-    /* The card's summon origin on the field: a fusion result purple, a ritual
-     * result blue, a direct play its type's color (cards.h). */
+    /* The card's palette row on the field (cards.h Cards_FrameColorForOrigin):
+     * a summon origin wins, else the identity color, else its kind's row.
+     * Written once, here, for every card this builder makes. */
     {
         DuelCardRecord *record = (DuelCardRecord *)slot;
-        int color = Cards_FrameColorForOrigin(record->card_id, record->frame_origin);
-        if (color >= 0) obj->icon_variant = (u8)color;
+        int color =
+            Cards_FrameColorForOrigin(record->card_id, record->frame_origin);
+        if (color >= 0) obj->icon_variant = (u16)color;
     }
 #endif
     *(DuelCardDisplayObject *G32 *)slot = obj;

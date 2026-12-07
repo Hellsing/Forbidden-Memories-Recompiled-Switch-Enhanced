@@ -140,10 +140,17 @@ int Cards_FrameColor(int id);
  * (played from the hand, set, or rebuilt from the field). A mod's
  * "card_frames" table colors a card by what it is; with its "dynamic_origins"
  * setting on, a monster on the field shows purple only when it was
- * fusion-summoned and blue only when it was ritual-summoned, and its type's
- * color otherwise. The origin travels in a port-only byte of DuelCardRecord
- * (duel_card.h), so a screen rebuilding the card keeps it. */
+ * fusion-summoned and blue only when it was ritual-summoned, and otherwise
+ * keeps its own color -- a card played from the hand is not recolored. The
+ * origin travels in a port-only byte of DuelCardRecord (duel_card.h), so a
+ * screen rebuilding the card keeps it. */
 enum { CARD_ORIGIN_NONE, CARD_ORIGIN_FUSION, CARD_ORIGIN_RITUAL };
+/* The palette row a field card draws with, 0-5 (the disc's six colors), or
+ * -1 for no card: the summon origin when dynamic_origins is on and the card
+ * is a monster, else the card's identity color (Cards_FrameColor), else its
+ * kind's own row. The two field builders (func_80024D34, func_80017F04) and
+ * the small 2D card's drawer all ask it, so the board cannot answer two
+ * colors for one card. */
 int Cards_FrameColorForOrigin(int id, int origin);
 /* The frame color for a card view that knows where the card came from: a
  * mod's style wins, then a fusion/ritual origin with dynamic_origins on, then

@@ -1,9 +1,12 @@
-/* The rule Duel_SetupCardRecord applies to frame_origin when it stages a
- * card: a slot that still holds the same card keeps its origin, a slot that
- * changed cards starts from none, and a placement's pending origin (a fusion
- * it just completed) is applied after that and consumed once. The last part
- * is what the two-hand-card fusion path needs: its destination slot changes
- * cards, so clearing alone would throw the fusion's color away. */
+/* The board's frame-color rule and the origin rule Duel_SetupCardRecord
+ * applies when it stages a card: a slot that still holds the same card keeps
+ * its origin, a slot that changed cards starts from none, and a placement's
+ * pending origin (a fusion it just completed) is applied after that and
+ * consumed once. The last part is what the two-hand-card fusion path needs:
+ * its destination slot changes cards, so clearing alone would throw the
+ * fusion's color away. DuelCard_FieldFrameColor is the one answer every field
+ * builder gives: a summon origin wins, else the identity color, else the
+ * kind's own row. */
 
 #include <assert.h>
 
@@ -103,6 +106,60 @@ int main(void)
     assert(DuelCard_OriginAfterStaging(
                DuelCard_OriginAfterDeactivate(CARD_ORIGIN_FUSION, 0), 1, 0) ==
            CARD_ORIGIN_FUSION);
+
+    /* The board's one rule (duel_card_origin.h DuelCard_FieldFrameColor): a
+     * fusion or ritual origin wins while dynamic_origins is on and the card is
+     * a monster, otherwise the identity color, otherwise the kind's row. */
+    assert(DuelCard_FieldFrameColor(1, 1, CARD_ORIGIN_FUSION,
+                                    CARD_FRAME_MONSTER, CARD_FRAME_MONSTER) ==
+           CARD_FRAME_PURPLE);
+    assert(DuelCard_FieldFrameColor(1, 1, CARD_ORIGIN_RITUAL, -1,
+                                    CARD_FRAME_MONSTER) ==
+           CARD_FRAME_RITUAL);
+
+    /* A printed Fusion Monster played from the hand keeps its identity color
+     * on the board: there is no hand-play conversion to the type's color. */
+    assert(DuelCard_FieldFrameColor(1, 1, CARD_ORIGIN_NONE, CARD_FRAME_PURPLE,
+                                    CARD_FRAME_MONSTER) ==
+           CARD_FRAME_PURPLE);
+    assert(DuelCard_FieldFrameColor(1, 1, CARD_ORIGIN_NONE, CARD_FRAME_RITUAL,
+                                    CARD_FRAME_MONSTER) ==
+           CARD_FRAME_RITUAL);
+
+    /* A card with no identity color keeps its kind's row. */
+    assert(DuelCard_FieldFrameColor(1, 1, CARD_ORIGIN_NONE, -1,
+                                    CARD_FRAME_MONSTER) ==
+           CARD_FRAME_MONSTER);
+    assert(DuelCard_FieldFrameColor(1, 0, CARD_ORIGIN_NONE, -1,
+                                    CARD_FRAME_MAGIC) ==
+           CARD_FRAME_MAGIC);
+
+    /* dynamic_origins off: the origin is not a color, so the identity stands
+     * even on a fusion-summoned monster. */
+    assert(DuelCard_FieldFrameColor(0, 1, CARD_ORIGIN_FUSION, -1,
+                                    CARD_FRAME_MONSTER) ==
+           CARD_FRAME_MONSTER);
+    assert(DuelCard_FieldFrameColor(0, 1, CARD_ORIGIN_FUSION,
+                                    CARD_FRAME_ORANGE, CARD_FRAME_MONSTER) ==
+           CARD_FRAME_ORANGE);
+
+    /* A Spell or Trap stays its kind, even when a fusion produced it: the
+     * disc's own rule that only a monster carries a summon's color. */
+    assert(DuelCard_FieldFrameColor(1, 0, CARD_ORIGIN_FUSION, -1,
+                                    CARD_FRAME_MAGIC) ==
+           CARD_FRAME_MAGIC);
+    assert(DuelCard_FieldFrameColor(1, 0, CARD_ORIGIN_RITUAL, -1,
+                                    CARD_FRAME_TRAP) ==
+           CARD_FRAME_TRAP);
+
+    /* A style's own color is an identity color: a summon origin still wins
+     * on a monster, and a non-monster keeps the style color. */
+    assert(DuelCard_FieldFrameColor(1, 1, CARD_ORIGIN_FUSION,
+                                    CARD_FRAME_ORANGE, CARD_FRAME_MONSTER) ==
+           CARD_FRAME_PURPLE);
+    assert(DuelCard_FieldFrameColor(1, 0, CARD_ORIGIN_FUSION, CARD_FRAME_PURPLE,
+                                    CARD_FRAME_MAGIC) ==
+           CARD_FRAME_PURPLE);
 
     return 0;
 }
