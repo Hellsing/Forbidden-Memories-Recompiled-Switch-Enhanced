@@ -43,8 +43,10 @@ char *Memories_Mkdtemp(char *pattern);
 /* UTF-8 argv from the original Unicode command line, owned for process life. */
 char **Memories_Argv(int *argc);
 /* stdout on the console of the program that started this one, when there is
- * one (the release is a window program, which has no console of its own). */
-void Memories_ParentConsole(void);
+ * one and stdout goes nowhere else (the release is a window program, which
+ * has no console of its own; a redirect to a file or a pipe is kept). 0, or
+ * -1 when stdout could not be reopened and must not be used. */
+int Memories_ParentConsole(void);
 
 /* stat's layout depends on _FILE_OFFSET_BITS in the caller. Keep this
  * adapter inline so large-disc callers retain their 64-bit file sizes. */

@@ -307,9 +307,16 @@ char **Memories_Argv(int *argc)
     return args;
 }
 
-void Memories_ParentConsole(void)
+int Memories_ParentConsole(void)
 {
-    if (AttachConsole(ATTACH_PARENT_PROCESS)) freopen("CONOUT$", "w", stdout);
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    /* Sent to a file or a pipe (`> file`, `| findstr`, a script reading it):
+     * stdout already reaches it, and the console must not take its place. */
+    if (out && out != INVALID_HANDLE_VALUE && GetFileType(out) != FILE_TYPE_UNKNOWN) return 0;
+    if (!AttachConsole(ATTACH_PARENT_PROCESS)) return 0; /* started from no console: nowhere to show it */
+    if (freopen("CONOUT$", "w", stdout)) return 0;
+    FreeConsole();
+    return -1; /* freopen closed stdout */
 }
 #else
 typedef int memories_fs_uses_host_libc;

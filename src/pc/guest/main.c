@@ -244,7 +244,7 @@ extern const char Memories_Version[];
 static int print_version(void)
 {
 #ifdef _WIN32
-    Memories_ParentConsole();
+    if (Memories_ParentConsole()) return 0;
 #endif
     printf("YFM Re-Decomp %s\n", Memories_Version[0] ? Memories_Version : "development build");
     fflush(stdout);
