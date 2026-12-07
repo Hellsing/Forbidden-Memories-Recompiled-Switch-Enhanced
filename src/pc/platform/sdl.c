@@ -509,14 +509,7 @@ int Platform_ChosenReplay(char *path, size_t size, char *why, size_t why_size)
     snprintf(path, size, "%s", replay_pick.path);
     return 1;
 }
-#else
-void Platform_ChooseReplay(void) {}
-int Platform_ChosenReplay(char *path, size_t size, char *why, size_t why_size)
-{
-    (void)path, (void)size, (void)why, (void)why_size;
-    return 0;
-}
-#endif
+#endif /* Android's are android.c's: the system's picker, the document copied into replays/received/ */
 static int panel_overlay(void);
 static void open_panel(int kind);
 static int mods_read_clipboard(char *out, size_t capacity)
@@ -4011,6 +4004,8 @@ void HERE(Platform_Frame)(unsigned frame)
     /* The menu takes the recorder's notices where it is drawn, which is only when something asks for it: on a phone
      * nobody touches (a recording stopped by a control client, one recovered at startup) nothing else would. */
     if (window && !Menu_NoticeShown() && Recorder_NoticeWaiting()) menu_dirty = 1;
+    /* ...and a replay taken in (android.c): the picker's answer, the copy's progress and its end. */
+    if (window && Platform_ReplayPending()) menu_dirty = 1;
 #endif
     if (window) {
         run_event_script(frame);

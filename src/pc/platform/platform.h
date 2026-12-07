@@ -186,6 +186,16 @@ int Android_DownloadsOffered(void);
 int Android_ShareFile(const char *path, const char *mime, const char *subject, char *why, size_t why_size);
 int Android_SaveToDownloads(const char *path, const char *mime, char *saved, size_t saved_size, char *why,
                             size_t why_size);
+/* android.c: a replay taken in from outside the app (notes/replays.md, "Android"): the document File > Play
+ * replay... chose in the system's picker (Platform_ChooseReplay). It is copied into replays/received/ on a thread of
+ * its own, refused past REPLAY_RECEIVED_BYTES; Platform_ChosenReplay then answers with the copy (1), as on the
+ * desktop. While a copy
+ * runs, Platform_ReplayCopying is 1 with its bytes so far and in all (0 when not known), and
+ * Platform_StopReplayCopy stops it (its copy removed). Platform_ReplayPending: the picker has answered, or a copy
+ * runs or has ended, and Platform_ChosenReplay has not taken it yet (sdl.c draws the menu again for it). */
+int Platform_ReplayPending(void);
+int Platform_ReplayCopying(unsigned *done, unsigned *total);
+void Platform_StopReplayCopy(void);
 #endif
 /* PS1 digital pad bits, active high (Select 0x0001 ... Square 0x8000).
  * Async-signal-safe: it only reads a word written by Platform_Present. */

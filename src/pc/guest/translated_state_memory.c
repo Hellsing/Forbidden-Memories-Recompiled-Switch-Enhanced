@@ -11,12 +11,8 @@
 #include <string.h>
 #include <sys/mman.h>
 
-/* The last region's `identity`. Loading replaces or frees every live block whose
- * token a saved one meets, while src/pc statics go on pointing at them, so a state
- * loads only over the blocks of the same kinds of allocation. 1: parsed manifests
- * and the overlap report left the token arena for the host heap, and every token
- * after them moved. 2: so did the fusion rules. 3: and the cards' art records. */
-#define REGIONS_FORMAT 3u
+/* The last region's `identity` (translated_state_memory.h). */
+#define REGIONS_FORMAT MEMORIES_STATE_REGIONS_FORMAT
 typedef struct SavedRegion {
     uint64_t host, length, identity;
     uint32_t guest, flags;

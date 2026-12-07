@@ -1232,6 +1232,19 @@ if(BUILD_TESTING)
     # A pack under way when the process ends in exit(), in a process of its own and cold.
     add_test(NAME pc_replay_pack_exit COMMAND memories_replay_pack_test exit)
     set_tests_properties(pc_replay_pack_exit PROPERTIES TIMEOUT 60)
+    # Android's replays in the app's folder (src/pc/debug/replay_list.c, notes/replays.md "Android"): My replays'
+    # list (never a file being packed), replays/received/'s sweep, a received name, and a from-here start that cannot
+    # load here (another system, another REGIONS_FORMAT) refused before the restart.
+    add_executable(memories_replay_list_test tests/pc/replay_list_test.c src/pc/debug/replay_list.c
+        src/pc/debug/replay_file.c src/pc/debug/replay_folders.c src/pc/mods/import.c src/pc/mods/json.c
+        src/pc/platform/paths.c)
+    target_include_directories(memories_replay_list_test PRIVATE src tests/pc)
+    target_compile_definitions(memories_replay_list_test PRIVATE MEMORIES_REPLAY_LIST_TEST)
+    target_link_libraries(memories_replay_list_test PRIVATE ZLIB::ZLIB Threads::Threads)
+    if(NOT MSVC)
+        target_compile_options(memories_replay_list_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME pc_replay_list COMMAND memories_replay_list_test)
     # What a mod may take, and the list of those refused (src/pc/mods/mod_budget.c).
     add_executable(memories_mod_budget_test tests/pc/mod_budget_test.c src/pc/mods/mod_budget.c)
     target_include_directories(memories_mod_budget_test PRIVATE src)
