@@ -76,9 +76,8 @@ starts from the game as it is (a start state), this one restarts the game and
 records from its first frame, so the file holds **no start state**: nothing of
 the game's RAM, which is the disc's code and data, only what the player
 pressed and their own progress. Choose it when the replay is to be shared.
-It is menu-only (no key, so the Controls list does not grow), and not in
-Android's menus yet, like the other replay items (the control channel's
-`record_boot` works there). It asks first, as Game > Restart game
+It is menu-only (no key, so the Controls list does not grow), on Android too
+(the control channel's `record_boot` works there as well). It asks first, as Game > Restart game
 and File > Stop replay do ("Restart the game and record a replay from its
 first frame? Unsaved progress is lost."; Cancel is the default): a restart
 drops what is not saved; File > Play replay... asks the same once its file is
@@ -227,7 +226,7 @@ calls `notify`.
   an `E` at that line's VBlank and frame is written, and it is packed into
   `<file>` on the pack thread. When the pack ends the notice says "Replay
   recovered: the game was closed while it recorded; the replay was saved up
-  to there." One that has its `E` line (stopped, and killed while it was
+  to there, as <file's name>." One that has its `E` line (stopped, and killed while it was
   packed) is packed as it is, and told as "Replay saved". A salvage whose
   pack fails (a full disk) is told at that start and marked (a
   `salvage-failed` file in the folder): the folder is the sweep's after. One
@@ -749,21 +748,63 @@ mod's `replay_data: false`, `changed`), which the play says and the notice gives
 
 Replays record and play on Android as on the desktop, with the stepped
 mixer (the AAudio stream pulls through `Platform_ThreadMix` and the queue,
-1024 frames at a time, which widens the pacer's band to that). What is not
-there yet:
+1024 frames at a time, which widens the pacer's band to that).
 
-- **Menu rows.** Game > Record replay, Record replay from boot..., File > Play
-  replay... and Stop replay are not in the phone's menus. F8 (Record replay)
-  works from a keyboard, or a controller button bound to it in Controls. The
-  control channel's `record`, `record_boot` and `MEMORIES_PLAY` (from
-  `environment.txt`) work. The recorder's notices ("Replay saved", "Replay
-  out of step", "Replay recovered", a refusal) are shown: the menu takes them
-  where it is drawn, and a notice waiting makes the window repaint it
-  (`Recorder_NoticeWaiting`), which on a phone nobody touches nothing else
-  did. A notice that is up does not take the title's pad from a replay that
-  records or plays (`Recorder_PadsInReplay`, title_menu.c): the file does not
-  hold whether one was up, and a play from boot with "Replay recovered" up
-  parted at the title (frame 803 on the A22). That held on the desktop too.
+- **Menu rows**, as on the desktop: Game > Record replay (Stop recording while one records) and Record replay from
+  boot... (the same question), File > Play replay... and Stop replay. The Simple touch style's STATES button opens the
+  File menu and MENU the Game menu, so a touch-only player reaches them with no new button. F8 (Record replay) works
+  from a keyboard, or a controller button bound to it in Controls. The control channel's `record`, `record_boot` and
+  `MEMORIES_PLAY` (from `environment.txt`) work. The recorder's notices ("Replay saved", "Replay out of step", "Replay
+  recovered", a refusal such as "Recording not started" after a mod went off in place) are shown: the menu takes them
+  where it is drawn, and a notice waiting makes the window repaint it (`Recorder_NoticeWaiting`), which on a phone
+  nobody touches nothing else did. A notice that is up does not take the title's pad from a replay that records or
+  plays (`Recorder_PadsInReplay`, title_menu.c): the file does not hold whether one was up, and a play from boot with
+  "Replay recovered" up parted at the title (frame 803 on the A22). That held on the desktop too.
+- **The app's folder is out of reach** of the system's picker and of every file manager since Android 11, so the game
+  lists, sends on and takes in replays itself (`src/pc/debug/replay_list.c`, Android only, and its test
+  `pc_replay_list`):
+  - **File > My replays** lists the eight newest `.yfmreplay` of `replays/` and `replays/received/`, each row the
+    file's date and "from boot" or "from here" (whether the zip holds a `start.state`), "received" beside a copy taken
+    in. Never a file a pack is writing or about to replace (a `.parts` folder or a `.partial` beside it, or a pack of
+    it under way) nor a copy not finished (written as `<name>.yfmreplay.partial`). The list is made as the File menu
+    opens. A row asks: **Play**, **Share**, **Save to Downloads** (Android 10 and later), **Cancel**.
+  - **"Replay saved"** names the file (the path did not fit a phone's notice) and has the same **Share** and **Save
+    to Downloads**, then OK.
+  - **Share** is the crash report's (android_report.c, generalized to a path, a type and a subject): `ACTION_SEND` of
+    `content://org.yfmredecomp.game.reports/replays/<name>` (or `.../replays/received/<name>`), `application/zip`,
+    read permission granted to the app the player picks. `ReportProvider` serves the file where it is (no copy): its
+    second root is the external files folder's `replays/`, names ending in `.yfmreplay` only, with the report's name
+    checks (no slash, no `..`, no leading dot); any other path is refused.
+  - **Save to Downloads** copies the file into Downloads through MediaStore, 256 KB at a time, as
+    `application/octet-stream` so that Downloads keeps the `.yfmreplay` name (under `application/zip` MediaStore would
+    add `.zip`); below Android 10 the button is not offered, since the app asks for no storage permission.
+  - **File > Play replay...** opens the system's document picker (`ACTION_OPEN_DOCUMENT`, any type, as for a mod's
+    zip). The document is copied into `replays/received/<its name>.yfmreplay` (a new name when taken; the name cut to
+    plain letters) on a thread of its own, with the mod import's copy (`fetch_document` in android.c, which
+    `Platform_FetchModZip` uses too) and a notice with its progress and Stop: the right to read a picked document does
+    not outlast the app, and a cloud drive may hand over a stream that cannot seek. A document over **64 MB**, or one
+    that is not a zip, is refused during the copy.
+  - Then one funnel for every way in (the picker, My replays' Play, Open with, the Mods import's hand-over),
+    **before** the restart: a file `ReplayFile_Peek` cannot read is "not a replay of this game", and a from-here
+    file whose start cannot load here is refused (`ReplayList_StartRefusal`, which unpacks its `start.state` and reads
+    its chunks): another system's state ("This replay starts from a moment saved on Windows (32-bit), and plays only
+    there. Replays recorded from boot play on every system."), and a translated state whose last region's identity is
+    not this build's `MEMORIES_STATE_REGIONS_FORMAT` (#563 raised it to 3, so a from-here file recorded before it no
+    longer loads on Android or macOS): "This replay was recorded by an older version of the game: it starts from a
+    moment saved during play, and such a start does not load in this version. Replays recorded from boot are not
+    affected." A refused copy taken in is removed. Then the desktop's question (the missing mods' sentence included),
+    and the restart through `replays/next.txt`.
+  - **`replays/received/` keeps its newest eight** at each start (`ReplayList_SweepReceived`, after the salvage),
+    never the file this start plays nor the one `next.txt` named, and drops a copy cut short (`.partial`).
+  - **Open with**: a document whose name ends in `.yfmreplay` (OpenWith.java asks the provider for
+    `OpenableColumns.DISPLAY_NAME`) writes `open-replay.txt`, which the game takes as it takes `open-with.txt` (renamed,
+    read, only a `content://` URI): copied into `received/`, then the funnel above. The manifest is unchanged: its zip
+    types let a `.yfmreplay` arrive only while it keeps a zip type, as the game's own Share gives it
+    (`application/zip`). A file saved to Downloads (`application/octet-stream`, so MediaStore keeps the name) or
+    retyped by the app that carried it is not offered the game by Open with: File > Play replay... still takes it. A replay whose
+    provider gives no name reaches the Mods import, which hands a .zip holding `replay.json` and `recording.txt` at
+    its top over to the replay path (`ImportJob_Replay`, `ModsWindow_SetReplayHandOver`) instead of refusing it as one
+    with no mod (notes/mods-window.md, "Open with").
 - **Jumps.** No checkpoint is taken by default, the remote and the strip are
   off, and the control channel's `seek` answers `err Jumping in a replay is
   not on Android yet.` even when `MEMORIES_REPLAY_CHECKPOINT_EVERY` turns the

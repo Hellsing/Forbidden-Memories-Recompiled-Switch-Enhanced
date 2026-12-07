@@ -2,6 +2,9 @@
 #include "pc/compat/fs.h"
 #include "recorder.h"
 #include "replay_file.h"
+#ifdef __ANDROID__
+#include "replay_list.h" /* replays/received/'s sweep at startup */
+#endif
 #include "replay_seek.h"
 #include "replay_remote.h"
 #include "control.h"
@@ -409,9 +412,17 @@ static void report_pack(const char *file, int failed, const char *why, int quiet
         /* A salvage's pack that failed is not tried at every start: its folder is the sweep's. */
         if (quiet == PACK_SALVAGED || quiet == PACK_SALVAGED_ENDED) ReplayFile_SalvageFailed(file);
     } else if (quiet == PACK_SALVAGED) {
+#ifdef __ANDROID__ /* the only system that salvages (recorder_init) */
+        /* The file's name: a phone's notice has no room for the path, which the log keeps. File > My replays lists it. */
+        const char *slash = strrchr(file, '/');
+        fprintf(stderr, "memories-pc: replay: recovered %s\n", file);
+        notify("Replay recovered", "The game was closed while it recorded; the replay was saved up to there, as %s.",
+               slash ? slash + 1 : file, NULL);
+#else
         /* The sentence alone: a phone's notice has no room for the path, which the log keeps. */
         fprintf(stderr, "memories-pc: replay: recovered %s\n", file);
         notify("Replay recovered", "The game was closed while it recorded; the replay was saved up to there.", NULL, NULL);
+#endif
     }
     else if (!quiet || quiet == PACK_SALVAGED_ENDED) notify("Replay saved", "%s%s", file, NULL);
     else fprintf(stderr, "memories-pc: replay: saved %s\n", file);
@@ -2335,6 +2346,11 @@ void Recorder_Init(void)
      * singleInstance; Restart and OpenWith run no game), so a recording with no E line is no other game's under way, as it
      * may be on a desktop, where two games can share the folder. */
     ReplayFile_Salvage(boot_asked ? boot_file : NULL, salvaged, NULL);
+    {
+        /* The copies taken in to be played (replay_list.h): the newest few stay, and the one this start plays. */
+        const char *play = getenv("MEMORIES_PLAY");
+        ReplayList_SweepReceived(next_taken == 0 ? next_file : NULL, play && *play ? play : NULL);
+    }
 #endif
     /* What an earlier game left in replays/ (a pack cut off by a kill or a crash): not the file this start
      * records to from its first frame, which has its own folder made below, and not what is fresh (a
