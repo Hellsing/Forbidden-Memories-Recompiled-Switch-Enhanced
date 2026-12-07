@@ -93,10 +93,14 @@ void Spu_Reset(void)
     reverb_reset();
 }
 
+/* The mode word's top byte carries the count of new work areas, so the mixer
+ * takes a mode and its work area in one load: a mode taken in the gap
+ * between two stores ran for a whole mix call on the last work area. */
 void Spu_SetReverbMode(uint32_t word, int rebase)
 {
-    __atomic_store_n(&reverb_mode_word, word, __ATOMIC_RELEASE);
-    if (rebase) __atomic_fetch_add(&reverb_rebase, 1, __ATOMIC_ACQ_REL);
+    const uint32_t count = rebase ? __atomic_add_fetch(&reverb_rebase, 1, __ATOMIC_ACQ_REL)
+                                  : __atomic_load_n(&reverb_rebase, __ATOMIC_ACQUIRE);
+    __atomic_store_n(&reverb_mode_word, (word & 0xffffffu) | (count & 0xffu) << 24, __ATOMIC_RELEASE);
 }
 void Spu_SetReverbDepth(int16_t left, int16_t right)
 {
@@ -115,8 +119,8 @@ void Spu_SetReverbDump(FILE *frames, FILE *events)
 /* The mixer: what LIBSPU staged since its last call. */
 static void reverb_take(int dumping)
 {
-    const uint32_t rebase = __atomic_load_n(&reverb_rebase, __ATOMIC_ACQUIRE);
     const uint32_t word = __atomic_load_n(&reverb_mode_word, __ATOMIC_ACQUIRE);
+    const uint32_t rebase = word >> 24;
     const uint32_t depth = __atomic_load_n(&reverb_depth_word, __ATOMIC_ACQUIRE);
     const int16_t left = (int16_t)(depth & 0xffff), right = (int16_t)(depth >> 16);
     const uint32_t master = (uint32_t)reverb_master;

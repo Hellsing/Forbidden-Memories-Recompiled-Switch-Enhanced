@@ -95,8 +95,10 @@ PSXLONG SpuSetReverbModeParam(SpuReverbAttr *attr)
         if (all || (mask & SPU_REV_DEPTHL)) reverb_depth[0] = attr->depth.left;
         if (all || (mask & SPU_REV_DEPTHR)) reverb_depth[1] = attr->depth.right;
     }
-    if (mode_set || changed) reverb_mode_to_spu(mode_set);
+    /* The depth first: a mixer call between the two stores then plays the
+     * new mode at depth 0, never at the last mode's depth. */
     Spu_SetReverbDepth(reverb_depth[0], reverb_depth[1]);
+    if (mode_set || changed) reverb_mode_to_spu(mode_set);
     return 0;
 }
 
@@ -109,8 +111,8 @@ PSXLONG SpuSetReverbModeType(PSXLONG type)
     reverb_mode = mode;
     reverb_mode_defaults(mode);
     reverb_depth[0] = reverb_depth[1] = 0;
-    reverb_mode_to_spu(1);
     Spu_SetReverbDepth(0, 0);
+    reverb_mode_to_spu(1);
     return 0;
 }
 
