@@ -960,9 +960,9 @@ void Menu_DrawTextScaled(MenuCanvas *into, int x, int middle, const char *text, 
     }
 }
 
-/* The picture Menu_TextBitmap hands a mod, which may keep it in its variables: on the translated arm64 build this unit's
- * blocks are on the host heap (HOST_HEAP_UNITS, tools/pc/build_arm64.py), out of save states, but this one stays in the
- * guest heap, as every block a mod holds, so that a state carries it with the variable that points at it. */
+/* The picture Menu_TextBitmap hands a mod: on the translated arm64 build this unit's blocks are on the host heap
+ * (HOST_HEAP_UNITS, tools/pc/build_arm64.py), but this one stays on the guest heap, as a mod's own blocks are. A mod may
+ * hand it on to the game, which reaches memory by token, and a block of the host heap has none. */
 #ifdef MEMORIES_TRANSLATED
 void *GuestRuntime_calloc(size_t count, size_t length);
 void GuestRuntime_free(void *pointer);

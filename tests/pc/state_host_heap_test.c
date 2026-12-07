@@ -100,6 +100,7 @@ static uint8_t *save(Process *p, long *size)
      * tokens a play's mods blocks get when something comes before them. */
     p->later = malloc(HOLD * 2);
     assert(p->later);
+    memset(p->later, 0x77, HOLD * 2);
     GuestRuntime_RegisterAllocation(p->later, HOLD * 2);
     p->options[0] = 100;   /* the recording's turn_speed */
     p->game[1] = 0x1234;

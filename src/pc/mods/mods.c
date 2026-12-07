@@ -184,7 +184,9 @@ static Mod mods[MODS_MAX];
 static int mod_count;
 /* Each mod's settings as it was started with (Mods_RuntimeOption), taken once and kept. Here and not on the heap: on
  * arm64 a heap block is in every save state, and a play from here's start state, saved in another process, freed the
- * block under mods[] when a saved block's token met it (issue #573). As many as a replay's hold on the settings takes. */
+ * block under mods[] when a saved block's token met it (issue #573). For the whole session, every mod started in it:
+ * twice the settings a replay carries (REPLAY_OPTIONS_MAX); a mod past it fails to start, as when the block's malloc
+ * failed. */
 #define RUNTIME_OPTIONS_MAX 8192
 static int runtime_option_pool[RUNTIME_OPTIONS_MAX];
 static int runtime_options_used;
