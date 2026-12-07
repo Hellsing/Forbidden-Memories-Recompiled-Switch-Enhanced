@@ -237,8 +237,8 @@ int Duelists_ReplacesBust(int duelist)
 #define DUELIST_NAME_TEXT_BASE 0x8328
 /* An added duelist's, which nothing on the disc answers for: one id each from
  * 0xFF00 up, clear of the disc's strings, of the port's own block
- * (TEXT_OWN_FIRST to TEXT_OWN_LAST, text.h) and of the composed ids handed out
- * from 0xFFFF down (cards/drops.h, cards/passwords.h, page_box.h). The last
+ * (TEXT_OWN_FIRST to TEXT_OWN_LAST, text.h) and of the composed ids at
+ * 0xFFF0-0xFFFF (translation.c lists them). The last
  * duelist an id can name, 127, lands at 0xFF57. */
 #define DUELIST_NAME_TEXT_ADDED 0xFF00
 
