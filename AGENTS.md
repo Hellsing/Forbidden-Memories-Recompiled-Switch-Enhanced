@@ -109,7 +109,7 @@ There are four environments. They are not interchangeable.
 
 | Environment | Can do | Cannot do | Authority |
 | --- | --- | --- | --- |
-| Windows workstation | Docs, rules, Python tooling, static review, git work, and the portable host tests under WSL2 | Native Switch build, console run | Analysis and rules host |
+| Windows workstation | Docs, rules, Python tooling, static review, git work, the portable host tests under WSL2, and local Switch artifacts through `tools/switch/dist.py` in the ext4 WSL clone | Native Switch build in the Windows checkout, console run | Analysis and rules host |
 | `ubuntu-24.04` GitHub runner | Rules, portable CMake tests, and the Switch release build (pinned LLVM 21 + devkitA64) | Real console behavior | Release-build and regression authority |
 | macOS Apple Silicon | The same Switch build with devkitPro (supported local host) | CI automation | Supported build host (ADR 0005) |
 | Switch 1 + Atmosphère | Boot, memory layout, input, rendering, saves, performance | Reproducible clean build | Acceptance authority |
@@ -130,7 +130,16 @@ cmake -S . -B tmp/switch/cmake-test -DBUILD_TESTING=ON
 cmake --build tmp/switch/cmake-test
 ctest --test-dir tmp/switch/cmake-test --output-on-failure
 
-# Switch build (Linux or macOS Apple Silicon; CI on ubuntu-24.04)
+# Local Switch artifact (Windows + WSL2, or Linux/macOS Apple Silicon).
+# Build in the ext4 clone, never in the /mnt/c checkout: a full build there
+# takes ~1 h instead of ~10 min, and build_switch.py refuses it.
+cd ~/src/YuGiOh
+git pull --ff-only
+python3 tools/switch/dist.py --jobs 8
+# then copy only dist/ back to the Windows checkout
+# (notes/wsl2.md, "Collect the artifacts on Windows")
+
+# Release build (Linux or macOS Apple Silicon; CI on ubuntu-24.04)
 MEMORIES_VERSION=vX.Y.Z-switch.N python3 tools/switch/build.py
 python3 tools/switch/package_switch.py --version vX.Y.Z-switch.N
 python3 tools/switch/test_package.py --version vX.Y.Z-switch.N
@@ -138,6 +147,12 @@ python3 tools/switch/test_package.py --version vX.Y.Z-switch.N
 # Deploy to a networked console
 nxlink -s tmp/switch/memories.nro
 ```
+
+A local build is the `dist/` folder `tools/switch/dist.py` writes, with its
+package smoke test; `tmp/switch/memories.nro` is an intermediate and is never
+handed over. `build_switch.py` exits with code 2 in a `/mnt/c` checkout;
+`MEMORIES_ALLOW_9P_BUILD=1` overrides that deliberately, and a warning is
+printed.
 
 `python tools/agent/verify.py` runs the checks that are possible here, marks the
 rest `NOT PERFORMED`, and writes a JSON report under `.ecc/reports/`.
@@ -148,7 +163,7 @@ rest `NOT PERFORMED`, and writes a JSON report under `.ecc/reports/`.
 | --- | --- |
 | Docs / rules only | `rules_check.py` passes; links resolve; no build claim |
 | `tools/agent/**` | Unit tests pass; `rules_check.py` passes |
-| Switch platform C | Switch verification build passes (`ubuntu-24.04`, for a PR and for a tag); console smoke or a named owner + issue for the missing console run |
+| Switch platform C | Switch verification build passes (`ubuntu-24.04`, for a PR and for a tag); a local artifact is `tools/switch/dist.py` + package smoke test, not `tmp/switch`; console smoke or a named owner + issue for the missing console run |
 | Shared runtime C | Relevant `tests/host/` target passes (WSL2 or CI); CI build passes |
 | Release | Console acceptance, SHA-256, draft release notes, upgrade-over-old test |
 | Matching/decomp | A local private-disc match; this repository has no matching workflow |

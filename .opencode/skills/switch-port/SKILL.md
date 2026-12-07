@@ -22,13 +22,40 @@ python tools/agent/preflight.py
 ```
 
 If preflight says the local build is unavailable, do not improvise a Windows
-cross-build. Use the CI artifact: `ubuntu-24.04` builds both branches and tags
-(a macOS Apple Silicon build with the same sources also works).
+cross-build. Use the ext4 WSL clone with `tools/switch/dist.py` (below), or the
+CI artifact: `ubuntu-24.04` builds both branches and tags (a macOS Apple
+Silicon build with the same sources also works).
 
 ## Build and package
 
+### Local artifact (the default)
+
+Build in the ext4 WSL clone, never in the Windows checkout:
+
+```sh
+cd ~/src/YuGiOh && git pull --ff-only
+python3 tools/switch/dist.py --jobs 8
+```
+
+`dist.py` sets the label `dev-local`, builds into `tmp/switch`, packages into
+`dist/`, runs the package smoke test and writes `.size.json` and
+`.build-info.json`. Copy only `dist/` back to the Windows checkout
+(`notes/wsl2.md`, "Collect the artifacts on Windows"). Never hand over
+`tmp/switch/memories.nro`: it is an intermediate.
+
+A full build in `/mnt/c` (OneDrive through 9p) takes about an hour instead of
+ten minutes; `build_switch.py` refuses it unless `MEMORIES_ALLOW_9P_BUILD=1`.
+
+### Release build
+
 ```sh
 export MEMORIES_VERSION=vX.Y.Z-switch.N
+python3 tools/switch/dist.py --jobs 8 --version "$MEMORIES_VERSION"
+```
+
+The separate steps, when a step needs inspection:
+
+```sh
 python3 tools/switch/build.py
 python3 tools/switch/package_switch.py --version "$MEMORIES_VERSION"
 python3 tools/switch/test_package.py --version "$MEMORIES_VERSION"
@@ -36,10 +63,10 @@ python3 tools/switch/test_package.py --version "$MEMORIES_VERSION"
 
 Outputs:
 
-- `tmp/switch/memories.nro` — the ELF, logs and build ID beside it.
-- `dist/yfm-redecomp-<version>-switch.nro`
+- `dist/yfm-redecomp-<version>-switch.nro` — the artifact to hand over.
 - `dist/yfm-redecomp-<version>-switch.zip`
 - `.sha256` beside each.
+- `tmp/switch/memories.nro` — the ELF, logs and build ID beside it; intermediate.
 
 Rules:
 

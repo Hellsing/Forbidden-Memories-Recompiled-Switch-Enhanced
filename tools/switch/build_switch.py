@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from build_config import (
@@ -730,6 +731,36 @@ def link_switch(build, command):
     return 0
 
 
+def refuse_9p_checkout():
+    """Keep a full build off a Windows drive mounted through WSL's 9p.
+
+    The documented local artifact is tools/switch/dist.py in the ext4 clone
+    (notes/wsl2.md): a full build there takes about ten minutes, the same
+    sources through /mnt/c take about an hour. CI and macOS are unaffected.
+    MEMORIES_ALLOW_9P_BUILD=1 overrides for an intentional in-place build.
+    """
+    if not str(ROOT).startswith("/mnt/"):
+        return
+    if os.environ.get("MEMORIES_ALLOW_9P_BUILD") == "1":
+        print(
+            "WARNING: building from a 9p checkout (%s); this is slow." % ROOT,
+            file=sys.stderr,
+        )
+        return
+    print(
+        "REFUSED: this checkout is a Windows drive under WSL (9p):\n"
+        "  %s\n"
+        "A full Switch build there takes about an hour instead of ten minutes.\n"
+        "Build the local artifact in the ext4 clone instead (notes/wsl2.md):\n"
+        "  cd ~/src/YuGiOh && git pull --ff-only\n"
+        "  python3 tools/switch/dist.py --jobs 8\n"
+        "then copy only dist/ to the Windows checkout.\n"
+        "Set MEMORIES_ALLOW_9P_BUILD=1 to override this deliberately." % ROOT,
+        file=sys.stderr,
+    )
+    raise SystemExit(2)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path)
@@ -753,6 +784,7 @@ def main():
         help="Enable O2 translated IR/native helpers and audited SoftGpu boundaries (default); frontend remains O0",
     )
     args = parser.parse_args()
+    refuse_9p_checkout()
     global NM
     import switch_deps
 

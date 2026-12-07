@@ -130,7 +130,10 @@ checks it must pass.
    ```
 
    The `.nro` is `tmp/switch/memories.nro`, beside its ELF and the build's
-   logs. Building needs no disc.
+   logs. This is the low-level build and an intermediate: the shippable local
+   artifact comes from `tools/switch/dist.py` ("Packaging and releases"), and
+   on WSL the build must run in the ext4 clone, never the `/mnt/c` checkout
+   (`notes/wsl2.md`). Building needs no disc.
 
    `python3 tools/switch/size_report.py --elf tmp/switch/memories.elf` prints
    the `.nro` segment sizes and the code size by build module. The generated

@@ -3,6 +3,9 @@
 
     python3 tools/switch/dist.py --jobs 8
 
+For a local artifact use this, not build.py or build_switch.py: run it in the
+ext4 WSL clone and copy only dist/ back (notes/wsl2.md). build_switch.py
+refuses a /mnt/c checkout (9p) unless MEMORIES_ALLOW_9P_BUILD=1.
 A local build gets the stable label ``dev-local``; a release passes its own
 label (``--version v0.3.0-switch.1``). The documented flow in one command:
 

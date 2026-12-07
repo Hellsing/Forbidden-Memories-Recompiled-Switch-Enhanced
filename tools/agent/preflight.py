@@ -142,7 +142,8 @@ def check_platform(report: Report) -> Tuple[bool, str]:
     report.add(
         "WARN",
         "local Switch build",
-        "requires Linux or macOS Apple Silicon; on Windows use WSL2 or CI",
+        "requires Linux or macOS Apple Silicon; on Windows build in the WSL2 "
+        "ext4 clone with tools/switch/dist.py (notes/wsl2.md)",
     )
     return False, "requires Linux or macOS Apple Silicon"
 
@@ -175,6 +176,7 @@ def run(args: argparse.Namespace) -> int:
         print(line)
     print()
     print("Local Switch build: %s" % ("YES" if build_ready else "NO (%s)" % build_detail))
+    print("Local artifact: tools/switch/dist.py in the WSL2 ext4 clone (notes/wsl2.md)")
     print("Authoritative build: GitHub Actions ubuntu-24.04")
     print("Console acceptance: manual on a Switch 1 with Atmosphère")
     print()
@@ -192,7 +194,10 @@ def run(args: argparse.Namespace) -> int:
     elif build_ready:
         print("Next: python tools/agent/rules_check.py, then build for Switch.")
     else:
-        print("Next: python tools/agent/rules_check.py; use CI for the Switch build.")
+        print(
+            "Next: python tools/agent/rules_check.py; build local artifacts with "
+            "tools/switch/dist.py in the WSL2 ext4 clone, or use CI."
+        )
     return 0
 
 

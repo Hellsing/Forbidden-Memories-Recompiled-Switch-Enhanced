@@ -5,7 +5,7 @@ claim must name one.
 
 | Environment | What it proves | What it cannot prove |
 | --- | --- | --- |
-| Windows workstation | Rules, docs, Python tooling, static review, git state; host tests under WSL2 | Native Switch build, console behavior |
+| Windows workstation | Rules, docs, Python tooling, static review, git state; host tests under WSL2; local Switch artifacts through `tools/switch/dist.py` in the ext4 WSL clone | Native Switch build in the Windows checkout, console behavior |
 | `ubuntu-24.04` GitHub runner | Rules, portable CMake tests, pinned LLVM 21 + guest IR pass, devkitA64/libnx, `.nro` and ZIP | Real hardware behavior |
 | macOS Apple Silicon | The same Switch build locally with devkitPro | CI automation |
 | Switch 1 + Atmosphère | Boot, memory layout, input, rendering, saves, performance | Clean reproducible build |
@@ -31,7 +31,13 @@ cmake -S . -B tmp/switch/cmake-test -DBUILD_TESTING=ON
 cmake --build tmp/switch/cmake-test
 ctest --test-dir tmp/switch/cmake-test --output-on-failure
 
-# 4. Switch build (Linux or macOS Apple Silicon; CI on ubuntu-24.04)
+# 4a. Local Switch artifact (Windows + WSL2, Linux or macOS Apple Silicon)
+#     In the ext4 clone, never the /mnt/c checkout (9p: ~1 h vs ~10 min).
+cd ~/src/YuGiOh && git pull --ff-only
+python3 tools/switch/dist.py --jobs 8
+# copy only dist/ back to the Windows checkout (notes/wsl2.md)
+
+# 4b. Release build (Linux or macOS Apple Silicon; CI on ubuntu-24.04)
 MEMORIES_VERSION=vX.Y.Z-switch.N python3 tools/switch/build.py
 python3 tools/switch/package_switch.py --version vX.Y.Z-switch.N
 python3 tools/switch/test_package.py --version vX.Y.Z-switch.N
@@ -39,6 +45,11 @@ python3 tools/switch/test_package.py --version vX.Y.Z-switch.N
 # 5. Console
 nxlink -s tmp/switch/memories.nro
 ```
+
+A local artifact is the `dist/` folder `dist.py` writes and its package smoke
+test; `tmp/switch/memories.nro` is an intermediate. `build_switch.py` exits
+with code 2 in a `/mnt/c` checkout; `MEMORIES_ALLOW_9P_BUILD=1` overrides that
+deliberately.
 
 `python tools/agent/verify.py` runs 0–2 and the diff check. Add `--cmake` for
 phase 3 when the toolchain exists; add `--switch-build` on Linux or macOS
@@ -95,7 +106,7 @@ commit body, not hidden by skipping the commit.
 | `tools/agent/**` | Unit tests, rules | Python version |
 | Agent skills/commands | Rules; skill description is discoverable | Which skill was loaded |
 | Shared runtime C | Relevant `tests/host/` CTest + CI | Which tests ran |
-| Switch platform C | `ubuntu-24.04` build + console smoke | Firmware/Atmosphère |
+| Switch platform C | `ubuntu-24.04` build + console smoke; a local artifact is `tools/switch/dist.py` + package smoke test, not `tmp/switch` | Firmware/Atmosphère |
 | Release | Console + package inspection | Build ID, SHA-256 |
 | Matching | Local private-disc SHA-256 | Clean vs incremental |
 

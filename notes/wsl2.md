@@ -130,6 +130,10 @@ the pinned LLVM 21.1.8 archive into `tmp/switch` and checks its SHA-256; no
 system LLVM is used. `DEVKITPRO` defaults to `/opt/devkitpro`, including from a
 shell that never sourced the profile.
 
+`build_switch.py` exits with code 2 in a checkout under `/mnt/` and names this
+flow: a full build through 9p takes about an hour instead of ten minutes.
+`MEMORIES_ALLOW_9P_BUILD=1` overrides it deliberately and prints a warning.
+
 The host tests are separate:
 
 ```sh
