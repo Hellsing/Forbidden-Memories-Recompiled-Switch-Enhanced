@@ -208,6 +208,21 @@ def main():
             [None],
         ),
         (
+            # A start state from another process frees no block only a static
+            # holds, once those blocks are on the host heap (issue #573).
+            "state-host-heap",
+            [
+                "tests/pc/state_host_heap_test.c",
+                "src/pc/guest/translated_state_memory.c",
+                "src/pc/guest/translated_state_symbols.c",
+                "src/pc/guest/translated_runtime.c",
+                "src/pc/guest/state_io.c",
+                "src/pc/memory.c",
+            ],
+            [],
+            [None],
+        ),
+        (
             "state-io",
             ["tests/pc/state_io_test.c", "src/pc/guest/state_io.c"],
             [],
