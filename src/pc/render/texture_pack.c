@@ -1699,7 +1699,8 @@ static int holds_disc(const uint16_t *vram, uint32_t disc, const unsigned char *
  * nor any from an older state: a block left untagged that starts with a
  * recalled head and matches the disc throughout is tagged as its upload
  * was. Between frames, with the entries resolved; then all of VRAM is
- * painted.
+ * painted, and the images that asks for are read in the same Service
+ * (TexturePack_Service).
  *
  * The disc holds some pictures twice, byte for byte: 21 of the Free Duel
  * portraits (and their palettes) are also campaign portraits, each pair a
@@ -2894,9 +2895,21 @@ void TexturePack_Service(void)
         else if (got < 0) wanted_resolve = 1; /* no disc yet: again next frame */
     }
     if (wanted_rediscover && resolved) {
+        /* A state loaded: all of VRAM is painted now, before the images are
+         * read below, so that those it asks for are read in this Service and
+         * the next frame draws them, as it does in the run that saved the
+         * state, whose images were read already. Read a Service later, a
+         * replay from a start state played in a fresh process drew the frame
+         * after this Service (the second after the load; the first is drawn
+         * before any Service, from the console's bytes in every run) from the
+         * console's bytes too (the hand's mod cards
+         * with art bigger than the console's), and that frame was not the
+         * recording's. */
         wanted_rediscover = 0;
         rediscover();
-        everywhere = 1;
+        everywhere = 0;
+        waiting_count = 0;
+        paint(0, 0, SOFT_GPU_WIDTH, SOFT_GPU_HEIGHT);
     }
     if (wanted_images && resolved) {
         /* The PNGs asked for are given here, between two frames, read on the
