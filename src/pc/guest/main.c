@@ -236,6 +236,21 @@ static void quit_while_loading(void)
     exit(0);
 }
 
+extern const char Memories_Version[];
+
+/* `memories-pc --version`: the version, and nothing started. Without this the
+ * argument was taken for a disc image's path and the game said it could not
+ * open it. */
+static int print_version(void)
+{
+#ifdef _WIN32
+    if (Memories_ParentConsole()) return 0;
+#endif
+    printf("YFM Re-Decomp %s\n", Memories_Version[0] ? Memories_Version : "development build");
+    fflush(stdout);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
 #ifdef _WIN32
@@ -244,6 +259,7 @@ int main(int argc, char **argv)
     if (!argv) return 1;
 #endif
     const char *exe = argc > 1 ? argv[1] : NULL;
+    if (exe && !strcmp(exe, "--version")) return print_version();
     launch_argv = argv;
     if (getenv("MEMORIES_MOD_EXPORTS")) {
         return Mods_PrintExports();   /* tools/pc/check_mod_exports.py */
