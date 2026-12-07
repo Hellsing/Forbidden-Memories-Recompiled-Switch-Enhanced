@@ -641,7 +641,12 @@ is psx-spx's "SPU Reverb Formula" with its 39-tap half-rate resampling FIR.
   (`D_8009B458` +0x844 and +0x845, `libspu_driver.c`), and says so on
   stderr. That cache is not cleared at a song change, so a state saved
   between two songs comes back with the previous song's reverb until the
-  next song sets its own.
+  next song sets its own. That covers the desktop builds. On the translated
+  arm64 builds (Android, macOS arm64) a state from before the reverb is
+  refused instead ("invalid ARM64 region layout"), since the reverb adds
+  native globals and the region table checks every one, as it does for any
+  build that adds some. The chunk carries the whole work area, about 98 KB a
+  state, even with the reverb off.
 - **Audio > Reverb** (`audio_reverb`, `MEMORIES_AUDIO_REVERB`) turns it off:
   the mixer then skips the unit altogether, and the output is byte for byte
   the port's before it (`MEMORIES_DUMP_AUDIO` of a replay matches master's).
