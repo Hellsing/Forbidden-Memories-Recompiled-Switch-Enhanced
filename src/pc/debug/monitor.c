@@ -1153,7 +1153,7 @@ static void describe_end(int status, char *text, size_t size, int *crashed)
             *crashed = code != 0xCFFFFFFFu;
             snprintf(text, size, "the game crashed: exception 0x%08lx %s", code, exception_name(code));
             if (!*crashed) snprintf(text, size, "the game was closed by Windows while not responding (0x%08lx)", code);
-        } else if (code == 3) {
+        } else if (code == 3 && !shared->exiting) { /* exiting: a status 3 the game chose (MEMORIES_REPLAY_STRICT) */
             *crashed = 1;
             snprintf(text, size, "the game stopped: abort() (exit code 3)");
         } else if (watch.hang_reported && !watch.recovered) {
