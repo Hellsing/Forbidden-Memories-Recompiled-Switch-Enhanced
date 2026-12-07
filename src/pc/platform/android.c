@@ -1135,6 +1135,85 @@ int Platform_ReplayPending(void)
     return (replay_picking && SDL_GetAtomicInt(&replay_pick.done)) || SDL_GetAtomicInt(&receive.state) != RECEIVE_IDLE;
 }
 
+/* The Mods import's copy (mods/.incoming.zip, a name the next import cleans up and writes again): moved into
+ * replays/received/ here, on the game's thread, so that no later import's file is touched. Only when the two folders
+ * are on different volumes (a mods folder of the phone's storage) is it copied, from a name of its own. */
+int Platform_ReceiveReplayFile(const char *path, char *why, size_t why_size)
+{
+    char moved[1200], *slash;
+    struct stat seen;
+    if (SDL_GetAtomicInt(&receive.state) != RECEIVE_IDLE) {
+        snprintf(why, why_size, "Another replay is being copied in: wait for it, or stop it.");
+        return 0;
+    }
+    /* The mod import's own cap is far larger: a replay's is checked here, as the picker's copy checks it. */
+    if (!stat(path, &seen) && (unsigned long long)seen.st_size > REPLAY_RECEIVED_BYTES) {
+        snprintf(why, why_size, "That file is too large for a replay (more than %lu MB).",
+                 (unsigned long)(REPLAY_RECEIVED_BYTES >> 20));
+        remove(path);
+        return 0;
+    }
+    if (ReplayList_ReceivedName(NULL, receive.path, sizeof(receive.path), receive.partial, sizeof(receive.partial))) {
+        snprintf(why, why_size, "Could not make a name for the replay in the game's replays folder.");
+        return 0;
+    }
+    if (!rename(path, receive.path)) {
+        fprintf(stderr, "memories-pc: replay: the Mods import's .zip moved to %s\n", receive.path);
+        receive.thread = NULL;
+        SDL_SetAtomicInt(&receive.state, RECEIVE_COPIED); /* taken by Platform_ChosenReplay */
+        return 1;
+    }
+    snprintf(moved, sizeof(moved), "%s", path);
+    if ((slash = strrchr(moved, '/')) == NULL ||
+        snprintf(slash + 1, sizeof(moved) - (size_t)(slash + 1 - moved), ".replay-handover") >=
+            (int)(sizeof(moved) - (size_t)(slash + 1 - moved)) ||
+        rename(path, moved)) {
+        snprintf(why, why_size, "Could not take the replay out of the mods folder: %s.", strerror(errno));
+        remove(path);
+        return 0;
+    }
+    return receive_start(moved, NULL, 1, why, why_size);
+}
+
+/* open-replay.txt (OpenWith.java): a .yfmreplay opened with the game, by its document's name. */
+static int opened_replay_record(char *path, size_t size)
+{
+    const char *internal = SDL_GetAndroidInternalStoragePath();
+    return internal && *internal && snprintf(path, size, "%s/open-replay.txt", internal) < (int)size;
+}
+
+int Platform_OpenedReplayWaiting(void)
+{
+    char record[1100];
+    struct stat seen;
+    return opened_replay_record(record, sizeof(record)) && !stat(record, &seen);
+}
+
+int Platform_TakeOpenedReplay(char *why, size_t why_size)
+{
+    char record[1100], taken[1110], *text;
+    int what, ok = 0;
+    if (!opened_replay_record(record, sizeof(record)) ||
+        snprintf(taken, sizeof(taken), "%s.taken", record) >= (int)sizeof(taken) || rename(record, taken)) {
+        snprintf(why, why_size, "Could not find the file that was opened with the game.");
+        return 0;
+    }
+    what = take_pick(taken, NULL, &text);
+    if (what == PICK_CHOSEN && strncmp(text, "content://", 10))
+        snprintf(why, why_size, "The game cannot read that file; open it from a file manager or the Downloads app.");
+    else if (what == PICK_CHOSEN && strlen(text) >= sizeof(receive.source))
+        snprintf(why, why_size, "The address of that file is too long to open.");
+    else if (what == PICK_CHOSEN)
+        ok = receive_document(text, why, why_size);
+    else if (what == PICK_NONE)
+        snprintf(why, why_size, "That file was opened too long ago. Open it with the game again.");
+    else
+        snprintf(why, why_size, "%s", text ? text : "That file could not be opened.");
+    if (ok) fprintf(stderr, "memories-pc: replay opened with the game: a URI of %u characters\n", (unsigned)strlen(text));
+    free(text);
+    return ok;
+}
+
 /* --- a mods folder of the phone's storage (the Mods panel's Mods folder...) --- */
 
 /* ModsFolderPicker.java and ModsFolderAccess.java ask the system and write

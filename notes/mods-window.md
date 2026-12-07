@@ -208,6 +208,17 @@ that file; open it from a file manager or the Downloads app."), since the
 game cannot read another app's files and it would let any app aim the game
 at its own private ones.
 
+**A replay opened with the game** goes to the replays instead (notes/replays.md, "Android"). `OpenWith.java` routes
+by the document's **display name** (`OpenableColumns.DISPLAY_NAME`, which it asks the provider for; it still reads
+nothing of the document): a name ending in `.yfmreplay` writes `open-replay.txt` instead of `open-with.txt`, which the
+game takes the same way (renamed, read, only a `content://` URI), copies into `replays/received/` and asks about as
+File > Play replay... does. The manifest's filters are unchanged (no `application/octet-stream`): the game's own Share
+sends a replay as `application/zip`, so it arrives through them. A provider that gives no name sends a replay down the
+Mods import: a `.zip` that holds no mod but `replay.json` and `recording.txt` at its top is handed over to the replay
+path (`ImportJob_Replay` keeps its copy; `ModsWindow_SetReplayHandOver`, which sdl.c sets on Android, takes it, and the
+panel closes for the Play question) instead of being refused as "This .zip has no mod in it.", which a desktop still
+says.
+
 `OpenWith.java` (in the manifest of `tools/pc/package_android.py`) runs in a
 process of its own (`:open`, as `Restart`), everything it does caught, so an
 intent from any app, however malformed, cannot take the running game down.

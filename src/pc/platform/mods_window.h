@@ -67,6 +67,11 @@ void ModsWindow_SetImport(int (*pick)(char *why, size_t why_size), int (*picked)
  * panel on it, or ask. */
 int ModsWindow_ImportBusy(int shown);
 int ModsWindow_ImportOpened(const char *refusal);
+/* A player's replay that reaches the import (replay.json and recording.txt at the .zip's top; a provider that gave
+ * Android's "Open with" no name to route it by): `hand_over` takes the import's copy of it, `zip`, to be played (1,
+ * and the copy is its own from then on), or refuses it (0 with why, shown; the copy is removed). Without it (NULL,
+ * the default: every desktop) such a .zip is refused as one with no mod, as any other. */
+void ModsWindow_SetReplayHandOver(int (*hand_over)(const char *zip, char *why, size_t why_size));
 /* Mods folder...: `pick` opens the system's folder picker and returns at
  * once (0, or -1 with the reason); `picked`, asked once per ModsWindow_Tick
  * while it is open, says 0 while it is, 1 once a folder was chosen (its full

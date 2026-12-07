@@ -131,6 +131,19 @@ static int fake_fetch(char *path, size_t size, char *why, size_t why_size, unsig
     }
     return 1;
 }
+/* The platform's hand-over of a replay that reached the import (ModsWindow_SetReplayHandOver): the .zip it was
+ * given, or the refusal it answers with. */
+static char handed_over[1024];
+static const char *hand_over_refusal;
+static int fake_hand_over(const char *zip, char *why, size_t why_size)
+{
+    if (hand_over_refusal) {
+        snprintf(why, why_size, "%s", hand_over_refusal);
+        return 0;
+    }
+    snprintf(handed_over, sizeof(handed_over), "%s", zip);
+    return 1;
+}
 static void tap_widget(int id)
 {
     int x, y;
@@ -382,6 +395,27 @@ static void test_import(void)
     }
     said = import_zip(none, 1);
     assert(strstr(said, "This .zip has no mod in it."));
+    {
+        /* A player's replay (replay.json and recording.txt at its top): refused as a .zip with no mod where nothing
+         * takes it over (every desktop), its copy removed; handed over where the platform plays one (Android: a
+         * provider that gave "Open with" no name), the copy kept for it. */
+        static const ZipItem replay[] = {{"replay.json", "{}", 0, 0, 0, 0, 0, 0},
+                                         {"recording.txt", "yfm-recording 1", 0, 0, 0, 0, 0, 0}};
+        count = Mods_Count();
+        said = import_zip(replay, 2);
+        assert(strstr(said, "This .zip has no mod in it.") && !folder_has("picked.zip") && !handed_over[0]);
+        ModsWindow_SetReplayHandOver(fake_hand_over);
+        said = import_zip(replay, 2);
+        assert(!strcmp(handed_over, import_source) && folder_has("picked.zip"));
+        assert(strstr(said, "That file is a replay, not a mod: it is played instead.") && Mods_Count() == count);
+        remove(import_source);
+        handed_over[0] = 0;
+        hand_over_refusal = "Another replay is being copied in.";
+        said = import_zip(replay, 2);
+        assert(strstr(said, "Another replay is being copied in.") && !folder_has("picked.zip"));
+        hand_over_refusal = NULL;
+        ModsWindow_SetReplayHandOver(NULL);
+    }
     count = Mods_Count();
     said = import_zip(slip, 2);
     assert(strstr(said, "points outside its folder") && Mods_Count() == count);
