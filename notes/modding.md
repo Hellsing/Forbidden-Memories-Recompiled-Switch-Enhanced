@@ -2069,20 +2069,21 @@ the printed frame type of all 722 cards; do not generate `purple` from
 `fusions_by_result.csv`.
 
 The mod that provides the table also decides the field colors. With its
-setting `dynamic_origins` on, a monster on the board is purple when it was
-Fusion Summoned and blue when it was Ritual Summoned; otherwise it keeps its
-identity color. A card played from the hand is not recolored: a printed Fusion
-Monster in the hand is purple on the board too. The board answers one rule,
+setting `dynamic_origins` on, a monster without a printed purple or blue frame
+is purple when it was Fusion Summoned and blue when it was Ritual Summoned.
+A card printed purple or blue keeps that frame whatever summoned it, and a card
+played from the hand is not recolored: a printed Fusion Monster in the hand is
+purple on the board too. The board answers one rule,
 `Cards_FrameColorForOrigin` (`duel_card_origin.h` `DuelCard_FieldFrameColor`),
 and every field builder writes it once, so the hand, the card view and the
 board agree on a card's color. The Library grid and the corner type icon keep
 the identity color: they are not field frames. The setting belongs to the mod:
 a `card_frames` mod without it leaves the field alone. With a `card_layout`
 anime frame on, the style's own color wins in the card view and the hand, as
-every style does; on the board a summon origin still wins over it, and a
-face-down card shows the neutral back. A style's own
-`field_image`/`field_back_image` replaces the palette outright, so the dynamic
-color does not tint it.
+every style does; on the board a summon origin still wins over it unless the
+card is printed purple or blue, and a face-down card shows the neutral back. A
+style's own `field_image`/`field_back_image` replaces the palette outright, so
+the dynamic color does not tint it.
 
 `mods/card-borders` is the shipped table: the 49 printed Fusion Monsters
 purple, the eleven ritual monsters blue and the 24 Ritual Spell cards green.

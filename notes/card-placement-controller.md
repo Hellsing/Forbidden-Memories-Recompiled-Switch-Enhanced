@@ -63,6 +63,8 @@ none, then the pending origin is applied and consumed (`duel_card_origin.h`).
 `func_80024D34` then builds the field object from that record, so a landed
 fusion keeps its dynamic color while a hand play keeps its identity color
 (0011: the board no longer converts a hand-played card to its type's color).
+A card printed purple or blue keeps that frame through any summon (0012: the
+printed color outranks the origin).
 Applying the origin before the staging -- as `func_8001B170` used to -- is the
 bug: it clears the byte it was just given.
 
@@ -77,9 +79,10 @@ once:
   or the fusion animation's hand record while it carries the origin, follows
   the board; a hand card at rest keeps its printed identity color.
 - The large card (`func_800291E0`) reads `DuelEffectResourceRecord.frame_origin`
-  through `Cards_FrameColorForView`: a mod's style wins, then the summon
-  origin, then the printed identity. `func_80029164` resets the byte on every
-  request; the fusion, ritual, viewer and battle call sites set it afterwards.
+  through `Cards_FrameColorForView`: a mod's style wins, then a printed purple
+  or blue identity, then the summon origin, then the printed identity.
+  `func_80029164` resets the byte on every request; the fusion, ritual, viewer
+  and battle call sites set it afterwards.
 - The Triangle viewer publishes the field record's origin through
   `gDuel_bViewerOrigin`; `DuelEffect_UpdateCardViewerState` copies it into slot
   3 and clears the global.

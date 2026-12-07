@@ -204,11 +204,13 @@ colors a card by its type:
   (`MainMenu_DrawCardTypeIcon`): its package has orange (x 0x2A0) but no
   purple, so a purple card keeps its type's icon there.
 
-On the duel board only, a summon origin can win over that identity color while
-the `card_frames` mod's `dynamic_origins` setting is on: a fusion-summoned
-monster is purple and a ritual-summoned one blue, whatever its frame. Every
-other card keeps the color above; a card played from the hand is not recolored
-([Card frames](modding.md#card-frames-a-cards-color-by-what-it-is), ADR 0011).
+On the duel board only, while the `card_frames` mod's
+`dynamic_origins` setting is on, a monster without a printed purple or blue
+frame shows how it arrived: a fusion-summoned one is purple, a ritual-summoned
+one blue. A card printed purple or blue keeps that color, and a card played from
+the hand is not recolored
+([Card frames](modding.md#card-frames-a-cards-color-by-what-it-is), ADR 0011,
+ADR 0012).
 
 The Forbidden Memories HD mod's frames cover purple and orange too
 (`tools/pc/hd_assets_pack.py` recolors the monster frame into them).

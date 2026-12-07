@@ -35,27 +35,29 @@ the game's fusion table never produces it.
 
 So this mod colors the card that was **printed** purple, not every card the
 game can fuse into. To see a fusion actually happen, use the dynamic board
-rule below: it colors a card when it was Fusion Summoned, whatever its printed
-frame.
+rule below: it colors a monster by how it was summoned, except a card already
+printed purple or blue, which keeps that frame.
 
 ## Dynamic field borders
 
 The mod's **Dynamic field borders** setting (on by default) changes the color
 of a monster on the duel board by how it arrived:
 
-- a monster produced by a **Fusion Summon** is purple;
-- a monster produced by a **Ritual Summon** is blue;
-- every other card keeps its own color: a printed Fusion Monster played from
-  the hand stays purple, an ordinary monster stays gold.
+- a card printed **purple or blue** keeps that frame, whatever summoned it;
+- every other card produced by a **Fusion Summon** is purple;
+- every other card produced by a **Ritual Summon** is blue;
+- a card played from the hand keeps its own color.
 
-The card view, the hand, the Library and the board agree on that one rule, and
-a face-down card shows the neutral back. The setting is read when the game
-starts, so changing it asks for a restart, like the rest of the mod.
+So a printed Fusion Monster is purple in the hand and on the board, and a
+ritual monster stays blue even when it arrives by fusion. The card view, the
+hand and the board agree, and a face-down card shows the neutral back. The
+setting is read when the game starts, so changing it asks for a restart, like
+the rest of the mod.
 
 Version 1.2 changed this: a printed Fusion Monster played from the hand used to
-be drawn gold on the board. It now keeps its purple frame, because the board
-asks the same question the hand does. An anime style's own `field_image`
-replaces the palette, so the dynamic color does not tint it.
+be drawn gold on the board, and a printed blue card used to turn purple when it
+was fusion-summoned. Both now keep the printed frame. An anime style's own
+`field_image` replaces the palette, so the dynamic color does not tint it.
 
 ## Switch
 
@@ -75,14 +77,14 @@ message instead of loading it and silently showing no colors.
   still wins. If two mods provide `card_frames`, the later one in load order
   wins per card.
 - **Copies.** A mod's copy of a retail card takes its base's table color,
-  unless the copy names its own frame. On the field, the dynamic rule gives a
-  copy that inherited color unless it was actually fusion- or ritual-summoned
-  (a summon origin wins over an inherited color).
+  unless the copy names its own frame. On the field, a copy of a purple or blue
+  card keeps that frame through a summon; any other copy shows how it arrived
+  when it was fusion- or ritual-summoned.
 - **HD texture pack.** The colors are palette rows. With the HD pack's anime
   frames off, the static colors show with HD art. With anime frames on, the
   style's own color wins in the card view and the hand, as every style does;
-  the board's dynamic colors still apply. Turn anime frames off if you want
-  the TCG colors in the card view.
+  the board's dynamic colors still apply unless the style's own color is purple
+  or blue. Turn anime frames off if you want the TCG colors in the card view.
 - **3D Monsters, Hand Camera, AI Hard Mode, Yamyi Mods, StarChip Multiplier.**
   No interaction: this mod touches no hook, event, deck or rule.
 - **Save states and saves.** The summon origin is in the port's card record,

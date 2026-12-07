@@ -13,7 +13,7 @@
             "label": "Dynamic field borders",
             "type": "bool",
             "default": 1,
-            "description": "A monster on the board is purple when Fusion Summoned and blue when Ritual Summoned, and keeps its own color otherwise -- a printed Fusion Monster played from the hand stays purple. Off: the card's own color everywhere."
+            "description": "A card printed purple or blue keeps that frame on the board. Every other monster is purple when Fusion Summoned and blue when Ritual Summoned, and keeps its own color otherwise. Off: the card's own color everywhere."
         }
     ],
     "card_frames": {

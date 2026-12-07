@@ -1,7 +1,8 @@
 # 0007 — Fusion borders follow the printed card, not the fusion table
 
 - **Status:** Amended by [0010](0010-summon-colors-reach-card-views.md),
-  [0011](0011-field-card-identity-colors.md)
+  [0011](0011-field-card-identity-colors.md),
+  [0012](0012-printed-summon-colors-outrank-the-summon.md)
 - **Date:** 2026-12-03
 - **Deciders:** project maintainer
 - **Related:** [0006](0006-card-frames.md), `mods/card-borders`,
@@ -112,3 +113,7 @@ unchanged.
 the consequences above. The board now answers the card's identity color when no
 summon origin applies, so a printed Fusion Monster played from the hand is
 purple there too. The origin still wins while `dynamic_origins` is on.
+
+[0012](0012-printed-summon-colors-outrank-the-summon.md) narrows the board rule
+again: a printed purple or blue frame outranks the summon, so such a card keeps
+the printed color even when it was fusion- or ritual-summoned.

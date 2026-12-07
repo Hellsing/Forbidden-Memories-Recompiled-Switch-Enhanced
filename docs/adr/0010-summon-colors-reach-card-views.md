@@ -1,6 +1,7 @@
 # 0010 — Summon colors reach the card views
 
-- **Status:** Amended by [0011](0011-field-card-identity-colors.md)
+- **Status:** Amended by [0011](0011-field-card-identity-colors.md),
+  [0012](0012-printed-summon-colors-outrank-the-summon.md)
 - **Date:** 2026-12-04
 - **Deciders:** project maintainer
 - **Related:** [0006](0006-card-frames.md),
@@ -110,3 +111,8 @@ hand keeps its purple frame on the board. It also turns the two conditional
 writes into one `Cards_FrameColorForOrigin` call per builder, so this record's
 "the board still shows a hand-played printed Fusion Monster gold" no longer
 holds.
+
+[0012](0012-printed-summon-colors-outrank-the-summon.md) changes decision 1's
+order for two colors: a printed purple or blue identity now comes before the
+summon origin in `DuelCard_ViewFrameColor` as well, so the large card view shows
+a fusion-summoned blue Ritual Monster blue, matching the board.

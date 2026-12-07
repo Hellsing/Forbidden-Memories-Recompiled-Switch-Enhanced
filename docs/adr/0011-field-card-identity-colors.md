@@ -1,6 +1,7 @@
 # 0011 — A field card has one color, and it is its own
 
-- **Status:** Accepted
+- **Status:** Amended by
+  [0012](0012-printed-summon-colors-outrank-the-summon.md)
 - **Date:** 2026-12-07
 - **Deciders:** project maintainer
 - **Related:** [0006](0006-card-frames.md),
@@ -122,3 +123,21 @@ missed call sites:
 - **Tint custom field textures.** Deferred, not rejected: it needs palette
   generation per texture, a mod-API question, and its own verification. A row
   switch cannot express it.
+
+## Amendment
+
+[0012](0012-printed-summon-colors-outrank-the-summon.md) moves the printed
+purple and blue frames ahead of the summon origin. Everything else in this
+record stands: the identity color for cards without those two, the kind row for
+the rest, one write per builder, the face-down correction for the port's own
+rows, and the custom-field-texture boundary. Decision 1's "a summon origin
+wins" now applies only to cards that are not printed purple or blue.
+
+Two parts of this record no longer hold:
+
+- The Costs bullet "a summon origin still beats a printed color while
+  dynamic_origins is on: a ritual monster that arrives by fusion is purple, not
+  blue". A printed blue card that arrives by fusion is blue.
+- The rejected alternative "make the origin win only for cards without a
+  printed color". 0012 adopts that, narrowed to the two identity colors that
+  name a card's kind.
