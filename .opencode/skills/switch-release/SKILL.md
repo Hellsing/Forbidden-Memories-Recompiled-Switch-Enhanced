@@ -34,6 +34,16 @@ git tag --list "v*" --sort=-version:refname
 ## 1. Preflight
 
 ```sh
+python tools/agent/release_preflight.py --version vX.Y.Z-switch.N
+```
+
+That runs the checks below and reports every gate as `PASS`, `FAIL` or
+`NOT PERFORMED`. Exit `0` is releasable, `1` is a failure, `2` means evidence
+is missing. Pass `--notes` and `--console-record` once you have them.
+
+What it runs, and what you can still run by hand:
+
+```sh
 python tools/agent/preflight.py
 python tools/agent/rules_check.py
 python -m unittest discover -s tools/agent/tests

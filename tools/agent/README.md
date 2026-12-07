@@ -7,6 +7,7 @@ Dependency-free Python scripts that make the repository rules executable.
 | `preflight.py` | Reports what this machine can verify | No |
 | `rules_check.py` | Checks repository invariants | No |
 | `verify.py` | Runs supported verification phases, writes `.ecc/reports/` | Writes a report only |
+| `release_preflight.py` | One PASS / FAIL / NOT PERFORMED report for a release | Writes a report only |
 | `setup_repo.py` | Configures this clone's hooks and pull strategy | Local git config only |
 
 ## Usage
@@ -17,11 +18,18 @@ python tools/agent/rules_check.py
 python tools/agent/rules_check.py --staged
 python tools/agent/rules_check.py --ci --json
 python tools/agent/verify.py
+python tools/agent/release_preflight.py --version vX.Y.Z-switch.N
+python tools/agent/release_preflight.py --version vX.Y.Z-switch.N --audit
 python tools/agent/setup_repo.py
 python -m unittest discover -s tools/agent/tests
 ```
 
 Python 3.9+ and Git. No third-party packages.
+
+`release_preflight.py` exits `0` when every release gate passed, `1` when one
+failed, and `2` when nothing failed but evidence is missing. A gate it cannot
+evaluate on this machine is `NOT PERFORMED` and names what it needs — it is
+never reported as a pass.
 
 ## Rules enforced
 

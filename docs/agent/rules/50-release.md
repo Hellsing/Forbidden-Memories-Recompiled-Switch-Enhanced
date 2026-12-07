@@ -18,11 +18,28 @@ vX.Y.Z-dev.N         a development milestone (GitHub pre-release; never /release
 ## Preflight
 
 ```sh
-python tools/agent/preflight.py
-python tools/agent/rules_check.py
-python -m unittest discover -s tools/agent/tests
-git status --short --branch
+python tools/agent/release_preflight.py --version vX.Y.Z-switch.N
 ```
+
+Every gate is reported as `PASS`, `FAIL` or `NOT PERFORMED`, and a gate this
+machine cannot evaluate says what it needs instead of passing. Exit `0` means
+every gate passed, `1` means a failure, `2` means evidence is missing.
+
+| Gate | Passes when |
+| --- | --- |
+| G0 Tree | clean `master`, nothing forbidden staged |
+| G1 Verification | preflight, rules, agent unit tests and the diff check pass |
+| G2 Tag | `vX.Y.Z-switch.N` or `vX.Y.Z-dev.N`, next free `N`, absent before the release |
+| G3 Package | `tools/switch/test_package.py` passes on `dist/` |
+| G4 Build label | the `.nro` embeds the tag as `Memories_Version` |
+| G5 Console | a console-acceptance record is supplied and records a pass |
+| G6 Notes | the notes name this tag (and, for `-dev.N`, its base version) |
+
+Add `--notes <file>` and `--console-record <file>` when you have them. In
+`--audit` mode the tag already exists and G2 checks where it points instead of
+whether it is free.
+
+The manual checks it composes:
 
 - `master` contains the intended change.
 - The tree is clean; no `tmp/`, `dist/`, retail data or secret is staged.
@@ -67,6 +84,11 @@ Run the `switch-port` checklist. Block on:
 - upgrade-over-old losing `user/`.
 
 Record firmware, Atmosphère, install method, resolution, HD pack and mods.
+
+`release_preflight.py --console-record` reads that record as JSON with
+`firmware`, `atmosphere`, `install_method`, `resolution`, `build_id` and
+`result` (set to `pass` only when every blocking item above passed). The tool
+checks the record is complete; it cannot perform the console run.
 
 ## Publish
 

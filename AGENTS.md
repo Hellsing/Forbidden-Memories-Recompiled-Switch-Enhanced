@@ -122,6 +122,9 @@ python tools/agent/preflight.py
 python tools/agent/rules_check.py
 python -m unittest discover -s tools/agent/tests
 
+# One release-gate report: PASS / FAIL / NOT PERFORMED (exit 0 / 1 / 2)
+python tools/agent/release_preflight.py --version vX.Y.Z-switch.N
+
 # Portable host tests (Linux/macOS; runs under WSL2 on Windows)
 cmake -S . -B tmp/switch/cmake-test -DBUILD_TESTING=ON
 cmake --build tmp/switch/cmake-test
