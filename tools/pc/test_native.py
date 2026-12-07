@@ -193,6 +193,21 @@ def main():
             [None],
         ),
         (
+            # A code mod's variables keep their tokens from one process to the
+            # next, whatever the heap held when it loaded (issue #567).
+            "state-mod-globals",
+            [
+                "tests/pc/state_mod_globals_test.c",
+                "src/pc/guest/translated_state_memory.c",
+                "src/pc/guest/translated_state_symbols.c",
+                "src/pc/guest/translated_runtime.c",
+                "src/pc/guest/state_io.c",
+                "src/pc/memory.c",
+            ],
+            [],
+            [None],
+        ),
+        (
             "state-io",
             ["tests/pc/state_io_test.c", "src/pc/guest/state_io.c"],
             [],

@@ -30,7 +30,12 @@
  * fixed tokens from 0xE0000000 and register after the mods have loaded. A save
  * state holds its globals by token, so they stay where they have always been:
  * tokens start at AUTOMATIC_START, go on to the end, and only then come back to
- * the base. */
+ * the base. A code mod's globals (GuestRuntime_ModGlobals) start at the base
+ * instead: they register when the mod loads, after whatever the guest heap
+ * took before it, which is not the same from one start to the next (a play
+ * lays the replay's settings over the player's first), so after the cursor
+ * they would land wherever that left it, and a state would not find them at
+ * its tokens in the next process. */
 #define AUTOMATIC_BASE 0xc0000000u
 #define AUTOMATIC_START 0xd0000000u
 #define AUTOMATIC_END 0xe0000000u
@@ -69,6 +74,7 @@ static pthread_mutex_t registry_lock = PTHREAD_MUTEX_INITIALIZER;
 static _Alignas(64) unsigned registry_sequence;
 static _Thread_local int changing; /* this thread is between change_begin and change_end */
 static _Alignas(64) u32 automatic_cursor = AUTOMATIC_START;
+static _Thread_local int mod_globals; /* GuestRuntime_ModGlobals: this thread registers a code mod's globals */
 static struct Function functions[FUNCTION_LIMIT];
 static unsigned function_host_order[FUNCTION_LIMIT];
 static _Alignas(64) unsigned region_count; /* live: the length of the two orders */
@@ -211,6 +217,7 @@ void GuestRuntime_Reset(void)
     invalidate_region_pages();
     unmap_tables();
     automatic_cursor = AUTOMATIC_START;
+    mod_globals = 0;
 }
 int GuestRuntime_IsBound(void) { return GuestRuntime_ActiveMemory != NULL; }
 MemoriesMemory *GuestRuntime_Memory(void) { return GuestRuntime_ActiveMemory; }
@@ -412,6 +419,45 @@ static int register_automatic(void *host, size_t length, int fatal)
     automatic_cursor = (u32)(((size_t)candidate + length + 15u) & ~(size_t)15u);
     return slot;
 }
+/* A code mod's global: the first gap from AUTOMATIC_BASE that holds it, below
+ * AUTOMATIC_START, which depends only on what is below there (the mods loaded
+ * before it, unless a wrapped heap came down there) and never moves the heap's
+ * cursor. Where that is full, the heap's search as for any global. */
+static int register_mod_global(void *host, size_t length)
+{
+    u32 candidate = AUTOMATIC_BASE;
+    unsigned position;
+    int slot;
+    if (!host || !length) return -2;
+    if (region_tables) {
+        position = host_place(host_order, region_count, (uintptr_t)host);
+        if (position < region_count && regions[host_order[position]].host == (uintptr_t)host &&
+            regions[host_order[position]].length == length)
+            return (int)host_order[position];
+    }
+    position = first_region_past(candidate);
+    for (;;) {
+        const GuestRuntimeRegion *r;
+        size_t next;
+        if (length > AUTOMATIC_START - candidate) return register_automatic(host, length, 1);
+        while (position < region_count) {
+            r = &regions[region_order[position]];
+            if ((size_t)r->guest + r->length > candidate) break;
+            ++position;
+        }
+        if (position == region_count) break;
+        r = &regions[region_order[position]];
+        if (r->guest >= (size_t)candidate + length) break;
+        next = ((size_t)r->guest + r->length + 15u) & ~(size_t)15u;
+        if (next >= AUTOMATIC_START) return register_automatic(host, length, 1);
+        candidate = (u32)next;
+        ++position;
+    }
+    slot = register_data(host, length, candidate);
+    if (slot < 0) invalid("cannot register native allocation", (uintptr_t)host, length);
+    return slot;
+}
+void GuestRuntime_ModGlobals(int loading) { mod_globals = loading != 0; }
 void GuestRuntime_RegisterAutomatic(void *host, size_t length)
 {
     pthread_mutex_lock(&registry_lock);
@@ -441,7 +487,7 @@ void GuestRuntime_RegisterGlobal(void *host, size_t length, uint64_t identity, u
 {
     int slot;
     pthread_mutex_lock(&registry_lock);
-    slot = register_automatic(host, length, 1);
+    slot = mod_globals ? register_mod_global(host, length) : register_automatic(host, length, 1);
     if (slot >= 0) {
         if (!regions[slot].identity) regions[slot].identity = identity;
         regions[slot].flags |= MEMORIES_REGION_GLOBAL | flags;
@@ -492,7 +538,11 @@ static int unregister_data(void *host)
     if (position == region_count || regions[host_order[position]].host != (uintptr_t)host) return -1;
     slot = host_order[position];
     guest = regions[slot].guest;
-    if (guest >= AUTOMATIC_BASE && guest < automatic_cursor) automatic_cursor = guest;
+    /* A global given back below AUTOMATIC_START (a code mod's, whose object
+     * failed to load) leaves its tokens to the next mod, not to the heap. */
+    if (guest >= AUTOMATIC_BASE && guest < automatic_cursor &&
+        !(guest < AUTOMATIC_START && (regions[slot].flags & MEMORIES_REGION_GLOBAL)))
+        automatic_cursor = guest;
     change_begin();
     memmove(host_order + position, host_order + position + 1, (region_count - position - 1) * sizeof(*host_order));
     position = guest_place(region_order, region_count, guest);
