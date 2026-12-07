@@ -141,7 +141,10 @@ from the heap its state was saved over. A play from here did until #573, since i
 settings over the player's before anything the recording had (the named overlay and the prefix masks, 0x6100
 bytes at first): every later token moved, and the start state's load freed 117 live blocks (4.9 MB), the
 menu layer among them. That hold is on the host heap now (`settings.c`), and such a play starts its guest
-heap as the recording did.
+heap as the recording did, for the blocks every session makes as it starts. Guest-heap blocks that only
+statics hold are left where they are allocated later or elsewhere: `mods.c`'s text stamps, the Mods
+window's values (`mods_window.c`), and a code mod's own blocks (a mod's variables are not in a state
+either). A load that frees live blocks, which the `heap:` line says, can still free one of those.
 
 ## Code and test entry points
 
