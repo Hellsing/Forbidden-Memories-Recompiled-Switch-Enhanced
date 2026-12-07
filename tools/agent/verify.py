@@ -56,17 +56,22 @@ class Report:
 
 
 def run(cmd: Sequence[str], env: Optional[dict] = None) -> subprocess.CompletedProcess:
-    completed = subprocess.run(
-        list(cmd),
-        cwd=str(ROOT),
-        check=False,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env=env,
-    )
-    return completed
+    try:
+        return subprocess.run(
+            list(cmd),
+            cwd=str(ROOT),
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+        )
+    except OSError as error:
+        # A missing executable is a failed step, not a crash with no report.
+        return subprocess.CompletedProcess(
+            list(cmd), 127, "", "cannot run %s: %s" % (cmd[0], error)
+        )
 
 
 def tail(text: str, lines: int = 12) -> str:
