@@ -55,6 +55,29 @@ static const GuestRuntimeRegion *find_region(uint32_t guest)
     }
     return NULL;
 }
+/* For a refusal's message: the region registered here with a saved one's
+ * identity, wherever its token is. */
+static const GuestRuntimeRegion *find_identity(uint64_t identity, uint64_t length, uint32_t flags)
+{
+    if (!identity) return NULL;
+    for (unsigned i = 0; i < GuestRuntime_RegionCount(); ++i) {
+        const GuestRuntimeRegion *region = GuestRuntime_Region(i);
+        if (region->identity == identity && region->length == length && region->flags == flags) return region;
+    }
+    return NULL;
+}
+/* "saved region N (guest 0x..+0x.., flags 0x.., identity ..)" */
+static int describe_saved(char *out, size_t size, unsigned index, const SavedRegion *saved)
+{
+    return snprintf(out, size, "saved region %u (guest 0x%08x+0x%llx, flags 0x%x, identity %016llx)", index,
+                    saved->guest, (unsigned long long)saved->length, saved->flags,
+                    (unsigned long long)saved->identity);
+}
+static void describe_live(char *out, size_t size, const char *what, const GuestRuntimeRegion *region)
+{
+    snprintf(out, size, "%s 0x%08x+0x%llx (flags 0x%x, identity %016llx)", what, region->guest,
+             (unsigned long long)region->length, region->flags, (unsigned long long)region->identity);
+}
 int Memories_NativeMemorySave(MemoriesState *state)
 {
     unsigned count = GuestRuntime_RegionCount() + 1;
@@ -89,18 +112,23 @@ MemoriesNativeMemoryState *Memories_NativeMemoryPrepare(MemoriesState *state, ch
     unsigned count;
     const uint8_t *chunk = Memories_StateFindChunk(state, "arm64-regions", &length);
     MemoriesNativeMemoryState *pending = NULL;
-    if (!chunk || length < sizeof(count)) goto invalid;
+    /* Which check refused, and the regions it was about: for the log
+     * (stderr, logcat on Android); the player's message stays as it was. */
+    char detail[512] = "", live[160];
+    int used;
+#define REFUSE(...) do { snprintf(detail, sizeof(detail), __VA_ARGS__); goto invalid; } while (0)
+    if (!chunk || length < sizeof(count)) REFUSE("no region table");
     memcpy(&count, chunk, sizeof(count));
-    if (count > (length - sizeof(count)) / sizeof(SavedRegion)) goto invalid;
+    if (count > (length - sizeof(count)) / sizeof(SavedRegion)) REFUSE("%u regions do not fit in the table", count);
     at = sizeof(count) + count * sizeof(SavedRegion);
     pending = calloc(1, sizeof(*pending));
-    if (!pending) goto invalid;
+    if (!pending) REFUSE("out of memory");
     pending->count = count;
     pending->saved = calloc(count ? count : 1, sizeof(*pending->saved));
     pending->current = calloc(count ? count : 1, sizeof(*pending->current));
     pending->payload = calloc(count ? count : 1, sizeof(*pending->payload));
     pending->created = calloc(count ? count : 1, 1);
-    if (!pending->saved || !pending->current || !pending->payload || !pending->created) goto invalid;
+    if (!pending->saved || !pending->current || !pending->payload || !pending->created) REFUSE("out of memory");
     memcpy(pending->saved, chunk + sizeof(count), count * sizeof(SavedRegion));
     if (count && pending->saved[count - 1].identity != REGIONS_FORMAT) {
         snprintf(why, size, "saved by an older build, whose allocations do not match this one's");
@@ -115,41 +143,84 @@ MemoriesNativeMemoryState *Memories_NativeMemoryPrepare(MemoriesState *state, ch
             pending->current[i] = (uintptr_t)GuestRuntime_Memory();
             continue;
         }
+        used = describe_saved(detail, sizeof(detail), i, saved);
+        if (used < 0 || (size_t)used >= sizeof(detail)) used = 0;
         if (!saved->length || saved->length > UINT64_MAX - saved->host ||
-            saved->guest < 0x80200000u || saved->guest >= 0xf0000000u || saved->length > 0xf0000000ull - saved->guest) goto invalid;
+            saved->guest < 0x80200000u || saved->guest >= 0xf0000000u || saved->length > 0xf0000000ull - saved->guest) {
+            snprintf(detail + used, sizeof(detail) - used, ": outside the arena");
+            goto invalid;
+        }
         for (unsigned j = 0; j < i; ++j) {
             const SavedRegion *other = &pending->saved[j];
-            if (saved->guest < other->guest + other->length && other->guest < saved->guest + saved->length) goto invalid;
-            if (saved->host < other->host + other->length && other->host < saved->host + saved->length) goto invalid;
+            if (saved->guest < other->guest + other->length && other->guest < saved->guest + saved->length) {
+                snprintf(detail + used, sizeof(detail) - used, ": overlaps saved region %u in guest space", j);
+                goto invalid;
+            }
+            if (saved->host < other->host + other->length && other->host < saved->host + saved->length) {
+                snprintf(detail + used, sizeof(detail) - used, ": overlaps saved region %u in host space", j);
+                goto invalid;
+            }
         }
-        if (saved->flags & ~31u) goto invalid;
-        if (owned(saved->flags) && saved->flags != MEMORIES_REGION_HEAP && saved->flags != MEMORIES_REGION_MAPPING) goto invalid;
+        if ((saved->flags & ~31u) ||
+            (owned(saved->flags) && saved->flags != MEMORIES_REGION_HEAP && saved->flags != MEMORIES_REGION_MAPPING)) {
+            snprintf(detail + used, sizeof(detail) - used, ": unknown flags");
+            goto invalid;
+        }
         for (unsigned j = 0; j < GuestRuntime_RegionCount(); ++j) {
             const GuestRuntimeRegion *region = GuestRuntime_Region(j);
             if (saved->guest < region->guest + region->length && region->guest < saved->guest + saved->length &&
-                region->guest != saved->guest && !owned(region->flags)) goto invalid;
+                region->guest != saved->guest && !owned(region->flags)) {
+                describe_live(live, sizeof(live), "the variable registered here at", region);
+                snprintf(detail + used, sizeof(detail) - used, ": overlaps %s", live);
+                goto invalid;
+            }
         }
         if (!owned(saved->flags)) {
-            if (!now || now->length != saved->length || now->identity != saved->identity || now->flags != saved->flags) goto invalid;
+            if (!now || now->length != saved->length || now->identity != saved->identity || now->flags != saved->flags) {
+                /* A variable whose token moved shows up here by its identity. */
+                const GuestRuntimeRegion *same = find_identity(saved->identity, saved->length, saved->flags);
+                if (same) describe_live(live, sizeof(live), "is registered here at", same);
+                else snprintf(live, sizeof(live), "has no region registered here");
+                used += snprintf(detail + used, sizeof(detail) - used, ": %s", live);
+                if (now && (size_t)used < sizeof(detail)) {
+                    describe_live(live, sizeof(live), "its token holds", now);
+                    snprintf(detail + used, sizeof(detail) - used, "; %s", live);
+                }
+                goto invalid;
+            }
             pending->current[i] = now->host;
         } else if (now && now->flags == saved->flags && now->length == saved->length) pending->current[i] = now->host;
-        else if (now && !owned(now->flags)) goto invalid;
+        else if (now && !owned(now->flags)) {
+            describe_live(live, sizeof(live), "the variable registered here at", now);
+            snprintf(detail + used, sizeof(detail) - used, ": its token holds %s", live);
+            goto invalid;
+        }
         if (stored(saved->flags)) {
-            if (saved->length > length - at) goto invalid;
+            if (saved->length > length - at) {
+                snprintf(detail + used, sizeof(detail) - used, ": its bytes are past the table's end");
+                goto invalid;
+            }
             pending->payload[i] = chunk + at;
             at += saved->length;
         }
     }
-    if (at != length) goto invalid;
-    if (!count || pending->saved[count - 1].guest != 0x80000000u) goto invalid;
-    if (GuestRuntime_ReserveRegions((size_t)GuestRuntime_RegionCount() + count)) goto invalid;
+    if (at != length) REFUSE("the table holds %llu bytes, its regions %llu", (unsigned long long)length,
+                             (unsigned long long)at);
+    if (!count || pending->saved[count - 1].guest != 0x80000000u) REFUSE("no PS1 memory record at the table's end");
+    if (GuestRuntime_ReserveRegions((size_t)GuestRuntime_RegionCount() + count))
+        REFUSE("the region registry cannot grow to %llu", (unsigned long long)GuestRuntime_RegionCount() + count);
     for (unsigned i = 0; i < count; ++i) {
         const SavedRegion *saved = &pending->saved[i];
         if (owned(saved->flags) && !pending->current[i]) {
             void *host = saved->flags & MEMORIES_REGION_MAPPING
                 ? mmap(NULL, saved->length, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0)
                 : malloc(saved->length);
-            if (!host || host == MAP_FAILED) goto invalid;
+            if (!host || host == MAP_FAILED) {
+                used = describe_saved(detail, sizeof(detail), i, saved);
+                if (used >= 0 && (size_t)used < sizeof(detail))
+                    snprintf(detail + used, sizeof(detail) - used, ": out of memory");
+                goto invalid;
+            }
             pending->current[i] = (uintptr_t)host;
             pending->created[i] = 1;
         }
@@ -157,12 +228,14 @@ MemoriesNativeMemoryState *Memories_NativeMemoryPrepare(MemoriesState *state, ch
     /* Saved regions are non-overlapping, but registry order follows guest
      * tokens rather than host addresses. Build once, before applying state. */
     pending->relocations = calloc(count, sizeof(*pending->relocations));
-    if (!pending->relocations) goto invalid;
+    if (!pending->relocations) REFUSE("out of memory");
     for (unsigned i = 0; i < count; ++i)
         pending->relocations[i] = (RelocationRegion){pending->saved[i].host, pending->saved[i].length, i};
     qsort(pending->relocations, count, sizeof(*pending->relocations), compare_host);
     return pending;
+#undef REFUSE
 invalid:
+    fprintf(stderr, "memories-pc: ARM64 state: region table refused: %s\n", detail);
     snprintf(why, size, "invalid ARM64 region layout or incompatible native allocations");
     Memories_NativeMemoryFree(pending);
     return NULL;
