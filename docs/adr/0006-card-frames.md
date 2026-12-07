@@ -2,7 +2,9 @@
 
 - **Status:** Accepted
 - **Amended by:** [0007](0007-fusion-borders-are-printed.md) — the shipped
-  purple list is the printed Fusion Monster set, not the game's fusion results
+  purple list is the printed Fusion Monster set, not the game's fusion results;
+  [0011](0011-field-card-identity-colors.md) — a card played from the hand keeps
+  its identity color on the board (decision 3's type-color conversion is gone)
 - **Date:** 2026-12-03
 - **Deciders:** project maintainer
 - **Related:** `notes/modding.md` → "Card frames", `notes/more-cards.md` →

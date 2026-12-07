@@ -1,6 +1,6 @@
 # 0010 — Summon colors reach the card views
 
-- **Status:** Accepted
+- **Status:** Amended by [0011](0011-field-card-identity-colors.md)
 - **Date:** 2026-12-04
 - **Deciders:** project maintainer
 - **Related:** [0006](0006-card-frames.md),
@@ -101,3 +101,12 @@ Costs:
 - **Clear the animation origin immediately after building the animation
   object.** Rejected: `func_80016784` reads the record every frame, so the
   animation loses its colour. Clear at the end of the presentation instead.
+
+## Amendment
+
+[0011](0011-field-card-identity-colors.md) removes the hand-play conversion the
+consequences above still describe: a printed Fusion Monster played from the
+hand keeps its purple frame on the board. It also turns the two conditional
+writes into one `Cards_FrameColorForOrigin` call per builder, so this record's
+"the board still shows a hand-played printed Fusion Monster gold" no longer
+holds.

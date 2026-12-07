@@ -61,14 +61,17 @@ consumes the global for `D_8009B19C`, the placement's destination slot, **after*
 it has written that slot's new card id: a slot that changed cards starts from
 none, then the pending origin is applied and consumed (`duel_card_origin.h`).
 `func_80024D34` then builds the field object from that record, so a landed
-fusion keeps its dynamic color while a hand play stays in its type color.
+fusion keeps its dynamic color while a hand play keeps its identity color
+(0011: the board no longer converts a hand-played card to its type's color).
 Applying the origin before the staging -- as `func_8001B170` used to -- is the
 bug: it clears the byte it was just given.
 
-The origin then reaches every card view:
+The origin then reaches every card view through one rule,
+`DuelCard_FieldFrameColor` (`duel_card_origin.h`), which every builder writes
+once:
 
 - `func_80015EF4`'s 3D field card reads it through `func_80024D34`'s
-  `icon_variant`.
+  `icon_variant`; a face-down card shows the neutral row whatever its row is.
 - The small 2D card (`func_80016784`) uses
   `DuelCard_SmallUsesBoardColor`/`Cards_FrameColorForOrigin`: a field record,
   or the fusion animation's hand record while it carries the origin, follows

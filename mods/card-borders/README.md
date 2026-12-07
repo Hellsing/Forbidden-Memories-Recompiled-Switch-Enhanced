@@ -45,16 +45,17 @@ of a monster on the duel board by how it arrived:
 
 - a monster produced by a **Fusion Summon** is purple;
 - a monster produced by a **Ritual Summon** is blue;
-- the same card **played from the hand** has its type's color (gold, or
-  orange for an effect monster).
+- every other card keeps its own color: a printed Fusion Monster played from
+  the hand stays purple, an ordinary monster stays gold.
 
-The card view, the hand, the Library and the deck keep the static identity
-color: a fusion monster is purple in the card viewer even when it was played
-from the hand. On the board the summon wins: a printed Fusion Monster played
-from your hand is drawn gold (or orange for an effect monster), because in
-Forbidden Memories that is a normal summon, and only a Fusion Summon makes it
-purple. The setting is read when the game starts, so changing it asks for a
-restart, like the rest of the mod.
+The card view, the hand, the Library and the board agree on that one rule, and
+a face-down card shows the neutral back. The setting is read when the game
+starts, so changing it asks for a restart, like the rest of the mod.
+
+Version 1.2 changed this: a printed Fusion Monster played from the hand used to
+be drawn gold on the board. It now keeps its purple frame, because the board
+asks the same question the hand does. An anime style's own `field_image`
+replaces the palette, so the dynamic color does not tint it.
 
 ## Switch
 
@@ -75,7 +76,8 @@ message instead of loading it and silently showing no colors.
   wins per card.
 - **Copies.** A mod's copy of a retail card takes its base's table color,
   unless the copy names its own frame. On the field, the dynamic rule gives a
-  copy its type's color unless it was actually fusion- or ritual-summoned.
+  copy that inherited color unless it was actually fusion- or ritual-summoned
+  (a summon origin wins over an inherited color).
 - **HD texture pack.** The colors are palette rows. With the HD pack's anime
   frames off, the static colors show with HD art. With anime frames on, the
   style's own color wins in the card view and the hand, as every style does;

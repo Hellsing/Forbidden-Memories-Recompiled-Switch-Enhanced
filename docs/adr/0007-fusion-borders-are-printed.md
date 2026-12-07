@@ -1,6 +1,7 @@
 # 0007 — Fusion borders follow the printed card, not the fusion table
 
-- **Status:** Amended by [0010](0010-summon-colors-reach-card-views.md)
+- **Status:** Amended by [0010](0010-summon-colors-reach-card-views.md),
+  [0011](0011-field-card-identity-colors.md)
 - **Date:** 2026-12-03
 - **Deciders:** project maintainer
 - **Related:** [0006](0006-card-frames.md), `mods/card-borders`,
@@ -106,3 +107,8 @@ the summon origin now reaches the large card view, the small 2D card and the
 Triangle viewer, still under `#ifdef MEMORIES_PC`. The printed-card rule stays
 for the hand and the non-duel views; the board's `dynamic_origins` rule is
 unchanged.
+
+[0011](0011-field-card-identity-colors.md) supersedes the hand-play clause in
+the consequences above. The board now answers the card's identity color when no
+summon origin applies, so a printed Fusion Monster played from the hand is
+purple there too. The origin still wins while `dynamic_origins` is on.

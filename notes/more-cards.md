@@ -196,13 +196,19 @@ colors a card by its type:
   fusions, rituals and cards being played): `func_800291E0`, palette rows
   8-13 of each package's card-frame sheet;
 - the duel's hand and its 2D field cards (`func_80016784`) and the 3D field
-  cards (`func_80024C1C`, drawn by `func_80015EF4`): rows 1-6 of the duel's
-  hand-frame palette;
+  cards (`func_80024D34`, whose object `func_80015EF4` draws): rows 1-6 of the
+  duel's hand-frame palette;
 - the Library's grid (`library_runtime.c`), whose small cards have a
   palette per frame at x 0x160-0x1B0;
 - the 16x16 card icon in Build Deck (`func_80031574`) and Trade
   (`MainMenu_DrawCardTypeIcon`): its package has orange (x 0x2A0) but no
   purple, so a purple card keeps its type's icon there.
+
+On the duel board only, a summon origin can win over that identity color while
+the `card_frames` mod's `dynamic_origins` setting is on: a fusion-summoned
+monster is purple and a ritual-summoned one blue, whatever its frame. Every
+other card keeps the color above; a card played from the hand is not recolored
+([Card frames](modding.md#card-frames-a-cards-color-by-what-it-is), ADR 0011).
 
 The Forbidden Memories HD mod's frames cover purple and orange too
 (`tools/pc/hd_assets_pack.py` recolors the monster frame into them).

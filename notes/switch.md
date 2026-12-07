@@ -204,9 +204,10 @@ Data mods need no code at all and load from the SD card exactly as on the
 original desktop builds: `mods/card-borders` is the current example, a manifest-only
 `card_frames` table plus its `dynamic_origins` setting. The behavior that
 colors a fusion- or ritual-summoned monster on the board is part of the
-`.nro` (the card record's port-only origin byte and the two builders in
-`src/game/`); the mod only supplies the ids and turns the setting on. Nothing
-on the SD card is executable.
+`.nro` (the card record's port-only origin byte and one palette-row rule — a
+summon origin first, else the card's identity color — applied by the builders
+in `src/game/`); the mod only supplies the ids and turns the setting on.
+Nothing on the SD card is executable.
 
 ### Memory
 

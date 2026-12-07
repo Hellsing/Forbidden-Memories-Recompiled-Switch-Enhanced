@@ -1,7 +1,7 @@
 {
     "id": "card-borders",
     "name": "TCG card borders",
-    "version": "1.1",
+    "version": "1.2",
     "author": "DecompRecomp",
     "description": "Colors printed Fusion Monsters purple, ritual monsters blue and Ritual Spell cards green, as in the card game. Its Dynamic field borders setting also colors a monster on the board by how it was summoned.",
     "min_api": 31,
@@ -13,7 +13,7 @@
             "label": "Dynamic field borders",
             "type": "bool",
             "default": 1,
-            "description": "A monster on the board is purple when Fusion Summoned and blue when Ritual Summoned, and has its type's color when played from the hand. Off: the card's own color everywhere."
+            "description": "A monster on the board is purple when Fusion Summoned and blue when Ritual Summoned, and keeps its own color otherwise -- a printed Fusion Monster played from the hand stays purple. Off: the card's own color everywhere."
         }
     ],
     "card_frames": {

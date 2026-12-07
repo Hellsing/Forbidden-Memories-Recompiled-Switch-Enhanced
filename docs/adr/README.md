@@ -11,8 +11,9 @@ dated, and states the context, the decision, and what it costs.
 | [0003](0003-link-time-code-mods.md) | Link-time code mods on the Switch | Accepted |
 | [0004](0004-agent-operating-system.md) | The agent operating system | Accepted |
 | [0005](0005-fork-versioning.md) | Release versioning: switch releases and dev pre-releases | Accepted (tag format kept by 0008) |
-| [0006](0006-card-frames.md) | Card frame colors are a data table | Accepted |
-| [0007](0007-fusion-borders-are-printed.md) | Fusion borders follow the printed card | Accepted |
+| [0006](0006-card-frames.md) | Card frame colors are a data table | Accepted (origin rule amended by 0011) |
+| [0007](0007-fusion-borders-are-printed.md) | Fusion borders follow the printed card | Accepted (amended by 0010, 0011) |
 | [0008](0008-switch-only-repository.md) | The repository is Switch-only | Accepted |
 | [0009](0009-nro-size-profile.md) | The `.nro` size is measured, not guessed | Accepted |
-| [0010](0010-summon-colors-reach-card-views.md) | Summon colors reach the card views | Accepted |
+| [0010](0010-summon-colors-reach-card-views.md) | Summon colors reach the card views | Amended by 0011 |
+| [0011](0011-field-card-identity-colors.md) | A field card has one color, and it is its own | Accepted |
