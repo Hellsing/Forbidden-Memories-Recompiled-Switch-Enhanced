@@ -305,35 +305,73 @@ static int renew_copy(const char *from, const char *to, const struct stat *info)
     char buffer[65536];
     FILE *in = fopen(from, "rb"), *out;
     size_t got;
-    int failed = 0;
+    int error = 0;
     if (!in) return -1;
     if (!(out = fopen(to, "wb"))) {
+        error = errno;
         fclose(in);
+        errno = error;
         return -1;
     }
-    while (!failed && (got = fread(buffer, 1, sizeof(buffer), in)) > 0) failed = fwrite(buffer, 1, got, out) != got;
-    failed |= ferror(in);
+    errno = 0;
+    while (!error && (got = fread(buffer, 1, sizeof(buffer), in)) > 0)
+        if (fwrite(buffer, 1, got, out) != got) error = errno ? errno : EIO;
+    if (!error && ferror(in)) error = errno ? errno : EIO;
     fclose(in);
-    failed |= fflush(out) != 0 || fsync(fileno(out)) != 0;
-    failed |= fclose(out) != 0;
-    if (failed) remove(to); /* never a cut-short copy that looks like a file */
+    if (!error && (fflush(out) != 0 || fsync(fileno(out)) != 0)) error = errno ? errno : EIO;
+    if (fclose(out) != 0 && !error) error = errno ? errno : EIO;
+    if (error) {
+        remove(to); /* never a cut-short copy that looks like a file */
+        errno = error; /* why, for the caller: the disk's, or who owns the file */
+        return -1;
+    }
 #ifndef _WIN32
-    if (!failed) {
+    {
         struct utimbuf times = {info->st_atime, info->st_mtime};
         utime(to, &times); /* only the date shown; no loss when it fails */
     }
 #else
     (void)info;
 #endif
-    return failed ? -1 : 0;
+    return 0;
+}
+
+/* Whether `path` is a symbolic link (POSIX; Windows has none here). */
+static int renew_is_link(const char *path)
+{
+#ifndef _WIN32
+    struct stat info;
+    return !lstat(path, &info) && S_ISLNK(info.st_mode);
+#else
+    (void)path;
+    return 0;
+#endif
+}
+
+/* Whether anything has the name `path`, a link that leads nowhere included;
+ * a name that cannot be looked at counts as taken. */
+static int renew_taken(const char *path)
+{
+    struct stat info;
+#ifndef _WIN32
+    return !lstat(path, &info) || errno != ENOENT;
+#else
+    return !stat(path, &info) || errno != ENOENT;
+#endif
 }
 
 /* A folder with its contents, emptied and removed again: what a renewal that
- * did not finish leaves behind (only files are ever put there). */
+ * did not finish leaves behind (only files are ever put there). A link of
+ * that name is removed itself, never followed. */
 static void renew_discard(const char *folder)
 {
-    DIR *dir = opendir(folder);
+    DIR *dir;
     struct dirent *item;
+    if (renew_is_link(folder)) {
+        remove(folder);
+        return;
+    }
+    dir = opendir(folder);
     if (dir) {
         while ((item = readdir(dir)) != NULL) {
             char path[PATH_MAX_ + 300];
@@ -354,14 +392,35 @@ int Paths_RenewFolder(const char *folder, char *aside, size_t aside_size)
     int left = 0, unreadable = 0, n, error;
     size_t length = strlen(folder);
     while (length && SEPARATOR(folder[length - 1])) length--;
-    if (!length || length + 32 >= sizeof(fresh) || stat(folder, &info) || !S_ISDIR(info.st_mode)) return -1;
+    if (!length || length + 32 >= sizeof(fresh) || length != strlen(folder)) {
+        errno = length ? ENAMETOOLONG : EINVAL; /* a trailing separator too: the moves below name `folder` itself */
+        return -1;
+    }
+    /* A link (a desktop's synced folder, say) stays a link: renewing it would
+     * cut the player's folder off from where it leads. */
+    if (renew_is_link(folder)) {
+        errno = ELOOP;
+        return -1;
+    }
+    if (stat(folder, &info)) return -1;
+    if (!S_ISDIR(info.st_mode)) {
+        errno = ENOTDIR;
+        return -1;
+    }
     /* A name no one has: never over another folder, a renewal's before included. */
     for (n = 1; n < 100; n++) {
-        if (n == 1) snprintf(aside, aside_size, "%.*s.unwritable", (int)length, folder);
-        else snprintf(aside, aside_size, "%.*s.unwritable-%d", (int)length, folder, n);
-        if (stat(aside, &info)) break;
+        int written = n == 1 ? snprintf(aside, aside_size, "%s.unwritable", folder)
+                             : snprintf(aside, aside_size, "%s.unwritable-%d", folder, n);
+        if (written < 0 || (size_t)written >= aside_size) {
+            errno = ENAMETOOLONG;
+            return -1;
+        }
+        if (!renew_taken(aside)) break;
     }
-    if (n >= 100) return -1;
+    if (n >= 100) {
+        errno = EEXIST;
+        return -1;
+    }
     snprintf(fresh, sizeof(fresh), "%.*s.renewing", (int)length, folder);
     renew_discard(fresh); /* an earlier try cut short */
     if (mkdir(fresh, 0777)) {
@@ -389,9 +448,24 @@ int Paths_RenewFolder(const char *folder, char *aside, size_t aside_size)
         }
         /* Folders stay in the one set aside, and so does a file that cannot
          * be read: nothing is lost, it is only not in the new folder. */
-        if (S_ISREG(info.st_mode) && renew_copy(path, copy, &info)) {
+        if (!S_ISREG(info.st_mode)) {
+            fprintf(stderr, "memories-pc: %s is not a file; it stays in the folder set aside\n", path);
+            left++;
+        } else if (renew_copy(path, copy, &info)) {
+            error = errno;
+            if (error != EACCES && error != EPERM) {
+                /* The disk's failure (full, or failing), not who owns the
+                 * file: a new folder now would miss saves the player has, so
+                 * nothing is moved. */
+                fprintf(stderr, "memories-pc: %s could not be copied (%s); %s is left as it was\n", path,
+                        strerror(error), folder);
+                closedir(dir);
+                renew_discard(fresh);
+                errno = error;
+                return -1;
+            }
             fprintf(stderr, "memories-pc: %s cannot be copied (%s); it stays in the folder set aside\n", path,
-                    strerror(errno));
+                    strerror(error));
             left++;
         }
     }
@@ -407,13 +481,31 @@ int Paths_RenewFolder(const char *folder, char *aside, size_t aside_size)
     }
     if (rename(fresh, folder)) {
         error = errno;
-        if (rename(aside, folder)) fprintf(stderr, "memories-pc: %s is now at %s: %s\n", folder, aside, strerror(errno));
-        renew_discard(fresh);
+        if (rename(aside, folder)) /* the copy stays, for Paths_RenewFolderFinish to put in place */
+            fprintf(stderr, "memories-pc: %s is now at %s, and its copy at %s: %s\n", folder, aside, fresh,
+                    strerror(errno));
+        else
+            renew_discard(fresh);
         errno = error;
         return -1;
     }
     if (left && !unreadable) fprintf(stderr, "memories-pc: %d files of %s are only in %s\n", left, folder, aside);
     return 0;
+}
+
+int Paths_RenewFolderFinish(const char *folder)
+{
+    char fresh[PATH_MAX_ + 16];
+    struct stat info;
+    int written = snprintf(fresh, sizeof(fresh), "%s.renewing", folder);
+    if (written < 0 || (size_t)written >= sizeof(fresh) || renew_taken(folder)) return 0;
+    if (renew_is_link(fresh) || stat(fresh, &info) || !S_ISDIR(info.st_mode)) return 0;
+    if (rename(fresh, folder)) {
+        fprintf(stderr, "memories-pc: %s could not be put back from %s: %s\n", folder, fresh, strerror(errno));
+        return -1;
+    }
+    fprintf(stderr, "memories-pc: %s was put back from %s (a renewal cut short)\n", folder, fresh);
+    return 1;
 }
 
 const char *Paths_UserDir(void)

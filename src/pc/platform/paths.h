@@ -61,10 +61,18 @@ int Paths_MakeDirs(const char *path);
  * this also works when the folder cannot be read at all (an owner's 0770 under
  * Android's FUSE): it is moved aside whole and the new one starts empty. What
  * cannot be copied (a file that cannot be read, a folder inside) stays in
- * `aside` and is
- * named in the log. 0 when `folder` is the new one; -1, with errno, when
- * nothing was changed. */
+ * `aside` and is named in the log; a copy the disk refuses (full, failing)
+ * stops the renewal instead, so the new folder never misses a save. `folder`
+ * is a folder, not a link and without a trailing separator. 0 when `folder`
+ * is the new one; -1, with errno, when nothing was changed (or, when even
+ * the move back failed, the copy is left as "<folder>.renewing"). */
 int Paths_RenewFolder(const char *folder, char *aside, size_t aside_size);
+/* A renewal cut short between its two moves (the app killed, the power cut)
+ * leaves no `folder`, the old one at `aside` and a whole copy beside it as
+ * "<folder>.renewing": that copy is put in place. Does nothing while `folder`
+ * exists. 1 when it put the copy back, 0 when there was nothing to do, -1
+ * when the move failed. */
+int Paths_RenewFolderFinish(const char *folder);
 /* Nonzero when a relative path stays inside its directory: not empty, not
  * absolute, no "." or ".." component, no backslashes or drive letters. What
  * a mod is allowed to name (Mods_OpenAsset, Mods_OpenData). */

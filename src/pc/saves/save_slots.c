@@ -43,6 +43,13 @@ static unsigned read_u32(const unsigned char *p) { return p[0] | p[1] << 8 | p[2
 int SaveSlots_Path(int slot, char *out, size_t size)
 {
     char relative[32];
+#ifndef _WIN32
+    /* The saves folder a renewal moved aside but had not yet replaced (store(),
+     * cut short between its two moves): its copy is put in place before the
+     * folder would be made anew, empty. One look at the folder's name while
+     * it exists. */
+    if (out && size && !Paths_User(out, size, "saves")) Paths_RenewFolderFinish(out);
+#endif
     if (slot < 0 || slot >= SAVE_SLOT_COUNT) return -1;
     snprintf(relative, sizeof(relative), "saves/slot%02d.sav", slot + 1);
     return Paths_User(out, size, relative);

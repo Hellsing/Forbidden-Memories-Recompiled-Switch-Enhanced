@@ -5361,9 +5361,11 @@ without the player doing anything. Android is where it shows ("Could not save
 to slot 1 ... slot01.sav: Permission denied" after saves were copied into
 `Android/data/<package>/files/saves` with a file manager, MTP or a backup tool
 that left them owned by someone else). Only a refusal (`EACCES`/`EPERM`) from making the `.partial` or from
-the rename is mended, never a short write or a full disk. On Windows only the `.partial` step applies, never the folder's renewal: a
-refusal there is a read-only file, or a program (an antivirus, a cloud sync)
-holding it, and the player's folder stays where it is. A `.partial` that
+the rename is mended, never a short write or a full disk. Windows mends
+nothing: a refusal there is a read-only file, or a program (an antivirus, a
+cloud sync) holding it, which removing the `.partial` cannot help either, so
+the write is only tried again and the player's folder stays where it is.
+A `saves` that is a link (a desktop's synced folder) is never renewed. A `.partial` that
 cannot be written is removed (it is never a save) and the write tried again.
 Otherwise `Paths_RenewFolder` copies every readable file of `saves` (on the disk, with
 its date) into `saves.renewing`, moves the old folder to `saves.unwritable`
@@ -5372,14 +5374,20 @@ its date) into `saves.renewing`, moves the old folder to `saves.unwritable`
 needs no right on the folder itself. The old folder is never deleted or
 changed, so every old save is still there. What cannot be copied (a file the
 app cannot read, or the whole folder when it cannot be opened, as below) stays
-only in the old folder and is named in the log. The slot is then written once
+only in the old folder and is named in the log. A copy the disk itself
+refuses (full, failing) stops the renewal and moves nothing, so the new folder
+never misses a save the player has. The slot is then written once
 more in the new folder; when even that fails no further folder is made in that
-run. The message of a refusal names the call that failed:
+run. A renewal cut short between its two moves (the app killed, the power cut)
+leaves no `saves` and a whole copy as `saves.renewing`: the next look at a
+slot puts that copy in place (`Paths_RenewFolderFinish`) instead of making an
+empty folder. The message of a refusal names the call that failed:
 `slotNN.sav.partial` when the file could not be made, `slotNN.sav` when it
 could not be replaced; a renewal that failed says why in the log
 (`could not be renewed: <reason>`). Tests: `pc_save_slots` (POSIX only,
-skipped as root: a `saves` folder at mode 0555 and one at 0000, one that cannot
-be renewed, and a read-only `.partial` elsewhere). Reproduced on an x86_64 Android 15 emulator (FUSE, the lower file system's owners
+skipped as root: one that cannot be renewed, a `saves` folder at mode 0555 and
+one at 0000, and a read-only `.partial` elsewhere; then, as root too, a renewal
+cut short between its moves). Reproduced on an x86_64 Android 15 emulator (FUSE, the lower file system's owners
 are real): files and folders put into `files/saves` as root (what `adb push`
 as root, or a file manager that is not the app, leaves: owner 0, group
 `ext_data_rw`, folder 0770 or 0755) are not the app's. With 0770 the app cannot

@@ -320,6 +320,7 @@ int main(void)
         snprintf(folder, sizeof(folder), "%s/saves", Paths_UserDir());
         snprintf(user, sizeof(user), "%s", Paths_UserDir());
         snprintf(aside, sizeof(aside), "%s.unwritable", folder);
+        snprintf(second, sizeof(second), "%s-2", aside);
         snprintf(partial, sizeof(partial), "%s.partial", path);
         assert(stat(aside, &info) != 0);
         file = fopen(path, "rb");
@@ -370,7 +371,6 @@ int main(void)
             assert(!*SaveSlots_LastError());
             assert(!SaveSlots_ReadState(4, state, sound) && state[0x10] == 0x77);
             assert(access(other, F_OK) != 0); /* what could not be read is not in the new folder */
-            snprintf(second, sizeof(second), "%s-2", aside);
             assert(!stat(second, &info) && S_ISDIR(info.st_mode));
             assert(!chmod(second, 0755));
             snprintf(other, sizeof(other), "%s/slot05.sav", second);
@@ -388,6 +388,15 @@ int main(void)
             snprintf(other, sizeof(other), "%s-3", aside);
             assert(stat(other, &info) != 0); /* a partial file alone needs no new folder */
         }
+        /* A renewal cut short between its two moves (the app killed): no saves
+         * folder, its whole copy beside it. The next look at a slot puts the
+         * copy in place instead of making an empty folder. */
+        snprintf(other, sizeof(other), "%s.renewing", folder);
+        assert(!rename(folder, other));
+        assert(!SaveSlots_Path(4, path, sizeof(path)));
+        assert(!stat(folder, &info) && S_ISDIR(info.st_mode) && access(other, F_OK) != 0);
+        file = fopen(path, "rb");
+        assert(file && !fclose(file));
         assert(!SaveSlots_WriteFile(4, old, SAVE_SLOT_TAG_OFFSET)); /* as it was, for what follows */
         /* The other slots as they were, for what follows (they were copied to
          * the folders set aside, the first of which holds them all). */
