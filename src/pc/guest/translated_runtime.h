@@ -29,6 +29,13 @@ typedef struct GuestRuntimeRegion {
     uint64_t identity;
 } GuestRuntimeRegion;
 void GuestRuntime_RegisterGlobal(void *host, size_t length, uint64_t identity, unsigned flags);
+/* 1 while a code mod registers its globals (ObjectLoader_Load, around
+ * MemoriesModRegisterGlobals), 0 after. Its variables then take tokens from
+ * the base of the arena, first fit, where the heap comes only after a wrap:
+ * the same mods loaded in the same order get the same tokens in every
+ * process, whatever the guest heap held when they loaded, as a save state
+ * needs (it holds them by token; issue #567). On the thread that loads. */
+void GuestRuntime_ModGlobals(int loading);
 /* Bytes of the token arena (where registered host data gets its guest
  * address) not taken yet: a code mod is refused rather than registered
  * past it, which aborts. Fragmentation may leave less in one piece. */

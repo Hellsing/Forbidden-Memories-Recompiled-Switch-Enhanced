@@ -57,7 +57,18 @@ Guest-visible allocations use the registered 32-bit token arena, 512 MiB from
 game's stacks have fixed tokens (`0xE0000000` and `0xE1000000`, 8 MiB each,
 registered after the mods have loaded). Tokens start at `0xD0000000` and only come
 below it after a wrap: a save state holds the globals by token, so they stay
-where older states expect them. A freed span
+where older states expect them. A code mod's variables (`GuestRuntime_ModGlobals`,
+around `MemoriesModRegisterGlobals` in `object_loader.c`) go below it instead, first
+fit from `0xC0000000`: they register when the mod loads, after the guest heap has
+taken what the start read (settings, manifests, a replay's files), which differs
+from one start to the next, and a state needs them at the tokens it saved, which
+nothing rewrites (issue #567: a from-here replay with the default code mods on was
+refused on Android). The heap comes there only after a wrap, and a mod's variable
+given back does not pull the heap's cursor down to it. The same mods activated in
+the same order get the same tokens; a code mod first turned on mid-session ahead of
+one that loaded at the start (by load order) gets other tokens than a fresh start
+gives it, and a state made after it is refused in a new process, as every mods-on
+state was before. A freed span
 can be reused even when a larger temporary allocation moved the cursor above
 it; exhaustion retries from the arena base before failing. The search walks the
 regions in address order, each once, so a big allocation past tens of thousands

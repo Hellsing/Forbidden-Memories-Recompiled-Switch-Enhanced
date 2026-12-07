@@ -285,9 +285,50 @@ static void a_big_allocation_past_many_regions(void)
     }
 }
 
+/* A code mod's globals (GuestRuntime_ModGlobals) at the base, first fit: the
+ * same tokens whatever the heap took before the mod loaded, which a save state
+ * needs in the next process (issue #567); the heap's cursor does not come down
+ * to one given back; and a full base sends them to the heap's search. */
+static u32 mod_global(void *host, size_t length)
+{
+    GuestRuntime_ModGlobals(1);
+    GuestRuntime_RegisterGlobal(host, length, 0x5101, 0);
+    GuestRuntime_ModGlobals(0);
+    return token(host);
+}
+
+static void mod_globals_at_the_base(MemoriesMemory *memory)
+{
+    static const size_t before[2] = {48, 5000};
+    u32 first[2], second[2];
+    for (int run = 0; run < 2; ++run) {
+        void *table = new_host(40), *counter = new_host(8), *after;
+        assert(GuestRuntime_Bind(memory) == 0);
+        GuestRuntime_RegisterGlobal(new_host(64), 64, 1, MEMORIES_REGION_GAME); /* the game's: at START */
+        place(before[run]);
+        first[run] = mod_global(table, 40);
+        second[run] = mod_global(counter, 8);
+        assert(first[run] == BASE && second[run] == BASE + 48);
+        /* The heap goes on where it was, above START. */
+        after = place(16);
+        assert(token(after) >= START);
+        /* Given back (an object that failed to load) and registered again:
+         * the same token, and the heap's next block does not take it. */
+        assert(GuestRuntime_UnregisterData(table) == 0);
+        assert(token(place(32)) >= START);
+        assert(mod_global(table, 40) == BASE);
+    }
+    assert(first[0] == first[1] && second[0] == second[1]);
+    /* With the base taken (a wrapped heap), the heap's search. */
+    assert(GuestRuntime_Bind(memory) == 0);
+    assert(GuestRuntime_RegisterData(new_host(START - BASE), START - BASE, BASE) == 0);
+    assert(mod_global(new_host(24), 24) >= START);
+}
+
 int main(void)
 {
     MemoriesMemory *memory = calloc(1, sizeof(*memory));
+    mod_globals_at_the_base(memory);
     assert(memory && GuestRuntime_Bind(memory) == 0);
     the_order_of_the_arena();
     assert(GuestRuntime_Bind(memory) == 0);
