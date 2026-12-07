@@ -1426,6 +1426,9 @@ static void report_differences(void)
         fprintf(stderr, "memories-pc: replay: refused: it differs from this game in %d ways (MEMORIES_REPLAY_STRICT)\n",
                 count);
         fflush(stderr);
+        /* A refusal it chose and said why: for the crash monitor not a crash, and on Windows not abort()'s 3. */
+        Monitor_Shared()->exiting = 1;
+        Monitor_Shared()->error_shown = 1;
         exit(3);
     }
 }

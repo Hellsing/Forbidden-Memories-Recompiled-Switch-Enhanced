@@ -1351,6 +1351,9 @@ def a_missing_mod_is_told_and_the_play_goes_on(work: Path, fixtures: Path, file:
         if strict:
             assert code == 3, f"a strict play of a replay with a missing mod ended with {code}, not 3; see {work / 'missing-strict.log'}"
             assert "replay: refused" in out and "the recording ends" not in out
+            # A refusal the game chose and explained: the crash monitor writes no report (on Windows it took the 3
+            # for abort()'s).
+            assert "report written to" not in out, "a strict refusal was reported as a crash"
         else:
             assert code == 0, f"the game ended with {code}"
             assert differs(out) == ["mod example-cards 1.0: recorded, not installed here"], differs(out)

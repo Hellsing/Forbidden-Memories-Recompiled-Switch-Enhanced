@@ -402,7 +402,9 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
   installed, not working, waiting for a restart, another version, or on and not in the recording; and the build),
   and the play goes on. The start state that does not load names the first of them in its notice.
   `MEMORIES_REPLAY_STRICT=1` (scripts' gate) turns any difference into a refusal with exit status 3 (a crash
-  report's `_exit(3)` is the same number; the line `replay: refused:` on stderr tells which).
+  report's `_exit(3)` is the same number; the line `replay: refused:` on stderr tells which). The refusal marks
+  itself as the game's own choice (`MonitorShared` `exiting` and `error_shown`), so the crash monitor writes no
+  report for it and does not call it `abort()` on Windows.
 - **`MEMORIES_MODS_DIR` and a locked modpack still decide which folders are read.** The overlay decides which of
   those mods are on: a mod of the replay that is not in the folder read is "not installed here" like any
   other, and a locked pack's other mods are off for the play. The modpack's own bookkeeping (the player's
