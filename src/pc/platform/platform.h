@@ -176,6 +176,16 @@ int Android_OfferStartupReport(const char *title, const char *message, const cha
  * `button` as SDL_ShowMessageBox. */
 struct SDL_MessageBoxData;
 int Android_ShowMessageBox(const struct SDL_MessageBoxData *data, int *button);
+/* android_report.c: a file of the app's replays/ (replays/received/ too) sent on, as the crash report is
+ * (notes/replays.md, "Android"). Android_ShareFile opens the system's share sheet with it attached, through
+ * ReportProvider's replays root (a content:// URI the chosen app is granted to read; no copy is made), `mime` its type
+ * and `subject` the share's subject: 1, or 0 with why. Android_SaveToDownloads copies it into the phone's Downloads
+ * (MediaStore, Android 10 and later: Android_DownloadsOffered says whether this device has it): 1 with the name
+ * Downloads gave it in `saved`, or 0 with why. On the game's thread (the Java calls run on its own stack). */
+int Android_DownloadsOffered(void);
+int Android_ShareFile(const char *path, const char *mime, const char *subject, char *why, size_t why_size);
+int Android_SaveToDownloads(const char *path, const char *mime, char *saved, size_t saved_size, char *why,
+                            size_t why_size);
 #endif
 /* PS1 digital pad bits, active high (Select 0x0001 ... Square 0x8000).
  * Async-signal-safe: it only reads a word written by Platform_Present. */
