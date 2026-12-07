@@ -27,10 +27,13 @@ reduction, not novelty.
 
 - **Why:** a release depends on tag format, build ID, hashes and a console
   pass; manual checks drift.
-- **Done when:** `verify.py` + `tools/switch/test_package.py` + the release
-  checklist produce one report with every gate marked PASS / FAIL / NOT
-  PERFORMED.
-- **Evidence:** a dry run against the current `v0.3.0-switch.2`.
+- **Done when:** `release_preflight.py` composes `verify.py`,
+  `tools/switch/test_package.py` and the release checklist into one report
+  with every gate marked PASS / FAIL / NOT PERFORMED.
+- **Evidence:** 2026-12-07 dry runs — `v0.3.1-switch.1` reports G0–G2 PASS and
+  G3–G6 NOT PERFORMED (exit 2); `v0.3.0-switch.2 --audit` pins the tag at
+  `cc0233b`. The all-pass branch is proven on a synthetic fixture only, so a
+  real release still needs its tag build and console record.
 
 ### 4. Save-integrity smoke
 
