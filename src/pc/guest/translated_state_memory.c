@@ -243,6 +243,9 @@ invalid:
 int Memories_NativeMemoryApply(MemoriesNativeMemoryState *pending)
 {
     /* Preflight reserved all replacements and registry capacity. */
+    unsigned kept = 0, placed = 0, freed = 0;
+    unsigned long long freed_bytes = 0;
+    uint32_t lowest = 0;
     for (unsigned j = 0; j < GuestRuntime_RegionCount();) {
         const GuestRuntimeRegion *region = GuestRuntime_Region(j);
         int remove = 0;
@@ -256,6 +259,8 @@ int Memories_NativeMemoryApply(MemoriesNativeMemoryState *pending)
             void *old = (void *)region->host;
             size_t length = region->length;
             unsigned flags = region->flags;
+            if (!freed++ || region->guest < lowest) lowest = region->guest;
+            freed_bytes += length;
             GuestRuntime_UnregisterData(old);
             release(old, length, flags);
         } else ++j;
@@ -263,11 +268,16 @@ int Memories_NativeMemoryApply(MemoriesNativeMemoryState *pending)
     for (unsigned i = 0; i < pending->count; ++i) {
         const SavedRegion *saved = &pending->saved[i];
         const GuestRuntimeRegion *now = find_region(saved->guest);
-        if (!owned(saved->flags) || (now && now->host == pending->current[i])) continue;
+        if (!owned(saved->flags) || (now && now->host == pending->current[i])) {
+            kept += owned(saved->flags) != 0;
+            continue;
+        }
         if (now) {
             void *old = (void *)now->host;
             size_t length = now->length;
             unsigned flags = now->flags;
+            if (!freed++ || now->guest < lowest) lowest = now->guest;
+            freed_bytes += length;
             GuestRuntime_UnregisterData(old);
             release(old, length, flags);
         }
@@ -275,7 +285,14 @@ int Memories_NativeMemoryApply(MemoriesNativeMemoryState *pending)
             ? GuestRuntime_RegisterMapping((void *)pending->current[i], saved->length, saved->guest)
             : GuestRuntime_RegisterAllocationAt((void *)pending->current[i], saved->length, saved->guest);
         if (failed) return -1;
+        ++placed;
     }
+    /* Each block freed here was this process's own, which src/pc statics
+     * may still point at (translated_state_memory.h): a load that frees
+     * any did not start from the heap its state was saved over. */
+    fprintf(stderr, "memories-pc: ARM64 state: heap: %u saved blocks kept in place, %u put back; %u live blocks "
+            "(%llu bytes) freed for them, the lowest at 0x%08x\n", kept, placed, freed,
+            (unsigned long long)freed_bytes, freed ? lowest : 0u);
     pending->applied = 1;
     return 0;
 }
