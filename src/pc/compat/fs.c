@@ -306,6 +306,11 @@ char **Memories_Argv(int *argc)
     LocalFree(wide);
     return args;
 }
+
+void Memories_ParentConsole(void)
+{
+    if (AttachConsole(ATTACH_PARENT_PROCESS)) freopen("CONOUT$", "w", stdout);
+}
 #else
 typedef int memories_fs_uses_host_libc;
 #endif
