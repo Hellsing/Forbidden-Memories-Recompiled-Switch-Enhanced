@@ -1096,7 +1096,7 @@ if(BUILD_TESTING)
     endif()
     # The stepped mixer's FIFO to a device (src/pc/audio/fifo.h): the game's
     # side of the sound is the same however the device drains it.
-    add_executable(memories_audio_fifo_test tests/pc/audio_fifo_test.c src/pc/audio/spu.c)
+    add_executable(memories_audio_fifo_test tests/pc/audio_fifo_test.c src/pc/audio/spu.c src/pc/audio/spu_reverb.c)
     target_include_directories(memories_audio_fifo_test PRIVATE src)
     target_compile_definitions(memories_audio_fifo_test PRIVATE _POSIX_C_SOURCE=200809L)
     if(NOT MSVC)
