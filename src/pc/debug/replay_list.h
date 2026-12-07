@@ -11,7 +11,8 @@
  *                                       the app and a cloud drive may hand over a stream that cannot seek. The copy
  *                                       is written as <name>.yfmreplay.partial and renamed once whole.
  *
- * Nothing here allocates: the lists are the caller's arrays, and every buffer is on the stack or static (a block of
+ * The lists are the caller's arrays and every buffer is on the stack or static; only ReplayList_FromBoot and
+ * ReplayList_StartRefusal open the zip (Mods_ImportOpen), which allocates until they return (a block of
  * the guest heap on the translated arm64 build would be rolled back by a from-here play's start state). */
 #include <stddef.h>
 

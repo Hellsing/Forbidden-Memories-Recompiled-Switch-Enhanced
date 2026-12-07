@@ -104,8 +104,9 @@ public class OpenWith extends Activity {
     private String displayName(Uri uri) {
         try (Cursor cursor = getContentResolver().query(uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null,
                 null)) {
-            if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0))
-                return cursor.getString(0);
+            int column = cursor != null ? cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME) : -1; /* a provider may ignore the projection */
+            if (column >= 0 && cursor.moveToFirst() && !cursor.isNull(column))
+                return cursor.getString(column);
         } catch (RuntimeException e) {
             Log.w(TAG, "memories-pc: open with: the document's name could not be read: " + e);
         }

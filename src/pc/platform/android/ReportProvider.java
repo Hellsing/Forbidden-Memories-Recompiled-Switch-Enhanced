@@ -38,7 +38,7 @@ public class ReportProvider extends ContentProvider {
     /** A name served: one plain name, nothing that climbs or hides. */
     static boolean plainName(String name) {
         return name != null && !name.isEmpty() && !name.startsWith(".") && !name.contains("/")
-                && !name.contains("\\") && !name.contains("..");
+                && !name.contains("\\") && !name.contains("..") && name.indexOf('\0') < 0;
     }
 
     /** Whether `uri` is under the replays root (its type is a zip's). */

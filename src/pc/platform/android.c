@@ -991,7 +991,7 @@ static void display_name_java(void *argument)
     JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
     jobject activity = env ? (jobject)SDL_GetAndroidActivity() : NULL;
     jclass activity_class = NULL, uri_class = NULL, resolver_class = NULL, cursor_class = NULL, string_class = NULL;
-    jmethodID get_resolver = NULL, parse = NULL, query = NULL, first = NULL, get = NULL, close = NULL;
+    jmethodID get_resolver = NULL, parse = NULL, query = NULL, first = NULL, get = NULL, close = NULL, index_of = NULL;
     jobject resolver = NULL, uri = NULL, cursor = NULL;
     jobjectArray columns = NULL;
     jstring text = NULL, column = NULL, value = NULL;
@@ -1022,9 +1022,11 @@ static void display_name_java(void *argument)
         CHECKED(cursor_class = (*env)->GetObjectClass(env, cursor)) &&
         CHECKED(first = (*env)->GetMethodID(env, cursor_class, "moveToFirst", "()Z")) &&
         CHECKED(get = (*env)->GetMethodID(env, cursor_class, "getString", "(I)Ljava/lang/String;")) &&
+        CHECKED(index_of = (*env)->GetMethodID(env, cursor_class, "getColumnIndex", "(Ljava/lang/String;)I")) &&
         CHECKED(close = (*env)->GetMethodID(env, cursor_class, "close", "()V"))) {
-        jboolean row = (*env)->CallBooleanMethod(env, cursor, first);
-        if (!java_failed(env) && row && CHECKED(value = (jstring)(*env)->CallObjectMethod(env, cursor, get, (jint)0))) {
+        jint at = (*env)->CallIntMethod(env, cursor, index_of, column); /* a provider may ignore the projection */
+        jboolean row = !java_failed(env) && at >= 0 && (*env)->CallBooleanMethod(env, cursor, first);
+        if (!java_failed(env) && row && CHECKED(value = (jstring)(*env)->CallObjectMethod(env, cursor, get, at))) {
             const char *chars = (*env)->GetStringUTFChars(env, value, NULL);
             if (chars) {
                 snprintf(call->name, sizeof(call->name), "%s", chars);

@@ -85,7 +85,7 @@ static int gather(ReplayListed *out, int count, int max, int received)
         if (snprintf(found.path, sizeof(found.path), "%s/%s", directory, entry->d_name) >= (int)sizeof(found.path))
             continue;
         if (is_link(found.path) || stat(found.path, &info) || !S_ISREG(info.st_mode) || packing(found.path)) continue;
-        snprintf(found.name, sizeof(found.name), "%s", entry->d_name);
+        memcpy(found.name, entry->d_name, strlen(entry->d_name) + 1); /* shorter than found.name: checked above */
         found.modified = (long long)info.st_mtime;
         found.size = (long long)info.st_size;
         found.received = received;

@@ -219,8 +219,8 @@ static void empty_received(void)
     struct dirent *entry;
     while (listing && (entry = readdir(listing)) != NULL) {
         char path[1300];
-        snprintf(path, sizeof(path), "%s/%s", received, entry->d_name);
-        if (entry->d_name[0] != '.') remove(path);
+        if (snprintf(path, sizeof(path), "%s/%s", received, entry->d_name) < (int)sizeof(path) && entry->d_name[0] != '.')
+            remove(path);
     }
     if (listing) closedir(listing);
 }

@@ -799,7 +799,9 @@ mixer (the AAudio stream pulls through `Platform_ThreadMix` and the queue,
   - **Open with**: a document whose name ends in `.yfmreplay` (OpenWith.java asks the provider for
     `OpenableColumns.DISPLAY_NAME`) writes `open-replay.txt`, which the game takes as it takes `open-with.txt` (renamed,
     read, only a `content://` URI): copied into `received/`, then the funnel above. The manifest is unchanged: its zip
-    types already let a `.yfmreplay` arrive, since the game's own Share says `application/zip`. A replay whose
+    types let a `.yfmreplay` arrive only while it keeps a zip type, as the game's own Share gives it
+    (`application/zip`). A file saved to Downloads (`application/octet-stream`, so MediaStore keeps the name) or
+    retyped by the app that carried it is not offered the game by Open with: File > Play replay... still takes it. A replay whose
     provider gives no name reaches the Mods import, which hands a .zip holding `replay.json` and `recording.txt` at
     its top over to the replay path (`ImportJob_Replay`, `ModsWindow_SetReplayHandOver`) instead of refusing it as one
     with no mod (notes/mods-window.md, "Open with").

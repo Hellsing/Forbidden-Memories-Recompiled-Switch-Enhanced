@@ -213,7 +213,8 @@ by the document's **display name** (`OpenableColumns.DISPLAY_NAME`, which it ask
 nothing of the document): a name ending in `.yfmreplay` writes `open-replay.txt` instead of `open-with.txt`, which the
 game takes the same way (renamed, read, only a `content://` URI), copies into `replays/received/` and asks about as
 File > Play replay... does. The manifest's filters are unchanged (no `application/octet-stream`): the game's own Share
-sends a replay as `application/zip`, so it arrives through them. A provider that gives no name sends a replay down the
+sends a replay as `application/zip`, so it arrives through them; a replay typed `application/octet-stream` (Save to
+Downloads, or an app that retypes it) is not offered the game, and File > Play replay... takes it instead. A provider that gives no name sends a replay down the
 Mods import: a `.zip` that holds no mod but `replay.json` and `recording.txt` at its top is handed over to the replay
 path (`ImportJob_Replay` keeps its copy; `ModsWindow_SetReplayHandOver`, which sdl.c sets on Android, takes it, and the
 panel closes for the Play question) instead of being refused as "This .zip has no mod in it.", which a desktop still
