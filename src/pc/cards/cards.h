@@ -139,22 +139,24 @@ int Cards_FrameColor(int id);
 /* Where a field card came from: a fusion or a ritual summon, or neither
  * (played from the hand, set, or rebuilt from the field). A mod's
  * "card_frames" table colors a card by what it is; with its "dynamic_origins"
- * setting on, a monster on the field shows purple only when it was
- * fusion-summoned and blue only when it was ritual-summoned, and otherwise
- * keeps its own color -- a card played from the hand is not recolored. The
+ * setting on, a monster on the field shows purple when it was Fusion Summoned
+ * and blue when it was Ritual Summoned, unless its frame is already printed
+ * purple or blue -- a summon does not replace those two -- and otherwise
+ * keeps its own color. A card played from the hand is not recolored. The
  * origin travels in a port-only byte of DuelCardRecord (duel_card.h), so a
  * screen rebuilding the card keeps it. */
 enum { CARD_ORIGIN_NONE, CARD_ORIGIN_FUSION, CARD_ORIGIN_RITUAL };
 /* The palette row a field card draws with, 0-5 (the disc's six colors), or
- * -1 for no card: the summon origin when dynamic_origins is on and the card
- * is a monster, else the card's identity color (Cards_FrameColor), else its
- * kind's own row. The two field builders (func_80024D34, func_80017F04) and
- * the small 2D card's drawer all ask it, so the board cannot answer two
- * colors for one card. */
+ * -1 for no card: a printed purple or blue identity first, then the summon
+ * origin when dynamic_origins is on and the card is a monster, then the
+ * card's identity color (Cards_FrameColor), then its kind's own row. The two
+ * field builders (func_80024D34, func_80017F04) and the small 2D card's
+ * drawer all ask it, so the board cannot answer two colors for one card. */
 int Cards_FrameColorForOrigin(int id, int origin);
 /* The frame color for a card view that knows where the card came from: a
- * mod's style wins, then a fusion/ritual origin with dynamic_origins on, then
- * the card's printed identity color. */
+ * mod's style wins, then a printed purple or blue identity, then a
+ * fusion/ritual origin with dynamic_origins on, then the card's printed
+ * identity color. */
 int Cards_FrameColorForView(int id, int origin);
 /* Whether the mod whose "card_frames" was read last turned
  * "dynamic_origins" on. */

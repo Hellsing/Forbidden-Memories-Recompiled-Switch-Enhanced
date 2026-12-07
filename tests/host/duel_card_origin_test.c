@@ -5,8 +5,8 @@
  * consumed once. The last part is what the two-hand-card fusion path needs:
  * its destination slot changes cards, so clearing alone would throw the
  * fusion's color away. DuelCard_FieldFrameColor is the one answer every field
- * builder gives: a summon origin wins, else the identity color, else the
- * kind's own row. */
+ * builder gives: a printed purple or blue identity, else a summon origin, else
+ * the identity color, else the kind's own row. */
 
 #include <assert.h>
 
@@ -69,9 +69,10 @@ int main(void)
     assert(DuelCard_SmallUsesBoardColor(0, CARD_ORIGIN_FUSION) == 1);
     assert(DuelCard_SmallUsesBoardColor(19, CARD_ORIGIN_RITUAL) == 1);
 
-    /* The large card view: a mod's style wins, then the summon origin, then
-     * the card's printed/identity color. A non-monster keeps its kind's
-     * color, and dynamic_origins off disables the origin colors. */
+    /* The large card view: a mod's style wins, then a printed purple/blue
+     * identity, then the summon origin, then the card's printed identity
+     * color. A non-monster keeps its kind's color, and dynamic_origins off
+     * disables the origin colors. */
     assert(DuelCard_ViewFrameColor(
                CARD_FRAME_ORANGE, CARD_ORIGIN_FUSION, CARD_FRAME_MONSTER, 1,
                1) == CARD_FRAME_ORANGE);
@@ -108,13 +109,37 @@ int main(void)
            CARD_ORIGIN_FUSION);
 
     /* The board's one rule (duel_card_origin.h DuelCard_FieldFrameColor): a
-     * fusion or ritual origin wins while dynamic_origins is on and the card is
-     * a monster, otherwise the identity color, otherwise the kind's row. */
+     * printed purple or blue identity first, then a fusion or ritual origin
+     * while dynamic_origins is on and the card is a monster, then the identity
+     * color, then the kind's row. */
     assert(DuelCard_FieldFrameColor(1, 1, CARD_ORIGIN_FUSION,
                                     CARD_FRAME_MONSTER, CARD_FRAME_MONSTER) ==
            CARD_FRAME_PURPLE);
     assert(DuelCard_FieldFrameColor(1, 1, CARD_ORIGIN_RITUAL, -1,
                                     CARD_FRAME_MONSTER) ==
+           CARD_FRAME_RITUAL);
+
+    /* A printed purple or blue frame says what the card is, so a summon does
+     * not repaint it: a blue Ritual Monster fusion-summoned stays blue, a
+     * purple Fusion Monster ritual-summoned stays purple. */
+    assert(DuelCard_FieldFrameColor(1, 1, CARD_ORIGIN_FUSION, CARD_FRAME_RITUAL,
+                                    CARD_FRAME_MONSTER) ==
+           CARD_FRAME_RITUAL);
+    assert(DuelCard_FieldFrameColor(1, 1, CARD_ORIGIN_RITUAL, CARD_FRAME_PURPLE,
+                                    CARD_FRAME_MONSTER) ==
+           CARD_FRAME_PURPLE);
+
+    /* Any other identity still lets the origin show: an orange effect
+     * monster fusion-summoned is purple, not orange. */
+    assert(DuelCard_FieldFrameColor(1, 1, CARD_ORIGIN_FUSION, CARD_FRAME_ORANGE,
+                                    CARD_FRAME_MONSTER) ==
+           CARD_FRAME_PURPLE);
+
+    /* A Ritual Spell's blue is its kind's row, not a printed summon color;
+     * a non-monster has no origin anyway, so the value is the same either
+     * way and the branch is harmless. */
+    assert(DuelCard_FieldFrameColor(1, 0, CARD_ORIGIN_FUSION, -1,
+                                    CARD_FRAME_RITUAL) ==
            CARD_FRAME_RITUAL);
 
     /* A printed Fusion Monster played from the hand keeps its identity color
@@ -152,14 +177,22 @@ int main(void)
                                     CARD_FRAME_TRAP) ==
            CARD_FRAME_TRAP);
 
-    /* A style's own color is an identity color: a summon origin still wins
-     * on a monster, and a non-monster keeps the style color. */
-    assert(DuelCard_FieldFrameColor(1, 1, CARD_ORIGIN_FUSION,
-                                    CARD_FRAME_ORANGE, CARD_FRAME_MONSTER) ==
-           CARD_FRAME_PURPLE);
+    /* A non-monster never takes a summon's color; the printed purple identity
+     * would keep this card purple on a monster too. */
     assert(DuelCard_FieldFrameColor(1, 0, CARD_ORIGIN_FUSION, CARD_FRAME_PURPLE,
                                     CARD_FRAME_MAGIC) ==
            CARD_FRAME_PURPLE);
+
+    /* The large card view shares that priority: a printed purple/blue identity
+     * outranks the origin there too, so the field and the card view agree. */
+    assert(DuelCard_ViewFrameColor(-1, CARD_ORIGIN_FUSION, CARD_FRAME_RITUAL, 1,
+                                   1) == CARD_FRAME_RITUAL);
+    assert(DuelCard_ViewFrameColor(-1, CARD_ORIGIN_RITUAL, CARD_FRAME_PURPLE, 1,
+                                   1) == CARD_FRAME_PURPLE);
+    assert(DuelCard_ViewFrameColor(-1, CARD_ORIGIN_FUSION, CARD_FRAME_PURPLE, 1,
+                                   1) == CARD_FRAME_PURPLE);
+    assert(DuelCard_ViewFrameColor(-1, CARD_ORIGIN_FUSION, CARD_FRAME_MONSTER, 1,
+                                   1) == CARD_FRAME_PURPLE);
 
     return 0;
 }

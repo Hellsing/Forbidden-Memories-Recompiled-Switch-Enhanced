@@ -302,11 +302,11 @@ int Cards_DynamicOrigins(void)
 int Cards_FrameColorForOrigin(int id, int origin)
 {
     if (!Cards_Valid(id)) return -1;
-    /* The board's one rule (duel_card_origin.h): a summon origin wins while
-     * dynamic_origins is on and the card is a monster, otherwise the card's
-     * identity color, and a card with none its kind's own row. A card played
-     * from the hand is not converted: a printed purple or blue monster keeps
-     * that frame on the board, as it does in the hand and the card view. */
+    /* The board's one rule (duel_card_origin.h): a printed purple or blue
+     * identity first -- the card is a Fusion or Ritual Monster, whatever
+     * summoned it -- then a summon origin while dynamic_origins is on and the
+     * card is a monster, then the card's own color and its kind's row. A card
+     * played from the hand is not converted. */
     return DuelCard_FieldFrameColor(Cards_DynamicOrigins(),
                                     Cards_IsMonsterType(Cards_Type(id)), origin,
                                     Cards_FrameColor(id), type_frame_color(id));
