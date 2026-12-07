@@ -325,8 +325,10 @@ int Mods_RefusedInPlace(void);
 /* 1 when this process loaded the code of exactly the mods on now, in the order a play of a recording made now would
  * load it (their load order; equal ones by when each went in place, as `F mod-set:` lists them). 0 when a code mod
  * was turned on in place ahead of one loaded before it, or turned off after its code loaded (code is never
- * unloaded); `which` then names the first mod that differs. The translated build keeps a code mod's variables where
- * that order put them (GuestRuntime_ModGlobals), so such a session's start state cannot load in the play's process. */
+ * unloaded); `which` then names the first mod that differs. -1 when a code mod that is still on loaded its object and
+ * then failed to start (it is broken: every start does the same, and a recording leaves it out); `which` names it.
+ * The translated build keeps a code mod's variables where that order put them (GuestRuntime_ModGlobals), so such a
+ * session's start state cannot load in the play's process. */
 int Mods_CodeAsAtStart(char *which, size_t size);
 /* "cards", also not in the manifest: read for Mods_VisitCards and kept until
  * Mods_CardsRelease, as Cards_Build ends; or a document of them for the caller, which

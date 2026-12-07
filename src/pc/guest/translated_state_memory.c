@@ -289,10 +289,12 @@ int Memories_NativeMemoryApply(MemoriesNativeMemoryState *pending)
     }
     /* Each block freed here was this process's own, which src/pc statics
      * may still point at (translated_state_memory.h): a load that frees
-     * any did not start from the heap its state was saved over. */
-    fprintf(stderr, "memories-pc: ARM64 state: heap: %u saved blocks kept in place, %u put back; %u live blocks "
-            "(%llu bytes) freed for them, the lowest at 0x%08x\n", kept, placed, freed,
-            (unsigned long long)freed_bytes, freed ? lowest : 0u);
+     * any did not start from the heap its state was saved over. Said only
+     * then: a load in the same session (a replay's jumps) frees none. */
+    if (freed)
+        fprintf(stderr, "memories-pc: ARM64 state: heap: %u saved blocks kept in place, %u put back; %u live blocks "
+                "(%llu bytes) freed for them, the lowest at 0x%08x\n", kept, placed, freed,
+                (unsigned long long)freed_bytes, lowest);
     pending->applied = 1;
     return 0;
 }

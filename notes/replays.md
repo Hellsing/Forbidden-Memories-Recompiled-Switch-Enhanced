@@ -360,7 +360,10 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
   Restart the game first." when the code loaded is not that (`Mods_CodeAsAtStart`): a mod turned on in place
   whose load order puts it ahead of one already loaded, one turned off after its code loaded, or one turned
   off and on again after other code loaded (it went in place again, last). Its start state would be refused by the play's new process (issue #567). A mod turned on in place
-  with the same load order as the others, or a later one, records as usual. Recording from boot restarts, so
+  with the same load order as the others, or a later one, records as usual. A code mod still on whose object
+  loaded and which then failed to start (broken) is refused with its own sentence, since a restart does the
+  same: "The code mod <id> failed to start: a recording from here could not be played back. Turn it off (or
+  remove it) in the Mods window and restart the game to record from here." Recording from boot restarts, so
   it is never refused.
 - **Mod cards' art** (`card_art_cache.c`): a record is the same bytes whether the cache is cold, warm or off, so
   it changes nothing a play sees. The pictures drawn from a card's PNG above the console's size are known from a

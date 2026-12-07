@@ -3890,6 +3890,15 @@ int Mods_CodeAsAtStart(char *which, size_t size)
     int enabled[MODS_MAX], order[MODS_MAX + 1], count, i, at = 0;
     char error[STATUS_MAX];
     if (which && size) which[0] = 0;
+    /* Its object loaded (its variables registered), then it failed to start, and it is still on: every start does
+     * the same, and the recording would leave it out. Turned off since, it is an in-place change like any other. */
+    for (at = 0; at < code_loaded_count; at++)
+        for (i = 0; i < mod_count; i++)
+            if (mods[i].broken && mods[i].enabled && !strcmp(mods[i].id, code_loaded[at])) {
+                if (which && size) snprintf(which, size, "%s", mods[i].id);
+                return -1;
+            }
+    at = 0;
     for (i = 0; i < mod_count; i++) enabled[i] = mods[i].active;
     order_as_played = 1;
     count = Mods_Order(enabled, order, error, sizeof(error));

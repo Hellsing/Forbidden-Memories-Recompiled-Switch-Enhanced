@@ -2981,7 +2981,16 @@ int Recorder_Start(const char *path, char *why, size_t why_size)
         /* The start state holds each code mod's variables where this session's loads put them; a new process,
          * which loads the mods in their load order, would put them elsewhere and refuse it (issue #567). */
         char which[64];
-        if (!Mods_CodeAsAtStart(which, sizeof(which))) {
+        int as_at_start = Mods_CodeAsAtStart(which, sizeof(which));
+        if (as_at_start < 0) {
+            /* A restart does the same: only taking the mod out helps. */
+            fprintf(stderr, "memories-pc: record: not recording from here: %s loaded its code and failed to start\n",
+                    which);
+            snprintf(why, why_size, "The code mod %s failed to start: a recording from here could not be played back. "
+                     "Turn it off (or remove it) in the Mods window and restart the game to record from here.", which);
+            return -1;
+        }
+        if (!as_at_start) {
             fprintf(stderr, "memories-pc: record: not recording from here: the code mods did not load as a start "
                     "loads them (%s)\n", which);
             snprintf(why, why_size, "A code mod was turned on or off without a restart (%s): a recording from here "

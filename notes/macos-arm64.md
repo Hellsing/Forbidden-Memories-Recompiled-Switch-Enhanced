@@ -126,11 +126,14 @@ recorded from here on arm64 by such a build: its start state is that kind of sta
 globals, mod storage and callback bridges keep their registered memory contracts.
 The log (stderr, logcat on Android) says which check refused a region table and the regions it was about
 (`ARM64 state: region table refused: saved region N (guest ..., flags ..., identity ...): ...`, with where a
-variable of that identity is registered now), and, for each load, how much of the live heap went
-(`ARM64 state: heap: K saved blocks kept in place, P put back; F live blocks (B bytes) freed for them`). A
-load that frees live blocks did not start from the heap its state was saved over: a play from here does,
-since its start lays the replay's settings over the player's (two blocks, 0x6100 bytes with two code mods)
-before anything the recording had.
+variable of that identity is registered now), and, for a load that frees live blocks, how much of the live
+heap went (`ARM64 state: heap: K saved blocks kept in place, P put back; F live blocks (B bytes) freed for
+them`; a load in the same session frees none and says nothing). A load that frees live blocks did not start
+from the heap its state was saved over: a play from here does, since its start lays the replay's settings
+over the player's before anything the recording had: the named overlay, 64 × 260 bytes at first, and the
+prefix masks, 32 × 256 at first, 0x6100 bytes together. Their first sizes do not depend on how many mods
+there are; they double only past 64 named settings or 32 mods held, and with no mod held there are no
+masks.
 
 ## Code and test entry points
 
