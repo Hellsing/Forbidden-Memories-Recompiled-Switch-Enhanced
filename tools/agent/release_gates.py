@@ -11,13 +11,14 @@ definition of what a release tag is, used by both tools.
 
 from __future__ import annotations
 
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from rules_check import TAG_RE  # noqa: E402
+from rules_check import TAG_RE, valid_release_tag  # noqa: E402
 
 PASS = "PASS"
 FAIL = "FAIL"
@@ -30,6 +31,7 @@ CORE_STEPS = ("preflight", "rules", "agent unit tests", "diff check")
 
 # What a console-acceptance record must say. See 50-release.md.
 CONSOLE_FIELDS = (
+    "version",
     "firmware",
     "atmosphere",
     "install_method",
@@ -84,17 +86,25 @@ class Facts:
     existing_tags: Sequence[str] = ()
     tag_exists: bool = False
     tag_commit: str = ""
+    tag_is_ancestor: bool = False
     audit: bool = False
+    git_error: str = ""
     verify_error: str = ""
     verify_steps: Sequence[Tuple[str, str, str]] = ()
     package_status: str = NOT_PERFORMED
     package_detail: str = ""
     nro_path: str = ""
+    artifact_commit: str = ""
     nro_version_matches: bool = False
     nro_detail: str = ""
     console: Optional[Dict[str, str]] = None
     console_error: str = ""
     notes_text: str = ""
+    notes_error: str = ""
+
+    def __post_init__(self) -> None:
+        if self.package_status not in STATUSES:
+            raise ValueError("unknown package status %r" % (self.package_status,))
 
 
 # --------------------------------------------------------------------------
@@ -103,17 +113,17 @@ class Facts:
 
 
 def parse_tag(text: str) -> Optional[Tag]:
-    match = TAG_RE.match(text or "")
+    candidate = text or ""
+    if not valid_release_tag(candidate):
+        return None
+    match = TAG_RE.fullmatch(candidate)
     if not match:
         return None
-    number = int(match.group(5))
-    if number < 1:
-        return None
     return Tag(
-        text=text,
+        text=candidate,
         base="v%s.%s.%s" % (match.group(1), match.group(2), match.group(3)),
         family=match.group(4),
-        number=number,
+        number=int(match.group(5)),
     )
 
 
@@ -176,20 +186,46 @@ def console_record_problems(record: Dict[str, str]) -> List[str]:
 
 
 def gate_tree(facts: Facts) -> Gate:
+    if facts.git_error:
+        return Gate(
+            "G0",
+            "Tree",
+            NOT_PERFORMED,
+            detail=facts.git_error,
+            needs="a working git: git status, git diff --cached and git tag",
+        )
+
     problems: List[str] = []
+    # Auditing a published tag is often done from a detached checkout. That is
+    # allowed only when HEAD is the tagged commit; anything else must be master.
+    detached_release = (
+        facts.audit
+        and facts.branch in ("HEAD", "")
+        and bool(facts.head)
+        and facts.head == facts.tag_commit
+    )
     if not facts.tree_clean:
         problems.append("working tree is not clean")
-    if facts.branch != "master":
+    if facts.branch != "master" and not detached_release:
         problems.append("branch is %s, not master" % (facts.branch or "unknown"))
     if facts.staged_forbidden:
         problems.append("forbidden path staged: %s" % ", ".join(facts.staged_forbidden))
+    if (
+        not facts.audit
+        and facts.expected_commit
+        and facts.head
+        and facts.expected_commit != facts.head
+    ):
+        problems.append(
+            "HEAD is %s, expected %s" % (facts.head[:12], facts.expected_commit[:12])
+        )
     if problems:
         return Gate("G0", "Tree", FAIL, detail="; ".join(problems))
     return Gate(
         "G0",
         "Tree",
         PASS,
-        detail="clean master at %s" % (facts.expected_commit[:12] or "unknown"),
+        detail="clean %s at %s" % (facts.branch or "detached HEAD", facts.head[:12] or "unknown"),
     )
 
 
@@ -227,7 +263,7 @@ def gate_verification(facts: Facts) -> Gate:
     not_run = [
         "%s (%s)" % (name, lookup[name][0])
         for name in CORE_STEPS
-        if lookup[name][0] not in (PASS, "WARN")
+        if lookup[name][0] != PASS
     ]
     if not_run:
         return Gate(
@@ -242,6 +278,15 @@ def gate_verification(facts: Facts) -> Gate:
 
 
 def gate_tag(facts: Facts) -> Gate:
+    if facts.git_error:
+        return Gate(
+            "G2",
+            "Tag",
+            NOT_PERFORMED,
+            detail=facts.git_error,
+            needs="a working git: git tag and git rev-list",
+        )
+
     tag = parse_tag(facts.tag)
     if tag is None:
         return Gate(
@@ -255,21 +300,30 @@ def gate_tag(facts: Facts) -> Gate:
     if facts.audit:
         if not facts.tag_exists:
             return Gate("G2", "Tag", FAIL, detail="tag %s does not exist locally" % tag.text)
-        if facts.tag_commit != facts.expected_commit:
-            return Gate(
-                "G2",
-                "Tag",
-                FAIL,
-                detail="tag %s points at %s, expected %s"
-                % (tag.text, facts.tag_commit[:12], facts.expected_commit[:12]),
+        if facts.expected_commit:
+            if facts.tag_commit != facts.expected_commit:
+                return Gate(
+                    "G2",
+                    "Tag",
+                    FAIL,
+                    detail="tag %s points at %s, expected %s"
+                    % (tag.text, facts.tag_commit[:12], facts.expected_commit[:12]),
+                )
+            detail = "%s points at %s" % (tag.text, facts.tag_commit[:12])
+        else:
+            if not facts.tag_is_ancestor:
+                return Gate(
+                    "G2",
+                    "Tag",
+                    FAIL,
+                    detail="tag %s is not on the history of the checked-out commit"
+                    % tag.text,
+                )
+            detail = "%s exists at %s, on the history of HEAD" % (
+                tag.text,
+                facts.tag_commit[:12],
             )
-        return Gate(
-            "G2",
-            "Tag",
-            PASS,
-            detail="%s exists at %s" % (tag.text, facts.tag_commit[:12]),
-            evidence=tag.text,
-        )
+        return Gate("G2", "Tag", PASS, detail=detail, evidence=tag.text)
 
     if facts.tag_exists:
         return Gate(
@@ -280,7 +334,7 @@ def gate_tag(facts: Facts) -> Gate:
         )
 
     expected = next_tag(facts.existing_tags, tag.family, tag.base)
-    if tag.number != next_number(facts.existing_tags, tag.family, tag.base):
+    if tag.text != expected:
         return Gate(
             "G2",
             "Tag",
@@ -297,21 +351,16 @@ def gate_tag(facts: Facts) -> Gate:
 
 
 def gate_package(facts: Facts) -> Gate:
-    if facts.package_status == NOT_PERFORMED:
-        return Gate(
-            "G3",
-            "Package",
-            NOT_PERFORMED,
-            detail=facts.package_detail or "no package artifacts to inspect",
-            needs="dist/ built by tools/switch/package_switch.py for this version",
-        )
+    if facts.package_status == PASS:
+        return Gate("G3", "Package", PASS, detail=facts.package_detail)
     if facts.package_status == FAIL:
         return Gate("G3", "Package", FAIL, detail=facts.package_detail or "package check failed")
     return Gate(
         "G3",
         "Package",
-        PASS,
-        detail=facts.package_detail or "package smoke test passed",
+        NOT_PERFORMED,
+        detail=facts.package_detail or "no package result",
+        needs="a package check result; build dist/ with tools/switch/package_switch.py",
     )
 
 
@@ -324,18 +373,26 @@ def gate_build_label(facts: Facts) -> Gate:
             detail="no .nro to read",
             needs="the .nro from the tag build (dist/)",
         )
+    if not facts.artifact_commit:
+        return Gate(
+            "G4",
+            "Build label",
+            NOT_PERFORMED,
+            detail="no commit to match the build identity against",
+            needs="the commit the artifact was built from; pass --at or resolve the tag",
+        )
     if not facts.nro_version_matches:
         return Gate(
             "G4",
             "Build label",
             FAIL,
-            detail=facts.nro_detail or "Memories_Version does not match the tag",
+            detail=facts.nro_detail or "Memories_Version or Memories_BuildIdentity does not match",
         )
     return Gate(
         "G4",
         "Build label",
         PASS,
-        detail=facts.nro_detail or "Memories_Version matches the tag",
+        detail=facts.nro_detail,
         evidence=facts.nro_path,
     )
 
@@ -355,7 +412,8 @@ def gate_console(facts: Facts) -> Gate:
             "Console",
             NOT_PERFORMED,
             detail="no console-acceptance record supplied",
-            needs="a console-acceptance record from a Switch 1 with Atmosphere",
+            needs="a console-acceptance record for %s from a Switch 1 with Atmosphere"
+            % (facts.tag or "this build"),
         )
 
     problems = console_record_problems(facts.console)
@@ -365,6 +423,14 @@ def gate_console(facts: Facts) -> Gate:
             "Console",
             FAIL,
             detail="console record is missing: %s" % ", ".join(problems),
+        )
+    recorded_version = str(facts.console.get("version", "")).strip()
+    if facts.tag and recorded_version != facts.tag:
+        return Gate(
+            "G5",
+            "Console",
+            FAIL,
+            detail="console record is for %s, not %s" % (recorded_version or "<none>", facts.tag),
         )
     if str(facts.console.get("result", "")).strip().lower() != "pass":
         return Gate(
@@ -377,22 +443,36 @@ def gate_console(facts: Facts) -> Gate:
         "G5",
         "Console",
         PASS,
-        detail="recorded pass on firmware %s, Atmosphere %s"
-        % (facts.console.get("firmware"), facts.console.get("atmosphere")),
+        detail="recorded pass for %s on firmware %s, Atmosphere %s"
+        % (facts.tag, facts.console.get("firmware"), facts.console.get("atmosphere")),
     )
 
 
+def _mentions(text: str, needle: str) -> bool:
+    """True when `needle` appears as a whole token, not inside a longer tag."""
+    pattern = r"(?<![0-9A-Za-z])%s(?![0-9A-Za-z])" % re.escape(needle)
+    return re.search(pattern, text) is not None
+
+
 def gate_notes(facts: Facts) -> Gate:
+    if not facts.tag:
+        return Gate(
+            "G6",
+            "Notes",
+            NOT_PERFORMED,
+            detail="no version to check the notes against",
+            needs="a release tag as --version",
+        )
     text = facts.notes_text or ""
     if not text.strip():
         return Gate(
             "G6",
             "Notes",
             NOT_PERFORMED,
-            detail="no release notes supplied",
+            detail=facts.notes_error or "no release notes supplied",
             needs="a release-notes file for this version",
         )
-    if facts.tag and facts.tag not in text:
+    if not _mentions(text, facts.tag):
         return Gate(
             "G6",
             "Notes",
@@ -429,6 +509,8 @@ def evaluate_all(facts: Facts) -> List[Gate]:
 
 def evaluate(gates: Sequence[Gate]) -> Tuple[str, int]:
     """(overall label, exit code). A gap is never a pass."""
+    if not gates:
+        return "NOT VERIFIED", 2
     if any(gate.status == FAIL for gate in gates):
         return "FAIL", 1
     if any(gate.status == NOT_PERFORMED for gate in gates):

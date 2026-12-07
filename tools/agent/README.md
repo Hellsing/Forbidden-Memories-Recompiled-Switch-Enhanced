@@ -27,9 +27,9 @@ python -m unittest discover -s tools/agent/tests
 Python 3.9+ and Git. No third-party packages.
 
 `release_preflight.py` exits `0` when every release gate passed, `1` when one
-failed, and `2` when nothing failed but evidence is missing. A gate it cannot
-evaluate on this machine is `NOT PERFORMED` and names what it needs — it is
-never reported as a pass.
+failed, `2` when nothing failed but evidence is missing, and `3` when the tool
+itself could not run. A gate it cannot evaluate on this machine is
+`NOT PERFORMED` and names what it needs — it is never reported as a pass.
 
 ## Rules enforced
 

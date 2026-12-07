@@ -27,6 +27,7 @@ CORE_STEPS = (
 )
 
 CONSOLE = {
+    "version": "v0.3.0-switch.3",
     "firmware": "19.0.1",
     "atmosphere": "1.8.0",
     "install_method": "nxlink",
@@ -49,17 +50,21 @@ def passing_facts(**overrides):
         existing_tags=("v0.3.0-switch.1", "v0.3.0-switch.2"),
         tag_exists=False,
         tag_commit="",
+        tag_is_ancestor=False,
         audit=False,
+        git_error="",
         verify_error="",
         verify_steps=CORE_STEPS,
         package_status=gates.PASS,
         package_detail="package smoke test passed",
         nro_path="dist/yfm-redecomp-v0.3.0-switch.3-switch.nro",
+        artifact_commit="abc1234567890",
         nro_version_matches=True,
-        nro_detail="Memories_Version is v0.3.0-switch.3",
+        nro_detail="Memories_Version and Memories_BuildIdentity match",
         console=dict(CONSOLE),
         console_error="",
         notes_text=NOTES,
+        notes_error="",
     )
     values.update(overrides)
     return gates.Facts(**values)
@@ -88,6 +93,7 @@ class TagTests(unittest.TestCase):
             "0.3.0-switch.1",
             "v0.3-switch.1",
             "v0.3.0-preview.2",
+            "v0.3.0-switch.1\n",
             "",
         ):
             with self.subTest(text=text):
@@ -165,6 +171,10 @@ class GateShapeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             gates.Gate("G0", "Tree", gates.FAIL)
 
+    def test_facts_reject_an_unknown_package_status(self) -> None:
+        with self.assertRaises(ValueError):
+            gates.Facts(package_status="SKIP")
+
 
 class TreeGateTests(unittest.TestCase):
     def test_clean_master_passes(self) -> None:
@@ -184,6 +194,36 @@ class TreeGateTests(unittest.TestCase):
         gate = gates.gate_tree(passing_facts(staged_forbidden=("game/SLUS_014.11",)))
         self.assertEqual(gate.status, gates.FAIL)
         self.assertIn("SLUS_014.11", gate.detail)
+
+    def test_a_broken_git_is_not_a_pass(self) -> None:
+        gate = gates.gate_tree(passing_facts(git_error="git status --porcelain failed"))
+        self.assertEqual(gate.status, gates.NOT_PERFORMED)
+        self.assertIn("git", gate.needs)
+
+    def test_head_must_be_the_expected_commit(self) -> None:
+        gate = gates.gate_tree(passing_facts(head="deadbeefdeadbeef"))
+        self.assertEqual(gate.status, gates.FAIL)
+        self.assertIn("deadbeef", gate.detail)
+
+    def test_auditing_a_tag_from_a_detached_head_is_allowed(self) -> None:
+        facts = passing_facts(
+            audit=True,
+            branch="HEAD",
+            head="abc1234567890",
+            tag_exists=True,
+            tag_commit="abc1234567890",
+        )
+        self.assertEqual(gates.gate_tree(facts).status, gates.PASS)
+
+    def test_detached_head_off_the_tag_still_fails(self) -> None:
+        facts = passing_facts(
+            audit=True,
+            branch="HEAD",
+            head="abc1234567890",
+            tag_exists=True,
+            tag_commit="deadbeefdeadbeef",
+        )
+        self.assertEqual(gates.gate_tree(facts).status, gates.FAIL)
 
 
 class VerificationGateTests(unittest.TestCase):
@@ -216,6 +256,14 @@ class VerificationGateTests(unittest.TestCase):
         gate = gates.gate_verification(passing_facts(verify_steps=steps))
         self.assertEqual(gate.status, gates.NOT_PERFORMED)
 
+    def test_a_warned_core_phase_is_not_a_pass(self) -> None:
+        steps = tuple(
+            ("diff check", "WARN", "whitespace") if name == "diff check" else (name, status, detail)
+            for name, status, detail in CORE_STEPS
+        )
+        gate = gates.gate_verification(passing_facts(verify_steps=steps))
+        self.assertEqual(gate.status, gates.NOT_PERFORMED)
+
 
 class TagGateTests(unittest.TestCase):
     def test_new_tag_with_the_next_number_passes(self) -> None:
@@ -239,6 +287,15 @@ class TagGateTests(unittest.TestCase):
         gate = gates.gate_tag(passing_facts(tag="v0.3.0-switch.2"))
         self.assertEqual(gate.status, gates.FAIL)
 
+    def test_a_leading_zero_is_not_the_next_tag(self) -> None:
+        gate = gates.gate_tag(passing_facts(tag="v0.3.0-switch.03"))
+        self.assertEqual(gate.status, gates.FAIL)
+
+    def test_a_broken_git_is_not_a_pass(self) -> None:
+        gate = gates.gate_tag(passing_facts(git_error="git tag -l failed"))
+        self.assertEqual(gate.status, gates.NOT_PERFORMED)
+        self.assertIn("git", gate.needs)
+
     def test_audit_passes_when_the_tag_points_at_the_commit(self) -> None:
         facts = passing_facts(
             tag="v0.3.0-switch.2",
@@ -247,6 +304,28 @@ class TagGateTests(unittest.TestCase):
             tag_commit="abc1234567890",
         )
         self.assertEqual(gates.gate_tag(facts).status, gates.PASS)
+
+    def test_audit_passes_when_the_tag_is_on_the_history(self) -> None:
+        facts = passing_facts(
+            audit=True,
+            tag_exists=True,
+            tag_commit="deadbeef",
+            expected_commit="",
+            tag_is_ancestor=True,
+        )
+        gate = gates.gate_tag(facts)
+        self.assertEqual(gate.status, gates.PASS)
+        self.assertIn("history", gate.detail)
+
+    def test_audit_fails_when_the_tag_is_off_the_history(self) -> None:
+        facts = passing_facts(
+            audit=True,
+            tag_exists=True,
+            tag_commit="deadbeef",
+            expected_commit="",
+            tag_is_ancestor=False,
+        )
+        self.assertEqual(gates.gate_tag(facts).status, gates.FAIL)
 
     def test_audit_fails_when_the_tag_is_missing(self) -> None:
         gate = gates.gate_tag(passing_facts(audit=True, tag_exists=False))
@@ -270,6 +349,11 @@ class BuildLabelGateTests(unittest.TestCase):
         self.assertEqual(gate.status, gates.NOT_PERFORMED)
         self.assertTrue(gate.needs)
 
+    def test_missing_commit_is_not_a_pass(self) -> None:
+        gate = gates.gate_build_label(passing_facts(artifact_commit=""))
+        self.assertEqual(gate.status, gates.NOT_PERFORMED)
+        self.assertIn("commit", gate.needs)
+
     def test_wrong_label_fails(self) -> None:
         gate = gates.gate_build_label(
             passing_facts(nro_version_matches=False, nro_detail="Memories_Version is v0.2.0")
@@ -292,7 +376,7 @@ class PackageGateTests(unittest.TestCase):
     def test_missing_artifacts_are_not_a_pass(self) -> None:
         gate = gates.gate_package(passing_facts(package_status=gates.NOT_PERFORMED))
         self.assertEqual(gate.status, gates.NOT_PERFORMED)
-        self.assertIn("dist/", gate.needs)
+        self.assertTrue(gate.needs)
 
 
 class ConsoleGateTests(unittest.TestCase):
@@ -316,6 +400,18 @@ class ConsoleGateTests(unittest.TestCase):
         self.assertEqual(gate.status, gates.FAIL)
         self.assertIn("firmware", gate.detail)
 
+    def test_a_blank_field_is_not_a_recorded_field(self) -> None:
+        record = dict(CONSOLE, firmware="")
+        gate = gates.gate_console(passing_facts(console=record))
+        self.assertEqual(gate.status, gates.FAIL)
+        self.assertIn("firmware", gate.detail)
+
+    def test_a_record_for_another_build_fails(self) -> None:
+        record = dict(CONSOLE, version="v0.3.0-switch.2")
+        gate = gates.gate_console(passing_facts(console=record))
+        self.assertEqual(gate.status, gates.FAIL)
+        self.assertIn("v0.3.0-switch.2", gate.detail)
+
     def test_a_recorded_failure_blocks_the_release(self) -> None:
         record = dict(CONSOLE, result="fail")
         gate = gates.gate_console(passing_facts(console=record))
@@ -330,10 +426,25 @@ class NotesGateTests(unittest.TestCase):
         gate = gates.gate_notes(passing_facts(notes_text=""))
         self.assertEqual(gate.status, gates.NOT_PERFORMED)
 
+    def test_unreadable_notes_name_the_reason(self) -> None:
+        gate = gates.gate_notes(
+            passing_facts(notes_text="", notes_error="notes.md not found")
+        )
+        self.assertEqual(gate.status, gates.NOT_PERFORMED)
+        self.assertIn("not found", gate.detail)
+
     def test_notes_that_do_not_name_the_tag_fail(self) -> None:
         gate = gates.gate_notes(passing_facts(notes_text="Bug fixes.\n"))
         self.assertEqual(gate.status, gates.FAIL)
         self.assertIn("v0.3.0-switch.3", gate.detail)
+
+    def test_a_longer_tag_is_not_a_match(self) -> None:
+        gate = gates.gate_notes(passing_facts(notes_text="Release v0.3.0-switch.30.\n"))
+        self.assertEqual(gate.status, gates.FAIL)
+
+    def test_no_tag_is_not_a_pass(self) -> None:
+        gate = gates.gate_notes(passing_facts(tag=""))
+        self.assertEqual(gate.status, gates.NOT_PERFORMED)
 
     def test_a_dev_milestone_must_name_its_base(self) -> None:
         gate = gates.gate_notes(
@@ -379,6 +490,9 @@ class RollupTests(unittest.TestCase):
         result, code = gates.evaluate(gates.evaluate_all(facts))
         self.assertEqual(result, "NOT VERIFIED")
         self.assertEqual(code, 2)
+
+    def test_an_empty_report_is_not_a_pass(self) -> None:
+        self.assertEqual(gates.evaluate([]), ("NOT VERIFIED", 2))
 
     def test_every_gate_is_present(self) -> None:
         ids = [gate.id for gate in gates.evaluate_all(passing_facts())]
