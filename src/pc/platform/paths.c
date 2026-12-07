@@ -16,6 +16,9 @@
 #endif
 #include "pc/compat/posix.h" /* mkdir, and readlink of /proc/self/exe, on Windows */
 #include <sys/stat.h>
+#ifndef _WIN32
+#include <utime.h>
+#endif
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
@@ -293,6 +296,124 @@ static int copy_tree(const char *from, const char *to, int top)
     }
     closedir(folder);
     return failed ? -1 : 0;
+}
+
+/* One file copied whole, on the disk before it counts, with the time it had
+ * (a save slot's date is its file's). Over nothing: `to` is new. 0 when done. */
+static int renew_copy(const char *from, const char *to, const struct stat *info)
+{
+    char buffer[65536];
+    FILE *in = fopen(from, "rb"), *out;
+    size_t got;
+    int failed = 0;
+    if (!in) return -1;
+    if (!(out = fopen(to, "wb"))) {
+        fclose(in);
+        return -1;
+    }
+    while (!failed && (got = fread(buffer, 1, sizeof(buffer), in)) > 0) failed = fwrite(buffer, 1, got, out) != got;
+    failed |= ferror(in);
+    fclose(in);
+    failed |= fflush(out) != 0 || fsync(fileno(out)) != 0;
+    failed |= fclose(out) != 0;
+    if (failed) remove(to); /* never a cut-short copy that looks like a file */
+#ifndef _WIN32
+    if (!failed) {
+        struct utimbuf times = {info->st_atime, info->st_mtime};
+        utime(to, &times); /* only the date shown; no loss when it fails */
+    }
+#else
+    (void)info;
+#endif
+    return failed ? -1 : 0;
+}
+
+/* A folder with its contents, emptied and removed again: what a renewal that
+ * did not finish leaves behind (only files are ever put there). */
+static void renew_discard(const char *folder)
+{
+    DIR *dir = opendir(folder);
+    struct dirent *item;
+    if (dir) {
+        while ((item = readdir(dir)) != NULL) {
+            char path[PATH_MAX_ + 300];
+            if (!strcmp(item->d_name, ".") || !strcmp(item->d_name, "..")) continue;
+            if (snprintf(path, sizeof(path), "%s/%s", folder, item->d_name) < (int)sizeof(path)) remove(path);
+        }
+        closedir(dir);
+    }
+    rmdir(folder);
+}
+
+int Paths_RenewFolder(const char *folder, char *aside, size_t aside_size)
+{
+    char fresh[PATH_MAX_ + 16], path[PATH_MAX_ + 300], copy[PATH_MAX_ + 300];
+    struct stat info;
+    DIR *dir;
+    struct dirent *item;
+    int left = 0, unreadable = 0, n, error;
+    size_t length = strlen(folder);
+    while (length && SEPARATOR(folder[length - 1])) length--;
+    if (!length || length + 32 >= sizeof(fresh) || stat(folder, &info) || !S_ISDIR(info.st_mode)) return -1;
+    /* A name no one has: never over another folder, a renewal's before included. */
+    for (n = 1; n < 100; n++) {
+        if (n == 1) snprintf(aside, aside_size, "%.*s.unwritable", (int)length, folder);
+        else snprintf(aside, aside_size, "%.*s.unwritable-%d", (int)length, folder, n);
+        if (stat(aside, &info)) break;
+    }
+    if (n >= 100) return -1;
+    snprintf(fresh, sizeof(fresh), "%.*s.renewing", (int)length, folder);
+    renew_discard(fresh); /* an earlier try cut short */
+    if (mkdir(fresh, 0777)) {
+        error = errno;
+        renew_discard(fresh);
+        errno = error;
+        return -1;
+    }
+    /* A folder that is not even readable (an owner's 0770 on a file system that
+     * keeps owners) has nothing to copy: it is still moved aside, whole. */
+    dir = opendir(folder);
+    if (!dir) {
+        fprintf(stderr, "memories-pc: %s cannot be read (%s); its files stay in the folder set aside\n", folder,
+                strerror(errno));
+        unreadable = 1;
+    }
+    while (dir && (item = readdir(dir)) != NULL) {
+        size_t name = strlen(item->d_name);
+        if (!strcmp(item->d_name, ".") || !strcmp(item->d_name, "..")) continue;
+        if (name > 8 && !strcmp(item->d_name + name - 8, ".partial")) continue; /* never a save */
+        if (snprintf(path, sizeof(path), "%.*s/%s", (int)length, folder, item->d_name) >= (int)sizeof(path) ||
+            snprintf(copy, sizeof(copy), "%s/%s", fresh, item->d_name) >= (int)sizeof(copy) || stat(path, &info)) {
+            left++;
+            continue;
+        }
+        /* Folders stay in the one set aside, and so does a file that cannot
+         * be read: nothing is lost, it is only not in the new folder. */
+        if (S_ISREG(info.st_mode) && renew_copy(path, copy, &info)) {
+            fprintf(stderr, "memories-pc: %s cannot be copied (%s); it stays in the folder set aside\n", path,
+                    strerror(errno));
+            left++;
+        }
+    }
+    if (dir) closedir(dir);
+    /* The old folder out of the way (same parent: this process makes that
+     * move whoever owns the folder), the copy in its place, and the old one
+     * back when that second move fails. */
+    if (rename(folder, aside)) {
+        error = errno;
+        renew_discard(fresh);
+        errno = error;
+        return -1;
+    }
+    if (rename(fresh, folder)) {
+        error = errno;
+        if (rename(aside, folder)) fprintf(stderr, "memories-pc: %s is now at %s: %s\n", folder, aside, strerror(errno));
+        renew_discard(fresh);
+        errno = error;
+        return -1;
+    }
+    if (left && !unreadable) fprintf(stderr, "memories-pc: %d files of %s are only in %s\n", left, folder, aside);
+    return 0;
 }
 
 const char *Paths_UserDir(void)

@@ -51,6 +51,20 @@ const char *Paths_ModDataDir(void);
 int Paths_Program(char *out, size_t size, const char *relative);
 /* Create a directory and every directory above it. 0 on success. */
 int Paths_MakeDirs(const char *path);
+/* A folder this process cannot write into (one a file manager, a backup tool
+ * or another account made, so it is not the app's own) replaced by one it can,
+ * without losing anything in it. Every file in `folder` that can be read is
+ * copied, on the disk and with its date, into a new folder beside it; then the
+ * old one is moved to `aside` ("<folder>.unwritable", or -2, -3 .. when taken;
+ * never over anything, never deleted) and the new one given its name. Moving a
+ * folder in a folder the process owns needs no right on the folder itself, so
+ * this also works when the folder cannot be read at all (an owner's 0770 under
+ * Android's FUSE): it is moved aside whole and the new one starts empty. What
+ * cannot be copied (a file that cannot be read, a folder inside) stays in
+ * `aside` and is
+ * named in the log. 0 when `folder` is the new one; -1, with errno, when
+ * nothing was changed. */
+int Paths_RenewFolder(const char *folder, char *aside, size_t aside_size);
 /* Nonzero when a relative path stays inside its directory: not empty, not
  * absolute, no "." or ".." component, no backslashes or drive letters. What
  * a mod is allowed to name (Mods_OpenAsset, Mods_OpenData). */
