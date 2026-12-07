@@ -222,10 +222,14 @@ def phase_push(report: Report) -> None:
     report.add("push", status, detail)
 
 
-def write_report(report: Report) -> Path:
-    REPORT_DIR.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    path = REPORT_DIR / ("verify-%s.json" % stamp)
+def write_report(report: Report, path: Optional[Path] = None) -> Path:
+    if path is None:
+        REPORT_DIR.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        path = REPORT_DIR / ("verify-%s.json" % stamp)
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     payload = {
         "timestamp": stamp,
         "commit": report.commit,
@@ -254,7 +258,11 @@ def print_report(report: Report, path: Path) -> None:
     print()
     print("Build:   %s" % report.build)
     print("Target:  %s" % report.target)
-    print("Report:  %s" % path.relative_to(ROOT).as_posix())
+    try:
+        shown = path.relative_to(ROOT).as_posix()
+    except ValueError:
+        shown = str(path)
+    print("Report:  %s" % shown)
     print()
     if report.failed():
         print("Overall: FAIL — fix the failing phases above.")
@@ -268,6 +276,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cmake", action="store_true", help="configure, build and run CTest")
     parser.add_argument("--switch-build", action="store_true", help="run the Switch build on Linux or macOS")
+    parser.add_argument("--report-json", type=Path, help="write the report to this path")
     args = parser.parse_args(argv)
 
     report = Report(
@@ -284,7 +293,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     phase_target(report)
     phase_push(report)
 
-    path = write_report(report)
+    path = write_report(report, args.report_json)
     print_report(report, path)
     return 1 if report.failed() else 0
 
