@@ -31,10 +31,11 @@
  * state holds its globals by token, so they stay where they have always been:
  * tokens start at AUTOMATIC_START, go on to the end, and only then come back to
  * the base. A code mod's globals (GuestRuntime_ModGlobals) start at the base
- * instead: they register when the mod loads, after the guest heap has taken
- * whatever that start read (settings, manifests, a replay's files), so after
- * the cursor they would land wherever that left it, and a state would not find
- * them at its tokens in the next process. */
+ * instead: they register when the mod loads, after whatever the guest heap
+ * took before it, which is not the same from one start to the next (a play
+ * lays the replay's settings over the player's first), so after the cursor
+ * they would land wherever that left it, and a state would not find them at
+ * its tokens in the next process. */
 #define AUTOMATIC_BASE 0xc0000000u
 #define AUTOMATIC_START 0xd0000000u
 #define AUTOMATIC_END 0xe0000000u

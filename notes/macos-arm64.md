@@ -59,9 +59,10 @@ registered after the mods have loaded). Tokens start at `0xD0000000` and only co
 below it after a wrap: a save state holds the globals by token, so they stay
 where older states expect them. A code mod's variables (`GuestRuntime_ModGlobals`,
 around `MemoriesModRegisterGlobals` in `object_loader.c`) go below it instead, first
-fit from `0xC0000000`: they register when the mod loads, after the guest heap has
-taken what the start read (settings, manifests, a replay's files), which differs
-from one start to the next, and a state needs them at the tokens it saved, which
+fit from `0xC0000000`: they register when the mod loads, after whatever the guest
+heap took before it, which differs from one start to the next (a play first lays the
+replay's settings over the player's: `Settings_OverrideNamed` and its prefix masks,
+0x6100 bytes the recording did not have), and a state needs them at the tokens it saved, which
 nothing rewrites (issue #567: a from-here replay with the default code mods on was
 refused on Android). The heap comes there only after a wrap, and a mod's variable
 given back does not pull the heap's cursor down to it. The same mods activated in
@@ -121,6 +122,13 @@ its last region) is refused: its heap tokens do not match. So is one of an earli
 `REGIONS_FORMAT` (3 since the cards' art records left the arena), and with it a `.yfmreplay`
 recorded from here on arm64 by such a build: its start state is that kind of state. Game allocations, guest
 globals, mod storage and callback bridges keep their registered memory contracts.
+The log (stderr, logcat on Android) says which check refused a region table and the regions it was about
+(`ARM64 state: region table refused: saved region N (guest ..., flags ..., identity ...): ...`, with where a
+variable of that identity is registered now), and, for each load, how much of the live heap went
+(`ARM64 state: heap: K saved blocks kept in place, P put back; F live blocks (B bytes) freed for them`). A
+load that frees live blocks did not start from the heap its state was saved over: a play from here does,
+since its start lays the replay's settings over the player's (two blocks, 0x6100 bytes with two code mods)
+before anything the recording had.
 
 ## Code and test entry points
 
