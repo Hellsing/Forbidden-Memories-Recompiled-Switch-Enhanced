@@ -44,6 +44,11 @@ nxlink -s tmp/switch/memories.nro
 phase 3 when the toolchain exists; add `--switch-build` on Linux or macOS
 Apple Silicon.
 
+For a release, `python tools/agent/release_preflight.py --version vX.Y.Z-switch.N`
+composes 0–2, the package smoke test, and the tag, build-label, console and
+notes gates into one `PASS` / `FAIL` / `NOT PERFORMED` report. Exit `2` means
+nothing failed but the tree is not releasable yet.
+
 ## Evidence format
 
 ```text

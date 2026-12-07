@@ -43,7 +43,8 @@ The manual checks it composes:
 
 - `master` contains the intended change.
 - The tree is clean; no `tmp/`, `dist/`, retail data or secret is staged.
-- The tag does not already exist locally or remotely.
+- The tag does not already exist. The tool checks locally; `git push` refuses a
+  duplicate on the remote.
 
 ## Build
 
