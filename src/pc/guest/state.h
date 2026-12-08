@@ -160,6 +160,7 @@ int Memories_LastStateSlot(void);
 
 /* Each subsystem's chunk. */
 void Spu_State(MemoriesState *state);
+void Spu_ReverbState(MemoriesState *state);
 void LibSpu_State(MemoriesState *state);
 void LibDs_State(MemoriesState *state);
 /* 1 while a movie's stream runs (the opening's MOVIE.STR, the only one): a replay's checkpoints are not taken then. */

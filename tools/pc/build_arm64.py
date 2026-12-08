@@ -149,6 +149,8 @@ UNLOWERED = {
     # cycles on the duel field and 20% in a 3D battle when every access went
     # through GuestRuntime_ResolveData; 2.9% and 7.4% unlowered.
     "src/pc/audio/spu.c",
+    # Its reverb, which the mixer runs for every frame.
+    "src/pc/audio/spu_reverb.c",
 }
 
 

@@ -294,7 +294,8 @@ void Memories_StateSubsystems(MemoriesState *state)
     Memories_MipsStackState(state);
 #endif
     Spu_State(state);
-    LibSpu_State(state);
+    Spu_ReverbState(state);
+    LibSpu_State(state); /* after: a state from before the reverb gets it from the sound driver */
     LibDs_State(state);
     LibEtc_State(state);
     LibGpu_State(state);
