@@ -1,5 +1,7 @@
 # Yu-Gi-Oh! Forbidden Memories Recompiled — Switch Enhanced
 
+[![Listed on PlayPorted](https://playported.com/badge.svg)](https://playported.com/ports/3329-yu-gi-oh-forbidden-memories/)
+
 **Yu-Gi-Oh! Forbidden Memories** (PS1, USA) as a native homebrew for a Nintendo
 Switch with custom firmware (Atmosphère). Bring your own disc image; no game
 data is included except the text of the European translations.
@@ -74,13 +76,20 @@ memory cards; save in game first.
 
 ## Versions
 
-A release is named `vX.Y.Z-switch.N`: the base version `X.Y.Z`, and `N`, the
-Switch build of it (`.1` first, then fixes of the Switch port only).
+Releases follow the upstream base in `VERSION` (currently `0.3.1`) with one
+counter:
 
-Development milestones are pre-releases named `vX.Y.Z-dev.N` (for example
-`v0.1.0-dev.1`). `/releases/latest` never points at them, and they are
-published only after a console pass. See [Nintendo Switch](notes/switch.md),
-"Releases".
+- `vX.Y.Z.N` — a full release (for example `v0.3.1.1`);
+- `vX.Y.Z.N-beta` — a beta pre-release;
+- `vX.Y.Z.N-dev` — a development milestone.
+
+`N` is shared by all three: every published tag takes the next number, so a
+beta and the release after it never share one. When upstream moves the base,
+`N` starts again at 1. Legacy `vX.Y.Z-switch.N` / `vX.Y.Z-dev.N` tags stay as
+they were and are never reused.
+
+`/releases/latest` never points at a pre-release. See
+[Nintendo Switch](notes/switch.md), "Releases".
 
 ## Build
 
@@ -95,7 +104,7 @@ python3 tools/switch/dist.py --jobs 8
 
 That builds, packages and smoke-tests in one step. A local build gets the
 stable label `dev-local`; a release passes its own label, for example
-`--version v0.3.0-switch.1`. `dist/` keeps only the latest build: the previous
+`--version v0.3.1.1`. `dist/` keeps only the latest build: the previous
 `yfm-redecomp-*-switch.*` files and debug bundles are replaced, not accumulated.
 It gets the versioned `.nro`, the SD-card `.zip`, a `.sha256` beside each, and
 a `.build-info.json`; `tmp/switch/` keeps the intermediates. The build fetches

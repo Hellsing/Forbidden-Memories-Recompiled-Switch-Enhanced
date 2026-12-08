@@ -3,7 +3,7 @@ description: Prepare and publish a Switch release
 ---
 
 Use the `switch-release` skill for version `$ARGUMENTS` (for example
-`v0.3.0-switch.3`, or a pre-release milestone such as `v0.1.0-dev.1`).
+`v0.3.1.1`, or a pre-release such as `v0.3.1.2-beta`).
 
 1. Validate the version against the tag format. Check for an existing tag;
    never reuse or move one.

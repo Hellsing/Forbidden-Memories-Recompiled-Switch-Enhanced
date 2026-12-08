@@ -1,6 +1,6 @@
 ---
 name: Switch release
-description: Cut a vX.Y.Z-switch.N release of the Switch homebrew: verify, build, package, tag, let CI draft, run console acceptance, publish, and verify the published artifacts. Use when preparing, publishing or auditing a release.
+description: Cut a vX.Y.Z.N release of the Switch homebrew: verify, build, package, tag, let CI draft, run console acceptance, publish, and verify the published artifacts. Use when preparing, publishing or auditing a release.
 ---
 
 # Switch release
@@ -14,27 +14,29 @@ releases", and `.github/workflows/switch-release.yml`.
 ## 0. Pick the version
 
 ```text
-vX.Y.Z-switch.N      a Switch release (full release)
-vX.Y.Z-dev.N         a development milestone (GitHub pre-release; never /releases/latest)
+vX.Y.Z.N        a full release
+vX.Y.Z.N-beta   a beta pre-release
+vX.Y.Z.N-dev    a development milestone (never /releases/latest)
 ```
 
-- `X.Y.Z` is the release line's base version; a `-dev.N` release says what it is
-  based on in its notes.
-- `N` starts at `1` for that line or milestone, then increments for Switch-only
-  fixes.
-- Never reuse or move a tag. A dev build is published as a **pre-release**, not
-  as a full release.
+- `X.Y.Z` is the upstream base in `VERSION`; a new base resets `N` to 1.
+- `N` is one counter shared by all three kinds: every published tag takes the
+  next number.
+- Never reuse or move a tag. `-beta` and `-dev` builds are published as
+  **pre-releases**, never as full releases.
 
-Check existing tags:
+Let the tool pick the tag; it reads `VERSION` and the existing tags:
 
 ```sh
-git tag --list "v*" --sort=-version:refname
+python tools/agent/versioning.py next          # release
+python tools/agent/versioning.py next --kind beta
+python tools/agent/versioning.py next --kind dev
 ```
 
 ## 1. Preflight
 
 ```sh
-python tools/agent/release_preflight.py --version vX.Y.Z-switch.N
+python tools/agent/release_preflight.py --version vX.Y.Z.N
 ```
 
 That runs the checks below and reports every gate as `PASS`, `FAIL` or
@@ -62,7 +64,7 @@ On `ubuntu-24.04` (the tag workflow; Linux and macOS Apple Silicon work too)
 with devkitPro:
 
 ```sh
-export MEMORIES_VERSION=vX.Y.Z-switch.N
+export MEMORIES_VERSION=vX.Y.Z.N
 python3 tools/switch/build.py
 python3 tools/switch/package_switch.py --version "$MEMORIES_VERSION"
 python3 tools/switch/test_package.py --version "$MEMORIES_VERSION"
@@ -98,8 +100,8 @@ Checks:
 ## 4. Tag and draft
 
 ```sh
-git tag -a vX.Y.Z-switch.N -m "vX.Y.Z-switch.N"
-git push origin vX.Y.Z-switch.N
+git tag -a vX.Y.Z.N -m "vX.Y.Z.N"
+git push origin vX.Y.Z.N
 ```
 
 `switch-release.yml` builds the tag and creates a **draft** with the `.nro`, ZIP
@@ -120,7 +122,9 @@ Record firmware, Atmosphère, install method, resolution and what was tested.
 
 ## 6. Publish
 
-Publish the draft only after the console pass. Then verify from the public side:
+Publish the draft only after the console pass, unless the owner records an
+explicit override in the release notes and the release commit (AGENTS.md §7);
+G5 then reports `NOT PERFORMED`. Then verify from the public side:
 
 - the release is not a draft or pre-release;
 - assets download and checksums match;
@@ -130,8 +134,8 @@ Publish the draft only after the console pass. Then verify from the public side:
 
 ## 7. Fix forward
 
-- Switch-only fix: commit on `master`, tag `vX.Y.Z-switch.(N+1)`.
-- Development milestone: commit on `master`, tag `vX.Y.Z-dev.N` as a pre-release.
+- Switch-only fix: commit on `master`, tag `vX.Y.Z.(N+1)`.
+- Development milestone: commit on `master`, tag `vX.Y.Z.N-dev` as a pre-release.
 - An imported original-project change: an ordinary reviewed port commit, tag the
   next `N`.
 - Published tag is immutable. If the wrong artifact shipped, publish a new `N`

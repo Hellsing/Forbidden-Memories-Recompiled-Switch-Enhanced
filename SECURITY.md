@@ -2,9 +2,10 @@
 
 ## Supported versions
 
-Only the latest published `vX.Y.Z-switch.N` release is supported. A
-`vX.Y.Z-dev.N` build is a pre-release for testing and is not a support target.
-Fixes go into the next `N`; published releases and tags are never rewritten.
+Only the latest published full `vX.Y.Z.N` release is supported. A
+`-beta` or `-dev` build is a pre-release for testing and is not a support
+target. Fixes go into the next `N`; published releases and tags are never
+rewritten.
 
 ## Reporting a vulnerability
 
@@ -51,5 +52,5 @@ commit, or chat.
 ## Response
 
 This is a volunteer project. Reports are acknowledged as soon as practical, and
-a fix is released as the next `-switch.N` patch when confirmed. There is no bug
+a fix is released as the next `.N` release when confirmed. There is no bug
 bounty.

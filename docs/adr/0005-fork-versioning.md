@@ -1,6 +1,8 @@
 # 0005 — Release versioning: switch releases and dev pre-releases
 
-- **Status:** Accepted; terminology amended by
+- **Status:** Superseded in part by
+  [0013](0013-upstream-sync-and-versioning.md) (the tag families); the
+  build-host decision stands. Terminology amended by
   [0008](0008-switch-only-repository.md)
 - **Date:** 2026-12-03
 - **Deciders:** project maintainer

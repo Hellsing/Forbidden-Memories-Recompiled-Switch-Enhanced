@@ -49,7 +49,7 @@ ten minutes; `build_switch.py` refuses it unless `MEMORIES_ALLOW_9P_BUILD=1`.
 ### Release build
 
 ```sh
-export MEMORIES_VERSION=vX.Y.Z-switch.N
+export MEMORIES_VERSION=vX.Y.Z.N
 python3 tools/switch/dist.py --jobs 8 --version "$MEMORIES_VERSION"
 ```
 

@@ -123,7 +123,10 @@ python tools/agent/rules_check.py
 python -m unittest discover -s tools/agent/tests
 
 # One release-gate report: PASS / FAIL / NOT PERFORMED (exit 0 / 1 / 2 / 3)
-python tools/agent/release_preflight.py --version vX.Y.Z-switch.N
+python tools/agent/release_preflight.py --version vX.Y.Z.N
+
+# The next free tag under VERSION (release, or --kind beta / --kind dev)
+python tools/agent/versioning.py next
 
 # Portable host tests (Linux/macOS; runs under WSL2 on Windows)
 cmake -S . -B tmp/switch/cmake-test -DBUILD_TESTING=ON
@@ -140,9 +143,9 @@ python3 tools/switch/dist.py --jobs 8
 # (notes/wsl2.md, "Collect the artifacts on Windows")
 
 # Release build (Linux or macOS Apple Silicon; CI on ubuntu-24.04)
-MEMORIES_VERSION=vX.Y.Z-switch.N python3 tools/switch/build.py
-python3 tools/switch/package_switch.py --version vX.Y.Z-switch.N
-python3 tools/switch/test_package.py --version vX.Y.Z-switch.N
+MEMORIES_VERSION=vX.Y.Z.N python3 tools/switch/build.py
+python3 tools/switch/package_switch.py --version vX.Y.Z.N
+python3 tools/switch/test_package.py --version vX.Y.Z.N
 
 # Deploy to a networked console
 nxlink -s tmp/switch/memories.nro
@@ -268,33 +271,47 @@ owner` and keep the gap visible.
 
 ## 6. The original project
 
-This repository does not merge from upstream. The PC, macOS and Android builds,
-the matching/decompilation tooling, the FM Editor and the mod SDK live in the
-original project:
+The PC, macOS and Android builds, the matching/decompilation tooling, the FM
+Editor and the mod SDK live in the original project:
 
 - `https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled`
 - `https://github.com/krystalgamer/memories-decomp`
 
 An upstream change is imported only as an ordinary, reviewed port decision: read
 the change, decide whether the Switch needs it, and carry the smallest part that
-does. There is no sync workflow, no `upstream` remote requirement, and no
-merge-driver machinery. Published tags and releases are never rewritten.
+does. A sync is explicit — a `merge/...` branch and a reviewed merge commit on
+`master` — never automatic. The `upstream` remote is fetch-only; there is no
+sync workflow and no merge-driver machinery. Published tags and releases are
+never rewritten. A sync never reintroduces the PC surface (§2.3).
 
 ---
 
 ## 7. Releases
 
-- Tag formats: `v<X>.<Y>.<Z>-switch.<N>` for a Switch release (e.g.
-  `v0.3.0-switch.3`), and `v<X>.<Y>.<Z>-dev.<N>` for a development milestone
-  (e.g. `v0.1.0-dev.1`), which is a GitHub **pre-release** and never
-  `/releases/latest`.
+- Tag formats, one shared counter per upstream base:
+  - `v<X>.<Y>.<Z>.<N>` — a Switch full release (e.g. `v0.3.1.1`);
+  - `v<X>.<Y>.<Z>.<N>-beta` — a beta pre-release;
+  - `v<X>.<Y>.<Z>.<N>-dev` — a development milestone (never
+    `/releases/latest`).
+- `X.Y.Z` is the upstream base in `VERSION` (e.g. `0.3.1`). `N` is shared by
+  all three kinds: every published tag takes the next number, so a beta and the
+  release after it never share one. When the upstream base moves, `N` restarts
+  at 1.
+- The grammar, the next number and the `VERSION` check live in
+  `tools/agent/versioning.py`; `rules_check.py`, `release_gates.py` and CI use
+  that one definition. Do not restate or fork it.
+- Legacy `vX.Y.Z-switch.N` / `vX.Y.Z-dev.N` tags are grandfathered: never
+  reused, never rewritten, and they do not feed the counter.
 - `switch-release.yml` builds every push and PR; a tag drafts a release.
-- **A draft is not a release.** Publish only after a console pass.
+- **A draft is not a release.** Publish only after a console pass, unless the
+  owner records an explicit override in the release notes and the release
+  commit.
 - Every release carries the `.nro`, the SD-card ZIP, and `.sha256` files.
 - Upgrade means unpacking over the old install; `user/` must survive.
 - A published release is immutable. Fix forward with a new `N`.
 
-Full checklist: `docs/agent/rules/50-release.md`.
+Full checklist: `docs/agent/rules/50-release.md`; the decision:
+`docs/adr/0013-upstream-sync-and-versioning.md`.
 
 ---
 
