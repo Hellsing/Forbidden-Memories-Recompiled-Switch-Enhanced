@@ -121,6 +121,13 @@ static char **launch_argv;
 int Platform_RestartGame(void)
 {
     Result result;
+    /* The kept port lives in this process, and a Switch restart cannot carry
+     * it: a client that asked a replay to seek would wait for a channel the
+     * next process does not open. Fail the restart instead. */
+    if (take_control_port()) {
+        fprintf(stderr, "memories-pc: restart: the control channel cannot follow a Switch restart\n");
+        return -1;
+    }
     if (!launch_argv || !launch_argv[0] || !*launch_argv[0]) {
         fprintf(stderr, "memories-pc: restart: the loader gave no path to this .nro\n");
         return -1;
