@@ -4,6 +4,7 @@
 #define _DARWIN_C_SOURCE /* _SC_PHYS_PAGES */
 #include "pc/compat/fs.h"
 #include "mod_budget.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,6 +12,9 @@
 #include <windows.h>
 #else
 #include <unistd.h>
+#endif
+#ifdef __SWITCH__
+#include <switch.h>
 #endif
 
 /* Measured on a Galaxy A22 (4 GB): the game with More Cards takes 200 MB; 8.56 M
@@ -29,6 +33,15 @@ long long ModBudget_Bytes(void)
 #else
     long pages = sysconf(_SC_PHYS_PAGES), size = sysconf(_SC_PAGESIZE);
     if (pages > 0 && size > 0) total = (long long)pages * size;
+#ifdef __SWITCH__
+    /* Horizon's sysconf has no _SC_PHYS_PAGES (switch_posix.c): the kernel
+     * knows this process's memory, and that is what a mod may share. */
+    {
+        u64 memory = 0;
+        if (R_SUCCEEDED(svcGetInfo(&memory, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0)))
+            total = (long long)memory;
+    }
+#endif
 #endif
     if (named && *named) {
         char *end;
@@ -37,7 +50,15 @@ long long ModBudget_Bytes(void)
         if (!*end && megabytes > 0 && megabytes < 1ll << 40) return megabytes << 20;
     }
     if (sizeof(void *) == 4 && total > (1ll << 31)) total = 1ll << 31; /* what a 32-bit game can reach */
-    if (!total) return 1ll << 40; /* cannot tell: nothing is refused for it */
+    if (!total) {
+        static int warned;
+        if (!warned) {
+            warned = 1;
+            fprintf(stderr, "memories-pc: mod budget: the machine's memory is unknown; "
+                            "nothing is refused for size (set MEMORIES_MOD_BUDGET_MB)\n");
+        }
+        return 1ll << 40; /* cannot tell: nothing is refused for it */
+    }
     total = total / 5 * 3 - GAME_BYTES;
     return total > 0 ? total : 0;
 }
@@ -68,7 +89,12 @@ int ModBudget_Refused(const char *path, const char *id, long long size, long lon
     FILE *file = fopen(path, "rb");
     char line[1024];
     int found = 0;
-    if (!file) return 0;
+    if (!file) {
+        /* "No file" is a normal first start; any other failure is not. */
+        if (errno != ENOENT)
+            fprintf(stderr, "memories-pc: mod budget: cannot read %s: %s\n", path, strerror(errno));
+        return 0;
+    }
     while (!found && fgets(line, sizeof(line), file)) {
         line[strcspn(line, "\r\n")] = 0;
         found = same(line, id, size, time, build, why, why_size);

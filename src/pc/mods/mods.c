@@ -6115,7 +6115,12 @@ void Mods_RefuseApplying(const char *id, const char *why)
 void Mods_Applied(void)
 {
     char path[PATH_MAX_];
-    if (refused_file(path, sizeof(path))) ModBudget_SetRestarted(path, 0);
+    if (!refused_file(path, sizeof(path))) return;
+    /* A line that stays would make every later memory refusal take the
+     * "go on without it" branch instead of the restart once. */
+    if (!ModBudget_SetRestarted(path, 0))
+        fprintf(stderr, "memories-pc: mods: could not clear the restart line in %s: %s\n", path,
+                strerror(errno));
 }
 
 int Mods_Refused(int index) { return at(index) && mods[index].refused; }
@@ -6360,10 +6365,17 @@ void Mods_SetEnabled(int mod, int enabled)
      * environment variable overrides it for this run. */
     if (mods[mod].enabled == enabled) return;
     if (enabled && mods[mod].refused) {
-        /* The player's way out: the next start tries it. */
+        /* The player's way out: the next start tries it. If the line could
+         * not be removed, keep saying it is refused: a window that cleared
+         * the mark would promise a retry the next start refuses again. */
         char path[PATH_MAX_];
-        if (refused_file(path, sizeof(path))) ModBudget_Forget(path, mods[mod].id);
-        mods[mod].refused = 0;
+        int forgotten = 1;
+        if (refused_file(path, sizeof(path)) && !ModBudget_Forget(path, mods[mod].id)) {
+            forgotten = 0;
+            fprintf(stderr, "memories-pc: mods: could not remove %s from refused-mods.txt: %s\n",
+                    mods[mod].id, strerror(errno));
+        }
+        if (forgotten) mods[mod].refused = 0;
     }
     if (setting_key(key, sizeof(key), mods[mod].id, NULL)) Settings_SetNamed(key, enabled);
     mods[mod].enabled = enabled;
