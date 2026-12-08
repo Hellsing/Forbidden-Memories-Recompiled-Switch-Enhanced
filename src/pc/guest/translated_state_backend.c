@@ -10,6 +10,7 @@
 #include "state_subsystems.h"
 #include "translated_state_memory.h"
 #include "translated_runtime.h"
+#include "pc/audio/replace.h"
 #include "pc/audio/spu.h"
 #include "pc/cards/pack_shop.h"
 #include "pc/saves/deck_menu.h"
@@ -270,6 +271,10 @@ static void apply(void)
      * sounds go); the signals stay held until hold(0). */
     Spu_Hold(0);
     Mods_Reset();
+    /* A mod's replacement sounds are not in a state either: the loaded game's
+     * song starts its replacement again, as state.c does. Before, a load here
+     * left the replacement of the game it left playing, or none. */
+    AudioReplace_StateLoaded();
     {
         MemoriesModEvent event = {MEMORIES_EVENT_LOAD, MEMORIES_AFTER, 0, 0, 0, 0, 0};
         Mods_Dispatch(&event);
