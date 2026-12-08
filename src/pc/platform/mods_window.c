@@ -111,6 +111,8 @@ static ModsImport *import_waiting;
  * or not: import_outside while the import is under way, import_plain while
  * the question is not a Replace one. */
 static int import_outside, import_plain;
+/* A replay that reached the import goes here, where the platform plays one (ModsWindow_SetReplayHandOver). */
+static int (*import_hand_over)(const char *zip, char *why, size_t why_size);
 /* Remove (touch panels with Import mod...): the mod its question (pending
  * 5) is about. */
 static int remove_target = -1;
@@ -800,6 +802,8 @@ static int body(MenuCanvas *c, int w, int y)
                 y = wrap(c, 0, y, w, line, TEXT);
             }
         }
+        if (Mods_Refused(selected))
+            y = wrap(c, 0, y + 12 * unit, w, Mods_Status(selected), WARN);
         if (!Mods_Validate(wanted, line, sizeof(line)))
             y = wrap(c, 0, y + 12 * unit, w, line, WARN);
         else
@@ -3128,6 +3132,10 @@ void ModsWindow_SetImport(int (*pick)(char *, size_t), int (*picked)(char *, siz
             HdPack_Cleanup(folder);
     }
 }
+void ModsWindow_SetReplayHandOver(int (*hand_over)(const char *zip, char *why, size_t why_size))
+{
+    import_hand_over = hand_over;
+}
 static void import_done(void)
 {
     Mods_ImportClose(import_waiting);
@@ -3230,6 +3238,25 @@ static void import_show(int first)
 static void import_failed(void)
 {
     const char *why = ImportJob_Why();
+    if (ImportJob_Replay()) {
+        /* A player's replay that reached the import (a provider that gave "Open with" no name to tell it by, or
+         * Import mod... on one): handed over to be played, where the platform takes it (ModsWindow_SetReplayHandOver),
+         * else refused as a .zip with no mod, as before. */
+        char refused[300];
+        if (import_hand_over && import_hand_over(import_zip, refused, sizeof(refused))) {
+            put(status, sizeof(status), "That file is a replay, not a mod: it is played instead.");
+            fprintf(stderr, "memories-pc: import: a replay, handed over to be played\n");
+        } else {
+            if (import_hand_over)
+                why = refused;
+            Mods_ImportRemoveTree(import_zip);
+            put(status, sizeof(status), "%s", why);
+        }
+        ImportJob_Reset();
+        import_step = 0;
+        import_outside = 0;
+        return;
+    }
     if (ImportJob_Cancelled())
         put(status, sizeof(status), "The import was stopped. Nothing was imported.");
     else if (import_waiting) /* the unpacking */

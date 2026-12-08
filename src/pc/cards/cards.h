@@ -275,6 +275,23 @@ int Cards_OwnPassword(int id, unsigned *password);
  * func_80029164 read (the picture, the title plate, the thumbnail), and the
  * 0x580-byte thumbnail block the duel copies for the hand and field. */
 void Cards_PatchArtRecord(int id, unsigned char *record);
+/* Before a read of a card's art record is asked of the disc: the record's picture and
+ * plate, made or read here, where the game runs. A patch comes when the disc delivers, and
+ * that is in an interrupt with MEMORIES_CLOCK=interrupt, where only what memory holds
+ * can be used: without this the card would show its base's art once. */
+void Cards_PrepareArt(int id);
+/* A duel's cards (its two decks, the moment they are known): their art is made next
+ * (card_art_cache.h), so that the game has less to wait for when it copies the decks'
+ * thumbnails (Cards_PatchThumbnail). */
+#define CARDS_ART_AHEAD 80
+void Cards_ArtAhead(const unsigned short *ids, int count);
+/* The cards whose own art went out last, when some PNG is bigger than the console's
+ * picture (oldest first; the count), for a state to keep; and, as a state loads, the
+ * list it kept: each not seen in this run yet is made now, so that what VRAM holds of
+ * it is drawn from its PNG from the next frame (state_subsystems.c, "card-art-shown"). */
+#define CARDS_ART_SHOWN 160
+int Cards_ArtShown(unsigned short *ids, int max);
+void Cards_ArtShownLoaded(const unsigned short *ids, int count);
 /* The Password screen's card packs (pack_shop.h) draw a pack on the big
  * card: the next art record loaded for `id` takes `record`'s picture,
  * palette and plate (the bytes before the thumbnail), or, with `record`
@@ -358,7 +375,7 @@ int Cards_RowScroll(int id);
  * foil > R3" for card `shown` of `head`'s entry, the text of string
  * LIBRARY_VARIANT_TEXT_ID. Only the grid and the card view change: what a
  * save keeps of a card (owned, seen) stays by card. */
-#define LIBRARY_VARIANT_TEXT_ID 0xFFFE
+#define LIBRARY_VARIANT_TEXT_ID 0xFFFB   /* each port string has its own id: translation.c checks them */
 void Cards_LibraryBegin(void);
 int Cards_LibraryFolded(void);
 int Cards_LibraryEntryCount(void);

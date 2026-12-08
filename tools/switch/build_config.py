@@ -90,7 +90,41 @@ NOT_LENT_TO_MODS = {"SoftGpu_VramRaw", "SoftGpu_SettleObserver", "SoftGpu_SetDef
                     "ReplayFile_SnapshotModData", "ReplayFile_DropModDataSnapshots", "ReplayFile_AddModData",
                     "ReplayFile_ModDataLine", "ReplayFile_ModDataWord", "ReplayFile_ModDataStatus",
                     "ReplayFile_UnpackModData", "Mods_ReplayDataOptOut", "Mods_ReplayDataReadCount", "Mods_ReplayDataReadAt",
-                    "Mods_ReplayDataReadOverflow", "Mods_ReplayDataNoteOpen", "Mods_ReplayDataHook"}
+                    "Mods_ReplayDataReadOverflow", "Mods_ReplayDataNoteOpen", "Mods_ReplayDataHook",
+                    "Memories_StateSaveToMemory", "Memories_StateLoadFromMemory", "Memories_StateImageFree",
+                    "Memories_StateLastTimes", "Memories_NativeStateSaveToMemory",
+                    "Memories_NativeStateLoadFromMemory", "Memories_StateAtBoundary", "Memories_NativeStateAtBoundary",
+                    "StatePages_Create", "StatePages_Destroy",
+                    "StatePages_Add", "StatePages_Release", "StatePages_Assemble", "StateImage_Size",
+                    "StateImage_Pages", "StatePages_UniqueBytes", "StatePages_OverheadBytes",
+                    "StatePages_Images", "StatePages_Dropped", "StatePages_SetAllocator", "StatePages_AssembleInto",
+                    "Memories_StateNoteGap", "Memories_NativeStateLastTimes",
+                    "Memories_StateMemoryOpen", "Memories_StateMemoryFailed", "Memories_StateGapRestart",
+                    # A replay's checkpoints (replay_seek.h): the recorder's alone, LibDs_MovieStreaming, which
+                    # it asks libds.c whether a movie streams (state.h), and DeckMenu_Pending (deck_menu.h).
+                    "ReplaySeek_Configure", "ReplaySeek_Every", "ReplaySeek_Budget", "ReplaySeek_Due", "ReplaySeek_Add",
+                    "ReplaySeek_Count", "ReplaySeek_UniqueBytes", "ReplaySeek_Newest", "ReplaySeek_At",
+                    "ReplaySeek_Counts", "ReplaySeek_Report", "ReplaySeek_Free", "ReplaySeek_ThinPass", "ReplaySeek_Thin",
+                    "ReplaySeek_LeftOut", "LibDs_MovieStreaming", "DeckMenu_Pending",
+                    # The play's files as a checkpoint had them (replay_folders.h), the card's acknowledgment a seek puts
+                    # back (libmcrd.c), the restart of a seek before the first checkpoint (replay_file.h, platform.h).
+                    "ReplayFolders_Each", "ReplayFolders_Take", "ReplayFolders_Keep", "ReplayFolders_Release",
+                    "ReplayFolders_Restore", "ReplayFolders_Files", "ReplayFolders_Size", "ReplayFolders_Bytes",
+                    "LibMcrd_Announced", "LibMcrd_ProgressChanged", "ReplayFile_SetNextSeek",
+                    "Platform_RestartKeepsControl", "Recorder_SeekRestart", "Recorder_SeekRestartFrame",
+                    "ControlNet_StopListening",
+                    # The replay remote and its strip (replay_remote.h): the viewer's pad, File > Replay and the play's
+                    # clock are the port's, never a mod's.
+                    "ReplayRemote_Kind", "ReplayRemote_KindName", "ReplayRemote_ButtonName", "ReplayRemote_ParseAt",
+                    "ReplayRemote_Edges", "ReplayRemote_Goal", "ReplayRemote_FrameAt", "ReplayRemote_VBlankAt",
+                    "ReplayRemote_Clock", "ReplayRemote_Poll", "ReplayRemote_Frame", "ReplayRemote_Point",
+                    "ReplayRemote_Press", "ReplayRemote_On", "ReplayRemote_Strip", "ReplayRemote_StripSignature",
+                    "ReplayRemote_PadTaken", "ReplayRemote_Bits", "ReplayRemote_GameMask",
+                    "Recorder_SeekByRemote", "Recorder_SeekRetarget", "Recorder_SeekToggleLandPause", "Recorder_Play",
+                    "Recorder_PlayClock", "Recorder_Notify", "Control_RestartPlay", "ReplaySeek_ClockAdd",
+                    "ReplaySeek_Clock", "ReplaySeek_ClockFree", "Platform_DevicePad",
+                    # ...and its strip's layout and art (replay_strip.h, box_art.h).
+                    "ReplayStrip_Layout", "ReplayStrip_Hash", "BoxArt_Ready", "BoxArt_Part", "BoxArt_Ramp", "BoxArt_Reset"}
 MODULE_CONFIG = {"overworld": "overworld_before_coup"}
 GATED_MODULES = {"duel_effects", "credits"} | {name for name, _, _, _ in MODEL_MODULES}
 # The modules that have no retail ELF or function list in config/slus_01411.

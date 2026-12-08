@@ -561,7 +561,9 @@ forty) and `MEMORIES_DEBUG_STARCHIPS=N` (the balance, as Set StarChips puts
 it, capped at 999999 or a mod's `limits`), all once a save is live
 ([More cards](more-cards.md)),
 `MEMORIES_NO_AUDIO=1`, `MEMORIES_DUMP_AUDIO=path` (raw s16le stereo 44.1 kHz
-instead of a device),
+instead of a device), `MEMORIES_DUMP_REVERB=path` (with the reverb on, each
+frame's reverb input and output as four s16le words, and `path.txt` the mode,
+depth and enable changes by frame; see [Reverb](#reverb)),
 `MEMORIES_TEST_EXEC_GUEST=1` (guest RAM mapped executable, as without DEP,
 to check that the branch thunks carry every guest call; see "How it works";
 not in release builds),
@@ -603,6 +605,86 @@ attack), not from the mixer. Before that, two sounds keyed within one mix
 period could land on the same voice and the first never played, which
 showed as missing sound effects at 200% and above; `MEMORIES_TRACE=spu`
 logs "replaces a key-on not yet mixed" whenever it still happens.
+
+### Reverb
+
+Every one of the game's 60 songs turns the SPU's reverb on: the sequence sets
+its mode at tick 4 and its depth at tick 6 through NRPNs (`func_8004ACE4`;
+Studio C in 41 songs, Studio B in 12, Hall in 4, Space in 3; depth controller
+30-75, 23-59 %), and CC 91 or the instrument's flag routes the music voices
+(0-19) to it (`func_8004ADE8`). Sound effects and CD/XA stay dry. The port
+mixed none of it until the reverb unit (`src/pc/audio/spu_reverb.c`), which
+is psx-spx's "SPU Reverb Formula" with its 39-tap half-rate resampling FIR.
+
+- **LIBSPU** (`sdk/libspu.c`) keeps the retail library's state:
+  `SpuSetReverbModeParam` and `SpuSetReverbModeType` as `func_80075DE0` and
+  `func_80077FF0` do them. Setting a mode loads its preset and work area and
+  zeroes both depths, whatever the same call asks for (so the start-up's
+  "Studio A at full depth" is Studio A at depth 0); Echo and Delay take the
+  delay time and feedback. The presets and work-area bases are the exe's
+  `D_80093148` and `D_80093118`, copied; `pc_spu_reverb_exe` compares them
+  with the disc's exe, and `pc_spu_reverb` with psx-spx's tables: all ten
+  match, but mode 0, whose addresses are 0 in the exe and 1 in psx-spx's
+  "Reverb off". The getters answer as before.
+- **The mixer** (`audio/spu.c`) sums the voices in the reverb mask after
+  their volumes into the unit, frame by frame, and adds its output to the
+  music bus before the bus and master volumes. A mod's music mute drops the
+  send and the tail dies away. What LIBSPU sets reaches the mixer as single
+  words it takes up at its next call (the setters run in the interrupt
+  handlers; on a device the mixer is another thread), and a call of any size
+  carries the half-rate phase, the filters' histories and the buffer address
+  on, so 1-, 44-, 45- and 256-frame calls give one stream.
+- **The work area** is the unit's own, not sound RAM, and it is zeroed when a
+  mode is set. That differs from the console on purpose: the game never
+  clears its work area (`SPU_REV_MODE_CLEAR_WA`), and each song's sample
+  bank ends at or just below its mode's work area, so on hardware a song may
+  start with a moment of the last song's tail or of stale memory.
+- **Save states:** the chunks `spu-reverb` (the unit, its work area and the
+  staged words) and `libspu-reverb` (the library's mode, delay, feedback and
+  depth), apart from `spu` and `libspu`, whose layouts are unchanged. A
+  state from before them has neither; the load then resets the unit and
+  sets the mode and depth the sound driver cached for the song
+  (`D_8009B458` +0x844 and +0x845, `libspu_driver.c`), and says so on
+  stderr. That cache is not cleared at a song change, so a state saved
+  between two songs comes back with the previous song's reverb until the
+  next song sets its own. That covers the desktop builds. On the translated
+  arm64 builds (Android, macOS arm64) a state from before the reverb is
+  refused instead ("invalid ARM64 region layout"), since the reverb adds
+  native globals and the region table checks every one, as it does for any
+  build that adds some. The chunk carries the whole work area, about 98 KB a
+  state, even with the reverb off.
+- **Audio > Reverb** (`audio_reverb`, `MEMORIES_AUDIO_REVERB`) turns it off:
+  the mixer then skips the unit altogether, and the output is byte for byte
+  the port's before it (`MEMORIES_DUMP_AUDIO` of a replay matches master's).
+  Turned back on, it starts from silence.
+
+Where psx-spx leaves a choice open, `spu_reverb.h` says what is done
+(rounding, where values saturate, the all-pass stage's second read, which
+frames run a step, the master enable). A second model, written in Python
+from psx-spx's text and a statement of those choices by another agent that
+never saw this C, gives the same samples for ten seconds of every mode's impulse response and for a
+song's reverb input dumped with `MEMORIES_DUMP_REVERB`. Neither has been
+compared with a console or an emulator recording yet, so the choices
+themselves are unchecked: the two agree on the code, not on the hardware.
+
+Measured from the impulse responses at full depth (time from the loudest
+50 ms to 60 dB below it; output energy over input energy): Room 0.95 s,
+-5.0 dB; Studio A 1.15 s, -0.5 dB; Studio B 1.35 s, -2.1 dB; Studio C
+2.95 s, -1.4 dB; Hall 2.45 s, -3.4 dB; Space 5.1 s, +0.2 dB; Pipe 1.55 s,
++4.1 dB; Echo repeats for about 9 s and Delay is one echo at 0.7 s. The
+songs' depths (23-59 %) scale that by -12.7 to -4.6 dB. The integer
+rounding (floor) leaves a few modes a DC level of 1-2 LSB once the tail has
+died; it is far below hearing. Cost: Spu_Mix with 16 looping voices rose
+from 178 to 228 ns a frame on this PC's i686 build (+28 %); off, 190 ns
+(the loop is inlined twice, with the reverb and without). Galaxy A22
+(simpleperf cpu-clock, a duel with its music, 30 s, 2026-11-25):
+the mixer 3.7-3.9 % of the app on master (`Spu_Mix`; audio thread
+4.2-4.5 %); with the reverb 6.0 % (`Spu_Mix` 3.2, `SpuReverb_Frame` with
+the step inlined into it 1.8-1.9, and `envelope` 0.6 and `decode_block`
+0.4, which the loop's second copy no longer inlines; audio thread
+6.5-6.6 %), about +2.2 points; off, 4.3 % (audio thread 4.9 %, one run).
+No VBlank missed in any of the runs, and the audio callbacks found the
+stream as often empty as on master. It is on by default on Android too.
 
 ### MIPS-only effects
 
@@ -1545,7 +1627,7 @@ move, Enter activates, Esc closes (with no menu open it is Exit game, asking fir
 | Menu | Items |
 |---|---|
 | File | Save/load state, slots 1-4, screenshot, reload settings, confirm before quitting, exit |
-| Audio | Master/music/SFX sliders, mute and focus-loss mute, Gaussian (console) or cubic (sharper) voice interpolation (`audio_interpolation`) |
+| Audio | Master/music/SFX sliders, mute and focus-loss mute, Gaussian (console) or cubic (sharper) voice interpolation (`audio_interpolation`), Reverb (`audio_reverb`, see [Reverb](#reverb)) |
 | Video | Window scale and Menu size submenus, window mode, scaling/aspect/filter/VSync choices |
 | View | Fusion helper (`fusion_helper`, [notes/fusion-helper.md](fusion-helper.md)), Guardian star helper (`guardian_star_helper`, [notes/guardian-star-helper.md](guardian-star-helper.md)), Card passwords, Library: show every card, Free Duel progress (see [View > Free Duel progress](#view--free-duel-progress)); Duel rank submenu: Off, Rank, Rank and score (`rank_meter` 0/1/2, see [Duel rank](#duel-rank)); Opponent's name for COM; Japanese buttons |
 | Game | Game speed, Frame rate and Cheats submenus (see [Cheats](#cheats)), Card drops, Deck slots, card browsing, Restart game |
@@ -1717,6 +1799,52 @@ frame has 8.3 ms, and those frames were the ones that ran over (a duel at
 stays in settings.h, retired, so mods keep their setting numbers; a
 `rewind=` line left in `settings.txt` does nothing (it is kept in the file as
 an unknown line). `serialize` still writes the stack chunk last.
+
+### States in memory (replay seek, #523 part 3)
+
+A replay's seek (notes/replays.md) takes save states into memory, not files:
+`Memories_StateSaveToMemory` and `Memories_StateLoadFromMemory` (state.h)
+run the same `serialize` and `apply` as `save` and `load`, with the same
+checks, through a memory sink in `Memories_StateWrite` (state_io.c). Only at
+a state point (-2 otherwise), and a tower mod's ban is not asked: no hotkey
+reaches these. `state_pages.c` cuts each image into 4 KiB pages per chunk;
+a page equal to the one at the same place of the image before is kept once
+(refcounted), and an image is put back together into one buffer to load. An
+allocation that fails drops that image and says so; nothing crashes. The
+control channel's `savemem` and `loadmem` (notes/agent-control.md) are the
+way in for agents and tests.
+
+Measured on 2026-12-02 (i7-8700K, headless, below-normal priority; medians
+of 8 saves and 9 loads; the places reached with `yfm_control`):
+
+| | title | map | duel | 3D battle |
+|---|---|---|---|---|
+| serialize, i686 / x64 (ms) | 0.88 / 0.75 | 1.42 / 0.67 | 1.29 / 0.64 | 1.08 / 0.75 |
+| apply with its checks, i686 / x64 (ms) | 1.69 / 1.14 | 2.36 / 1.18 | 2.56 / 1.05 | 1.73 / 1.13 |
+| cut into pages, i686 / x64 (ms) | 2.57 / 0.92 | 3.58 / 0.86 | 2.87 / 0.81 | 2.65 / 0.97 |
+| pages unchanged after 5 s / 10 s | 83% / 83% | 98% / 99% | 98% / 97% | 90% / 90% |
+| new bytes after 10 s | 1.34 MB | 43 KB | 186 KB | 740 KB |
+| uncapped fps, i686 / x64 | 3057 / 3351 | 344 / 416 | 821 / 900 | 814 / 922 |
+
+- **Size:** 8,001,033 bytes raw on Windows i686 (1,985 pages) and
+  8,009,153 on x64 (1,987 pages); the title's image is 32 bytes longer.
+  The A22 (arm64) is not measured yet: that comes with the Android PR.
+- **Gaps between state points:** the longest is 5 VBlanks, in the opening
+  (VBlank 623). Measured by stepping one VBlank at a time and saving at each
+  stop (opening 900 stops, deck build screen 500, duel 900, animated 3D
+  battle 900: 5, 1, 1 and 2 VBlanks at most) and with `MEMORIES_TRACE=state`
+  over the full-duel, first-duel, build-deck-add, credits, dark-hole and
+  menus replays (5 at most). A seek runs at most that far past a checkpoint
+  before it can stop; the checkpoint interval, not the gaps, sizes it.
+- **Memory, 32-bit:** with the x64-data-mods fixture's mods in a duel the
+  game holds 147 MB private. Eight images saved one after another took
+  8.4 MB (the first 8.03 MB, then 50-58 KB each): 174 MB private after a
+  load, with 1,270 MB as the largest free block of the address space. A
+  128 MiB budget, extrapolated, puts it near 300 MB: it fits.
+- **What it means for a seek:** a checkpoint costs about 3.5-5 ms on the
+  game's thread on i686 (serialize and cut) and under 2 ms on x64; one every
+  10 s of play is under 0.1% of the time. Sharing pays: on the map and in a
+  duel a checkpoint 10 s on adds 40-190 KB, not 8 MB.
 
 ### Cheats
 
@@ -5344,6 +5472,49 @@ the duplicate is used; when both fail the slot shows as damaged. The menu
 lists the player name, starchips, cards owned (chest plus deck), wins and
 losses, and the file's modification time.
 
+A `saves` folder (or a file in it) that the app cannot write is mended
+without the player doing anything. Android is where it shows ("Could not save
+to slot 1 ... slot01.sav: Permission denied" after saves were copied into
+`Android/data/<package>/files/saves` with a file manager, MTP or a backup tool
+that left them owned by someone else). Only a refusal (`EACCES`/`EPERM`) from making the `.partial` or from
+the rename is mended, never a short write or a full disk. Windows mends
+nothing: a refusal there is a read-only file, or a program (an antivirus, a
+cloud sync) holding it, which removing the `.partial` cannot help either, so
+the write is only tried again and the player's folder stays where it is.
+A `saves` that is a link (a desktop's synced folder) is never renewed. A `.partial` that
+cannot be written is removed (it is never a save) and the write tried again.
+Otherwise `Paths_RenewFolder` copies every readable file of `saves` (on the disk, with
+its date) into `saves.renewing`, moves the old folder to `saves.unwritable`
+(`-2`, `-3` .. when taken) and puts the copy in its place: the app owns
+`files/`, so it may move a folder there whoever owns that folder, and that
+needs no right on the folder itself. The old folder is never deleted or
+changed, so every old save is still there. What cannot be copied (a file the
+app cannot read, or the whole folder when it cannot be opened, as below) stays
+only in the old folder and is named in the log. A copy the disk itself
+refuses (full, failing) stops the renewal and moves nothing, so the new folder
+never misses a save the player has. The slot is then written once
+more in the new folder; when even that fails no further folder is made in that
+run. A renewal cut short between its two moves (the app killed, the power cut)
+leaves no `saves` and a whole copy as `saves.renewing`: the next look at a
+slot puts that copy in place (`Paths_RenewFolderFinish`) instead of making an
+empty folder. The message of a refusal names the call that failed:
+`slotNN.sav.partial` when the file could not be made, `slotNN.sav` when it
+could not be replaced; a renewal that failed says why in the log
+(`could not be renewed: <reason>`). Tests: `pc_save_slots` (POSIX only,
+skipped as root: one that cannot be renewed, a `saves` folder at mode 0555 and
+one at 0000, and a read-only `.partial` elsewhere; then, as root too, a renewal
+cut short between its moves). Reproduced on an x86_64 Android 15 emulator (FUSE, the lower file system's owners
+are real): files and folders put into `files/saves` as root (what `adb push`
+as root, or a file manager that is not the app, leaves: owner 0, group
+`ext_data_rw`, folder 0770 or 0755) are not the app's. With 0770 the app cannot
+even read them ("Cannot read" on every slot, "Could not save to slot 1 ...
+slot01.sav: Permission denied" on a save, and the disc in such a `game/`
+folder is not found either); with 0755 and 0644 it reads them and cannot write.
+The files/ folder itself is made the app's own by the system when the app asks
+for it, so the renewal works. An Android phone on sdcardfs (the A22, Android
+13) shows every file in `Android/data/<package>` as the app's own, whatever
+put it there, and does not show this.
+
 Trade write-back checks both destination duelists before writing either
 slot. It updates both copies in each slot together, preserving the valid
 copy's progress outside the traded card data. Each slot replacement is
@@ -5428,7 +5599,7 @@ Native pieces (all under `src/pc/`):
 | LIBGPU | `sdk/libgpu.c` | Environments, `DrawOTag` through `Memories_GpuCollect`, image transfers. `DrawOTag` snapshots the list and it is rasterized at `DrawSync` or before the next VRAM access, where the hardware would have finished it. Drawing inside `DrawOTag` put ~8 ms between `VSync` and `Input_UpdatePads`; whenever a second VBlank got in there the pad code published each press twice (two cursor steps, two sounds). `DrawSync` also runs what the cooperative clock owes, so a frame's overrun is counted before `Graphics_SyncFrame` reads the game's VBlank counter (see "VSync(0)" under the clock) |
 | LIBGS | `sdk/libgs.c` | Ported from the resident assembly against the library's guest globals (`GsDRAWENV` `0x800FE048`, `GsDISPENV` `0x800FE0A8`, ...): graph init, display-buffer swap, OT clear/sort, `GsSortSprite`/`FastSprite`/`FlipSprite`/`Poly`/`BoxFill` |
 | LIBDS/LIBCD | `sdk/libds.c` | ISO9660 lookup and sector delivery from the disc image on the VBlank tick (8 sectors per tick; faster than hardware). Resolved LBAs equal `disc_layout.json`. XA "play" only advances the head |
-| SPU | `audio/spu.c`, `sdk/libspu.c`, `platform/audio_alsa.c` | 24 ADPCM voices, hardware ADSR, pitch, volumes, Gaussian interpolation, CD/XA input, mixed on an ALSA thread at 44.1 kHz. The menu's output volume is a separate gain the mixer walks to its target over about 36 ms, because stepping it mid-waveform is an audible click and dragging the slider made a burst of them. No reverb, noise, sweeps or pitch modulation. Key on/off cross threads as atomic bit sets (a key-off after a still-pending key-on is applied after it); no locks where a signal handler runs. `SpuSetVoiceAttr` follows the decompiled library (`tmp/port-research/psyz/decomp/src/libspu/sr_sv.c`): pitch, then sample note, then note, so a note overrides a pitch in the same call, with the library's integer note-to-pitch; ADSR modes are written only with their rates. The sound-effect voice sends mask `0xFFFF` with pitch `0x1000` and note `0x2400` against sample note `0x3C00`; applying the pitch last played every effect two octaves high. `pc_spu_mix` (`tests/pc/spu_mix_test.c`; `test_native.py` on macOS) holds the mixer to two SHA-256 digests over ten minutes of a seeded register schedule: each call's output, envelopes and key status, and every 16th call's `spu` chunk; the second pass restarts from a state, then saves, scrambles, loads and saves again mid-stream and requires the same bytes. The digests are the same on GCC and Clang, x86-64, i386 and arm64; spu.c is built with `-fwrapv` there as in the game, whose master-volume product wraps when two dozen loud voices overflow it |
+| SPU | `audio/spu.c`, `sdk/libspu.c`, `platform/audio_alsa.c` | 24 ADPCM voices, hardware ADSR, pitch, volumes, Gaussian interpolation, CD/XA input, mixed on an ALSA thread at 44.1 kHz. The menu's output volume is a separate gain the mixer walks to its target over about 36 ms, because stepping it mid-waveform is an audible click and dragging the slider made a burst of them. The reverb is psx-spx's (see [Reverb](#reverb)); no noise, sweeps or pitch modulation. Key on/off cross threads as atomic bit sets (a key-off after a still-pending key-on is applied after it); no locks where a signal handler runs. `SpuSetVoiceAttr` follows the decompiled library (`tmp/port-research/psyz/decomp/src/libspu/sr_sv.c`): pitch, then sample note, then note, so a note overrides a pitch in the same call, with the library's integer note-to-pitch; ADSR modes are written only with their rates. The sound-effect voice sends mask `0xFFFF` with pitch `0x1000` and note `0x2400` against sample note `0x3C00`; applying the pitch last played every effect two octaves high. `pc_spu_mix` (`tests/pc/spu_mix_test.c`; `test_native.py` on macOS) holds the mixer to two SHA-256 digests over ten minutes of a seeded register schedule: each call's output, envelopes and key status, and every 16th call's `spu` chunk; the second pass restarts from a state, then saves, scrambles, loads and saves again mid-stream and requires the same bytes. The digests are the same on GCC and Clang, x86-64, i386 and arm64; spu.c is built with `-fwrapv` there as in the game, whose master-volume product wraps when two dozen loud voices overflow it |
 | Modules | `guest/modules.c`, `MODULES` in `tools/pc/build_game32.py` | Modules built for the shared `0x80168000` bank are all linked in. Clashing symbols become `<module>__<name>`, their variables move to `ovl_<module>_data/bss` and are restored from a startup copy when the module's first sector lands on the bank (`CdGetSector` reports loader writes), and guest-address calls are resolved against the identifier word at the start of the loaded image. Data the module's C leaves undefined is pinned to the guest addresses the loader fills. Linked so far: `password` (`0x15`, also name entry) |
 | Interrupts | `sdk/libetc.c`, `platform/x11.c` | A 1 kHz `SIGALRM` drives VBlank (59.94 Hz), root counter 2 (the sequencer: `SetRCnt` without the system-clock flag selects sysclk/8, so `0xE000` is 73.8 Hz), disc delivery and MDEC completion. Critical sections defer them |
 | XA/STR/MDEC | `sdk/libds.c`, `sdk/libpress.c` | XA ADPCM sectors decode into the SPU's CD input; streaming reads run at the drive's real rate (75/150 sectors per second). `St*` assembles STR frames in host slots; `DecDCTvlc2` emits genuine MDEC run-level words (bitstream v2), and the software MDEC fills each `DecDCTout` strip and then runs the game's callback. Floating-point IDCT; 15- and 24-bit output; 24-bit display mode is presented |
@@ -7099,6 +7270,21 @@ or 0xC0000000 starts the game all the same.
   (0x9FF00000) go that way, as on macOS; before, on Android they were raw
   fixed mappings that the runtime did not know, so a held range broke the
   translations and the interpreter stack. Linux's own flag value is kept.
+  Such a mapping is in a state (`MEMORIES_REGION_MAPPING`), and a load in a
+  process that had not mapped it makes it there; the code mod that held it
+  (3D Monsters' model arenas, 0x90000000 up) has no variables in the state
+  and maps it again after its reset. The load offers each mapping it made
+  that way (`GuestRuntime_OfferMapping`), and the first fixed request of
+  the same address and length, readable and writable, takes it
+  (`GuestRuntime_ClaimMapping`) with the state's bytes in it, as a load in
+  the process that made it leaves them, so a play from here sees what its
+  recording saw.
+  The offer goes with the mapping's region (an unmap, or a later load
+  that frees it), and a second request or another length is refused, so
+  a clash still fails with `EEXIST`. Before, the
+  mod got `EEXIST` and drew no monster ("no arena at 0x90000000"), and a
+  play from here recorded with a 3D monster on the field was out of step
+  on Android (issue #567).
 - **Unlowered units** (`build_arm64.py` `UNLOWERED`: `audio/spu.c`), in
   both arm64 translated builds, Android and macOS. The guest pass lowers
   every access of a port unit through `GuestRuntime_ResolveData`, which a

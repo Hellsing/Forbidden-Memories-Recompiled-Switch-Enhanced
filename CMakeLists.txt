@@ -77,6 +77,7 @@ if(BUILD_TESTING)
         src/pc/platform/loading.c src/pc/mods/mods.c src/pc/mods/manager.c
         src/pc/mods/overlap.c src/pc/mods/events.c src/pc/mods/hooks.c
         src/pc/mods/mod_libc.c src/pc/mods/object_loader.c src/pc/mods/json.c
+        src/pc/mods/mod_budget.c
         src/pc/guest/branch_thunks.c src/pc/mod_packets.c src/pc/mods/model_rows.c
         src/pc/guest/sha256.c src/pc/platform/paths.c src/pc/platform/settings.c)
     find_package(Threads REQUIRED)
@@ -99,4 +100,67 @@ if(BUILD_TESTING)
     # The guardian star helper's marks (stars.h, notes/guardian-star-helper.md).
     memories_host_test(stars_marks
         tests/host/stars_marks_test.c src/pc/cards/stars_marks.c)
+
+    # Shared-runtime tests imported with the 2026-12-08 upstream sync.
+    # Desktop-only tests (box art, the card-art cache, Android's replay list,
+    # the replay remote) stay out: the Switch has no such surface.
+    memories_host_test(state_pages
+        tests/host/state_pages_test.c src/pc/guest/state_pages.c)
+    memories_host_test(mod_budget
+        tests/host/mod_budget_test.c src/pc/mods/mod_budget.c)
+    memories_host_test(json_oom tests/host/json_oom_test.c)
+
+    add_executable(memories_host_mods_refused_test
+        tests/host/mods_refused_test.c ${MOD_TEST_SOURCES})
+    target_include_directories(memories_host_mods_refused_test PRIVATE src tests/host)
+    target_compile_definitions(memories_host_mods_refused_test PRIVATE MEMORIES_PC)
+    target_link_libraries(memories_host_mods_refused_test PRIVATE m Threads::Threads PNG::PNG)
+    if(NOT MSVC)
+        target_compile_options(memories_host_mods_refused_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    foreach(refusal budget replay-budget restart replay unwritable)
+        add_test(NAME host_mods_refused_${refusal}
+            COMMAND memories_host_mods_refused_test ${refusal})
+    endforeach()
+
+    # A replay's checkpoints: the budget, the thinning and the way out of a
+    # store that runs out of memory.
+    memories_host_test(replay_seek
+        tests/host/replay_seek_test.c src/pc/debug/replay_seek.c
+        src/pc/debug/replay_folders.c src/pc/guest/state_pages.c)
+    target_link_libraries(memories_host_replay_seek_test PRIVATE Threads::Threads)
+
+    # Issues #567 and #573: a mod's globals, and the blocks only a static holds,
+    # across a state from another process.
+    memories_host_test(state_mod_globals
+        tests/host/state_mod_globals_test.c
+        src/pc/guest/translated_state_memory.c src/pc/guest/translated_state_symbols.c
+        src/pc/guest/translated_runtime.c src/pc/guest/state_io.c src/pc/memory.c)
+    target_compile_definitions(memories_host_state_mod_globals_test PRIVATE _DEFAULT_SOURCE)
+    target_link_libraries(memories_host_state_mod_globals_test PRIVATE Threads::Threads)
+
+    memories_host_test(state_host_heap
+        tests/host/state_host_heap_test.c
+        src/pc/guest/translated_state_memory.c src/pc/guest/translated_state_symbols.c
+        src/pc/guest/translated_runtime.c src/pc/guest/state_io.c src/pc/memory.c)
+    target_compile_definitions(memories_host_state_host_heap_test PRIVATE _DEFAULT_SOURCE)
+    target_link_libraries(memories_host_state_host_heap_test PRIVATE Threads::Threads)
+
+    memories_host_test(translated_forbid
+        tests/host/translated_forbid_test.c
+        src/pc/guest/translated_runtime.c src/pc/guest/translated_alloc.c src/pc/memory.c)
+    target_compile_definitions(memories_host_translated_forbid_test
+        PRIVATE _DEFAULT_SOURCE MEMORIES_TEST_HOOKS)
+    target_link_libraries(memories_host_translated_forbid_test PRIVATE Threads::Threads)
+
+    # The SPU's reverb against psx-spx's presets and golden responses; -fwrapv
+    # as the game builds, and the psyq header is Shift-JIS.
+    memories_host_test(spu_reverb
+        tests/host/spu_reverb_test.c src/pc/audio/spu.c src/pc/audio/spu_reverb.c
+        src/pc/sdk/libspu.c src/pc/guest/sha256.c)
+    target_compile_definitions(memories_host_spu_reverb_test PRIVATE _POSIX_C_SOURCE=200809L)
+    if(NOT MSVC)
+        target_compile_options(memories_host_spu_reverb_test PRIVATE -O2 -fwrapv -Wno-invalid-utf8)
+    endif()
+    target_link_libraries(memories_host_spu_reverb_test PRIVATE Threads::Threads)
 endif()

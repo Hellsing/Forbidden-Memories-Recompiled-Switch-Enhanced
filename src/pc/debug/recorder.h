@@ -80,6 +80,16 @@
  * the language and the picture's included, the host's not), so the game starts as it was recorded. A file made
  * by a newer format, or on the real-time clock, is refused with a notice. Once; Recorder_Init calls it too. */
 void Recorder_Prepare(void);
+/* Mods_SetRestart's restart (main.c), after Recorder_Prepare: a mod refused for memory as it is applied
+ * restarts the game once without it. Not a start that took a replay to play (the marker or MEMORIES_PLAY): the
+ * restart would lose it, so -1 and the mod goes off in place. A start that took a recording from boot
+ * (replays/next-record.txt) puts the marker back first, so the restarted game records from its first frame with
+ * the mod left out at the scan. Does not return when the game restarts. */
+int Recorder_RestartForMods(void);
+/* main.c, once the cards are built, when Mods_RefusedInPlace says a mod went off in place: its cards may be in
+ * the list while the recording's mods would not name it, so a recording from boot this start took is not made
+ * (it could not be played back), with a notice. Nothing of it is on the disk yet. */
+void Recorder_ModsRefusedInPlace(void);
 /* ResetCallback: read MEMORIES_PLAY's file, open MEMORIES_RECORD's. */
 void Recorder_Init(void);
 /* run_vblank, before anything reads the pads: the bits from every source
@@ -112,6 +122,64 @@ void Recorder_DeckSlots(void);
 /* Where a replay in play stands against its recording: 0 none, 1 playing, 2 parted (from `*frame`). hud.c's red
  * mark, and the control channel's `info`. */
 int Recorder_ReplayState(unsigned *frame);
+/* The control channel's `seek F` (notes/replays.md, "Jumping in a replay"), from Control_Point: a player's replay in
+ * play jumps to frame F of its own numbering (the H lines'). -1 refused, with why; 0 it is there already (the point
+ * just passed is at F, or past the end it is clamped to); 1 it runs to the target, and Recorder_SeekLanded says when
+ * it is there; 2 F is before the first checkpoint of a play from boot: the play restarts for it (the caller says so,
+ * then calls Recorder_SeekRestart with Recorder_SeekRestartFrame). Does not return when a checkpoint loads: the game
+ * resumes in the checkpoint's VSync caller, with the recorder's statics and the play's files (D4) set before the load,
+ * and lands at a later point. In the game a restart started, the same F is the jump the restart began: 1 while it runs,
+ * 0 once it has landed. -3: not now (this VSync is not a state point, or the play has not begun): the same seek can be
+ * asked at a later point. Main thread. */
+int Recorder_Seek(unsigned frame, char *why, size_t why_size);
+/* The replay remote (replay_remote.h) asks the next Recorder_Seek: the seek is marked the remote's (a press during it may
+ * move its target: Recorder_SeekRetarget). */
+void Recorder_SeekByRemote(void);
+/* A running seek that runs on with no load (forward into ground not played yet, the remote's): its target moves to `frame`
+ * when that is past the frame the play is at (clamped to the end). 1 moved, 0 not (no such seek, or `frame` is not past
+ * here). */
+int Recorder_SeekRetarget(unsigned frame);
+/* Start pressed during a running seek: the rate it lands at flips between paused and the viewer's speed (the live clock is
+ * the run's). 1 when a seek runs, else 0. */
+int Recorder_SeekToggleLandPause(void);
+/* What the remote needs of the play (one read, at a point or from the window). */
+typedef struct {
+    int player;          /* a player's replay was played in this game (MEMORIES_PLAY of a .yfmreplay, next.txt) */
+    int playing;         /* it is playing now (not at its end, not stopped) */
+    int ended;           /* at its end, the game the viewer's (kept for a seek back) */
+    int stopped;         /* a host action, a start state that did not load or a failed restart stopped it: no jump */
+    int begun;           /* its first point has passed (a play from here: its start state is in) */
+    int recorded;        /* the play is also recorded (MEMORIES_RECORD): no jump */
+    int from_state;      /* it began at a start state (no restart: the start state is the first checkpoint) */
+    int jumps_off;       /* no checkpoints (MEMORIES_REPLAY_CHECKPOINT_EVERY=0, or none could be saved three times) */
+    int from_marker;     /* this game took replays/next.txt (a restart: MEMORIES_REPLAY_REMOTE_AT is not pressed again) */
+    unsigned index, frame;          /* the last point's VBlank and frame, in the play's numbering */
+    int has_end;
+    unsigned end_index, end_frame;  /* the file's end */
+    int seek_active, seek_remote, seek_runs_on;  /* a seek runs; the remote asked it; with no load, from here forward */
+    unsigned seek_target;           /* its target frame */
+    int seek_floor;                 /* a play from here whose start state could not be kept: the earliest frame a jump reaches */
+    unsigned floor_frame;
+} RecorderPlay;
+void Recorder_Play(RecorderPlay *play);
+/* The play's clock (replay_seek.h, ReplaySeek_Clock): its recording's H lines read once, the first time it is asked, as
+ * VBlank and frame pairs. NULL and 0 when it has none, or they are out of order (the remote then takes a frame a VBlank). */
+const uint32_t (*Recorder_PlayClock(unsigned *count))[2];
+/* A seek that ran (Recorder_Seek gave 1, or loaded): 1 once it has landed, with where in the replay's numbering (the
+ * H lines' frame and VBlank) and how many of the play's files its load could not put back (D4: they were left as they
+ * were, and the log names the first); -1 when a host action ended the play while it ran, with where it stopped and why;
+ * 0 while it runs. Each landing is said once. */
+int Recorder_SeekLanded(unsigned *frame, unsigned *vblank, unsigned *files_failed, char *why, size_t why_size);
+/* Recorder_Seek gave 2: the frame it is for. */
+unsigned Recorder_SeekRestartFrame(void);
+/* The play restarts from boot (D6): replays/next.txt names its file, with `seek <frame>` when `frame` >= 0 (none is "to
+ * the start"), and the game restarts as File > Play replay... has it (Platform_RestartGame); a nonzero `control_port`
+ * keeps the control channel for the new game on that port (Platform_RestartKeepsControl), which a client asking the jump
+ * follows. Does not return when the game restarts; -1 with why (the marker taken back) when it cannot, and the next
+ * Recorder_Seek to the same frame is refused with that reason (a client that followed the restart finds this game). */
+int Recorder_SeekRestart(long long frame, unsigned control_port, char *why, size_t why_size);
+/* A seek runs to its target: the control channel reads nothing meanwhile, as during a step. */
+int Recorder_SeekRunning(void);
 /* A control client's poke or jump, done at the point Recorder_Point just
  * passed (control.c): kept as a C line. */
 void Recorder_Command(const char *line);
@@ -155,6 +223,9 @@ int Recorder_BootRequest(const char *path, char *why, size_t why_size);
 int Recorder_BootRestart(char *why, size_t why_size);
 /* A player's replay is playing (or has ended, the game paused). */
 int Recorder_PlayingReplay(void);
+/* The game's pads are a recording's (a play of any kind, up to its end or a stop) or are recorded: what the port
+ * does with them must not depend on anything the file does not hold (a notice shown, title_menu.c). */
+int Recorder_PadsInReplay(void);
 /* Something a replay cannot hold is about to happen (`what`, a phrase that
  * starts a sentence: "Load state"): a player's recording stops before it,
  * a player's replay stops playing; both with a notice. Main thread. */
@@ -167,7 +238,12 @@ void Recorder_BeforeRestart(void);
  * before the game restarts into it, in `text`: 1, else 0 and `text` empty. Reads replay.json only (an older
  * file, or one that cannot be read, has nothing to say). Main thread. */
 int Recorder_PlayWarning(const char *file, char *text, size_t size);
+/* A notice for the player in the recorder's queue (the menu shows it, and the log has it as a line). */
+void Recorder_Notify(const char *title, const char *text);
 /* The notice the recorder has for the player, once: 1 with it, else 0. */
 int Recorder_TakeNotice(char *title, size_t title_size, char *text, size_t text_size);
+/* Whether one is waiting (a pack that ended is told first), for a window that repaints its menu only when asked:
+ * the notice is taken where the menu is drawn, so the window asks for that (sdl.c). The game's thread only. */
+int Recorder_NoticeWaiting(void);
 
 #endif

@@ -35,6 +35,7 @@
 #include "menu.h"
 #include "platform.h"
 #include "pc/guest/state.h"
+#include "pc/debug/recorder.h"
 #include "pc/mods/mods.h"
 #include "pc/tower/tower.h"
 #include "types.h"
@@ -336,11 +337,19 @@ static int choose(int menu, int item)
     return 1;
 }
 
+/* A notice has the pad, unless a replay records or plays the game's pads: the file does not hold whether a notice was
+ * up, so a play with one ("Replay recovered" at the start, on a phone) or without one would not take the title's presses
+ * as the recording did. The game's own pads are held from it while a notice shows anyway (ControlsRuntime_Hold). */
+static int notice_has_pad(void)
+{
+    return Menu_NoticeShown() && !Recorder_PadsInReplay();
+}
+
 /* Waiting for the player: no slide, fade, dialog or notice. */
 static int waiting(void)
 {
     return run.open && !prompt_up() && !D_80184599 && !D_80184598 && !D_8018459A && !D_8018459B && !D_8018459C &&
-           !D_8018459D && run.leaving < 0 && !Menu_NoticeShown() && entry(base_of(menu_of(gMain_bMenuID)));
+           !D_8018459D && run.leaving < 0 && !notice_has_pad() && entry(base_of(menu_of(gMain_bMenuID)));
 }
 
 unsigned TitleMenu_Before(void)
@@ -350,7 +359,7 @@ unsigned TitleMenu_Before(void)
     int menu = menu_of(gMain_bMenuID), shown = config()->shown[menu], had = notice;
     /* A notice has the pad, and the frame it closes on too: the press that
      * closed it is not a choice. */
-    notice = Menu_NoticeShown();
+    notice = notice_has_pad();
     if ((notice || had) && run.open && !prompt_up()) return 0xFFFF;
     if (!waiting() || !shown) return 0;
     if (repeat & PAD_DIRECTION_VERTICAL_MASK) {

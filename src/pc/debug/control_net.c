@@ -275,3 +275,10 @@ void ControlNet_Drop(void)
     close_socket(client);
     client = NO_SOCKET;
 }
+
+void ControlNet_StopListening(void)
+{
+    if (listener == NO_SOCKET) return;
+    close_socket(listener);
+    listener = NO_SOCKET;
+}

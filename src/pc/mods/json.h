@@ -5,8 +5,9 @@
  * manifest can write a disc offset as "0x5D800" and have it read either way.
  * Nothing here allocates while the game runs: a manifest is parsed once, and a
  * list too big to hold is read from the file an element at a time (below).
- * Numbers follow JSON's grammar in base 10 and must be whole and fit a long;
- * arrays and objects nest at most 64 deep. */
+ * Numbers must be whole and fit a long: base 10 (a leading zero is still
+ * decimal) or hexadecimal after 0x. Comments of both of C's kinds and a trailing
+ * comma are allowed; arrays and objects nest at most 64 deep. */
 #include <stddef.h>
 
 typedef enum {
@@ -35,13 +36,17 @@ typedef struct JsonDeferred {
  * brackets and strings; a mistake inside comes out when it is read. */
 JsonDocument *Json_ParseFileDeferring(const char *path, const char *const *keys, int count, JsonDeferred *deferred,
                                       char *error, size_t error_size);
-/* A list left out as a document of its own, whole. */
-JsonDocument *Json_ParseDeferred(const char *path, const JsonDeferred *deferred, char *error, size_t error_size);
+/* A list left out as a document of its own, whole. *no_memory, if asked, says that
+ * memory is why there is none. */
+JsonDocument *Json_ParseDeferred(const char *path, const JsonDeferred *deferred, char *error, size_t error_size,
+                                 int *no_memory);
 /* Each element of that list in turn, parsed alone and gone when `each` returns;
  * `each` returns 0 to stop. An element that does not parse, or is over a megabyte,
  * is left out and the rest are read, and so is a comma too many or too few. The
  * number of elements seen, or -1 when there was such a mistake or the file could not
- * be read in full (`error` has the first). */
+ * be read in full (`error` has the first), or JSON_NO_MEMORY when memory ran out: the
+ * elements after that were not read. */
+#define JSON_NO_MEMORY (-2L)
 long Json_EachElement(const char *path, const JsonDeferred *deferred, int (*each)(const JsonValue *, long, void *),
                       void *context, char *error, size_t error_size);
 void Json_Free(JsonDocument *document);

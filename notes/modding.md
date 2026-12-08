@@ -79,6 +79,9 @@ are compared.
 | `MEMORIES_MOD_<ID>=0/1` | settle one mod for this run; the id uppercased, everything that is not a letter or a digit an underscore (`MEMORIES_MOD_3D_MONSTERS=1`) |
 | `MEMORIES_MOD_<ID>_<KEY>=n` | one of a code mod's settings for this run, over what the settings file says (`MEMORIES_MOD_3D_MONSTERS_SCALE=5000`) |
 | `MEMORIES_TRACE=mods` | log what the mod system finds, loads and overrides |
+| `MEMORIES_MOD_BUDGET_MB` | the memory mods may take in all, in place of what the game works out; only a whole number above 0 counts ([Mods too big for the machine](mods-window.md#mods-too-big-for-the-machine)) |
+| `MEMORIES_FUSION_ROWS_MAX` | fusion rules past this many fail as if memory ran out, to test the refusal; only a whole number above 0 counts |
+| `MEMORIES_ART_CACHE_MB` | how much the folder of mod cards' art (`cache/card-art` in the user directory) may hold, 512 by default; a whole number up to 1048576, 0 keeps nothing ([A card's art](mods-window.md#a-cards-art)) |
 
 ## The manifest
 
@@ -144,10 +147,17 @@ that are not `true` or `false` are warned about too. A warning never stops
 the mod loading; the manifest keeps its warnings for the whole session,
 however often the mod is applied.
 
-Numbers are JSON's, in base 10, and must be whole (`1e3` is fine, `1.5` is
-an error, and so is `010`); arrays and objects nest at most 64 deep. A
-number written as a string (`"at": "0x5D800"`) may be hexadecimal with its
-`0x`, and is otherwise decimal.
+Numbers must be whole (`1e3` is fine, `1.5` is an error); arrays and
+objects nest at most 64 deep. A number may be hexadecimal with its `0x`
+(`0x270F` is 9999), and leading zeros are decimal (`010` is 10, never
+octal); the same goes for a number written as a string (`"at": "0x5D800"`).
+A hand-written `mod.json` may also have comments, `// to the end of the
+line` or `/* across lines */`, wherever a space may go, and a comma before
+a closing `]` or `}`. None of that is plain JSON: the game and the FM
+Editor read it (the editor's Save writes the file back as plain JSON,
+without the comments), but other JSON tools may not. Before the release
+after v0.3.0 the game refused a `mod.json` with comments, `0x` numbers or
+leading zeros, and left the mod out.
 
 Two folders in one mods directory with the same `id` do not replace each
 other: the first by name is kept and says which one was left out. Across
@@ -1318,6 +1328,8 @@ audio: xa 0x8020 starts
 Songs known so far: `0x000` is the title screen and both its menus, `0x010`
 name entry after NEW GAME (`NameEntry_Init`).
 A sound effect the game starts every frame is logged every 60th time.
+A save state's load starts the loaded game's song again from its top, on
+every platform, and logs it as a start.
 
 * **music** is the sound driver's song number, `SD_BGMPlay(0x2D0)` is song
   `0x2D0` (the number is a song package times 16 plus a track in it). A
@@ -2840,7 +2852,12 @@ int MemoriesModInit(const MemoriesModHost *from, MemoriesMod *mod)
 The legacy hooks are `frame` (after the game has queued its own drawing, which is
 where an extra pass can draw over the finished picture), `applied` (the
 player applied or removed the mod), `reset` (a save state was loaded, so
-anything cached from the old game is stale) and `shutdown`.
+anything cached from the old game is stale; a jump in a replay is a state load
+too, so it gets `reset`, its `register_state` buffer back and the `LOAD/AFTER`
+event, [replays.md](replays.md#jumping-in-a-replay); and before that load the
+mod's own `open_data` folder of the play is put back as it was at the checkpoint:
+a file it wrote since is written back or removed, so a mod that reads its file
+again after `reset` reads what it read then) and `shutdown`.
 
 The host table is what a mod is given: `log`/`log_enabled`, `open_asset` (a
 file the mod ships), `open_data` (the mod's own file in the user directory,

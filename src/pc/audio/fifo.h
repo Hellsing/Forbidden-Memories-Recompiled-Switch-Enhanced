@@ -37,6 +37,7 @@
 #define AUDIO_FIFO_FADE 64u      /* 1.5 ms of fade out where the queue runs dry, and in where it plays again */
 #define AUDIO_FIFO_TARGET 3072u  /* 70 ms: the fill the pacer keeps (AudioFifo_PacePeriod) */
 #define AUDIO_FIFO_BAND 512u     /* 12 ms either side of it where the pacer leaves the period alone */
+#define AUDIO_FIFO_BAND_MOST 1024u /* 23 ms: the widest the band grows with the device's pull (AudioFifo_PacePeriod) */
 
 typedef struct {
     int16_t frames[AUDIO_FIFO_FRAMES * 2];
@@ -48,8 +49,11 @@ typedef struct {
     int16_t join[2];         /* consumer only: the frame a skip's crossfade starts from */
     uint32_t join_left;      /* consumer only: frames of that crossfade still to do */
     uint32_t dropped;        /* producer only: frames that found the ring full */
+    uint32_t drop_to;        /* atomic, written by the producer: the frames before this count are not to be heard (AudioFifo_Drop) */
+    uint32_t drop_seen;      /* consumer only: the drop_to it has read past; another value is a new drop */
     uint32_t underruns;      /* written by the consumer only; read through AudioFifo_Underruns */
     uint32_t skipped;        /* written by the consumer only; read through AudioFifo_Skipped */
+    uint32_t burst;          /* written by the consumer only: its latest pull that played (AudioFifo_Burst) */
 } AudioFifo;
 
 /* Only while no consumer is inside AudioFifo_Pop (AudioFifoGate_Switch waits
@@ -68,6 +72,18 @@ static inline uint32_t AudioFifo_Underruns(const AudioFifo *fifo)
 static inline uint32_t AudioFifo_Skipped(const AudioFifo *fifo)
 {
     return __atomic_load_n(&fifo->skipped, __ATOMIC_RELAXED);
+}
+
+/* The device's latest pull that played (AudioFifo_Pop's count, a pull that
+ * found frames in the queue): its period, 256 frames on most desktops, 1024
+ * for AAudio on a phone and for SDL's ALSA backend on Linux (sdl.c's sample
+ * frames hint), whose band therefore widens to 1024 too. The latest, not the largest: one big pull
+ * (a device that fills its own buffer after a pause or a stall) is gone at
+ * the next. The pacer's band is at least that wide, up to
+ * AUDIO_FIFO_BAND_MOST (AudioFifo_PacePeriod). 0 after a reset. */
+static inline uint32_t AudioFifo_Burst(const AudioFifo *fifo)
+{
+    return __atomic_load_n(&fifo->burst, __ATOMIC_RELAXED);
 }
 
 /* Frames queued, for either side (the producer's pacer, the HUD). */
@@ -95,6 +111,14 @@ static inline void AudioFifo_Push(AudioFifo *fifo, const int16_t *frames, size_t
     __atomic_store_n(&fifo->head, head + (uint32_t)count, __ATOMIC_RELEASE);
 }
 
+/* Producer: what is queued now is not to be heard (a replay's seek jumps: the frames from before it). The consumer
+ * skips them at its next pop, crossfaded from what it last played as a skip is, and primes again on the frames
+ * pushed after. Not AudioFifo_Reset, which a consumer inside AudioFifo_Pop would race. */
+static inline void AudioFifo_Drop(AudioFifo *fifo)
+{
+    __atomic_store_n(&fifo->drop_to, fifo->head, __ATOMIC_RELEASE);
+}
+
 /* Consumer: the first frames of `out` crossfaded from the frame `from` over
  * the `*left` frames still owed (AUDIO_FIFO_FADE at the start), so a sound
  * that jumps (the device's own mixer to the FIFO's and back, or the FIFO
@@ -116,8 +140,25 @@ static inline void AudioFifo_Join(const int16_t from[2], uint32_t *left, int16_t
 static inline size_t AudioFifo_Pop(AudioFifo *fifo, int16_t *out, size_t count)
 {
     uint32_t head = __atomic_load_n(&fifo->head, __ATOMIC_ACQUIRE), tail = fifo->tail;
-    uint32_t queued = head - tail;
+    uint32_t queued = head - tail, drop = __atomic_load_n(&fifo->drop_to, __ATOMIC_ACQUIRE);
     size_t i, take;
+    /* Only a drop not read past yet: a drop_to left behind would read as ahead again once the counts have run 2^31
+     * frames past it (13 hours of sound), so the signed test is for a new one only. */
+    if (drop != fifo->drop_seen) {
+        if ((int32_t)(drop - tail) > 0) {
+            /* Dropped (AudioFifo_Drop): read past, as a skip is, and primed again from what comes after. A drop read
+             * ahead of the head read above is taken up to it, and the rest at the next pop. */
+            uint32_t skip = drop - tail < queued ? drop - tail : queued;
+            __atomic_store_n(&fifo->skipped, fifo->skipped + skip, __ATOMIC_RELAXED);
+            tail += skip;
+            queued -= skip;
+            fifo->join[0] = fifo->heard[0];
+            fifo->join[1] = fifo->heard[1];
+            fifo->join_left = fifo->level ? AUDIO_FIFO_FADE : 0;
+            fifo->primed = 0;
+        }
+        if ((int32_t)(drop - tail) <= 0) fifo->drop_seen = drop;
+    }
     if (queued > AUDIO_FIFO_MOST) {
         uint32_t skip = queued - AUDIO_FIFO_PRIME;
         __atomic_store_n(&fifo->skipped, fifo->skipped + skip, __ATOMIC_RELAXED);
@@ -131,6 +172,9 @@ static inline size_t AudioFifo_Pop(AudioFifo *fifo, int16_t *out, size_t count)
     }
     if (!fifo->primed && queued >= AUDIO_FIFO_PRIME) fifo->primed = 1;
     take = fifo->primed ? (queued < count ? queued : count) : 0;
+    /* A pull that played: not the silence asked for before the queue primed (a device that comes back from a pause may
+     * ask for more at once to fill its own buffer). */
+    if (take) __atomic_store_n(&fifo->burst, (uint32_t)count, __ATOMIC_RELAXED);
     for (i = 0; i < take; i++) {
         uint32_t at = (tail + (uint32_t)i) & (AUDIO_FIFO_FRAMES - 1u);
         out[i * 2] = fifo->frames[at * 2];
@@ -188,13 +232,23 @@ static inline void AudioFifo_Fade(AudioFifo *fifo, int16_t *out, size_t take, si
  * back near AUDIO_FIFO_TARGET; above the target a late VBlank does not
  * catch up, since what a stall left behind is already queued. Past
  * AUDIO_FIFO_MOST no device is draining (its pop would have skipped): the
- * plain grid, as without the FIFO. It only changes when the host sleeps. */
-static inline uint64_t AudioFifo_PacePeriod(uint32_t queued, uint64_t period, int *catch_up)
+ * plain grid, as without the FIFO. It only changes when the host sleeps.
+ *
+ * The band is AUDIO_FIFO_BAND, or the device's `burst` (AudioFifo_Burst)
+ * where that is wider: a device that pulls 1024 frames at once (AAudio) moves
+ * the fill sampled at each VBlank by up to that much, which a narrower band
+ * would read as the fill leaving it, the period nudged one way and back. At
+ * most AUDIO_FIFO_BAND_MOST, so both nudges stay within reach (below
+ * AUDIO_FIFO_TARGET, and above it under AUDIO_FIFO_MOST) whatever a device
+ * pulls: one that pulls more swings past the band and is nudged both ways. */
+static inline uint64_t AudioFifo_PacePeriod(uint32_t queued, uint32_t burst, uint64_t period, int *catch_up)
 {
+    const uint32_t wide = burst < AUDIO_FIFO_BAND_MOST ? burst : AUDIO_FIFO_BAND_MOST;
+    const uint32_t band = wide > AUDIO_FIFO_BAND ? wide : AUDIO_FIFO_BAND;
     *catch_up = queued <= AUDIO_FIFO_TARGET || queued > AUDIO_FIFO_MOST;
     if (queued > AUDIO_FIFO_MOST) return period;
-    if (queued > AUDIO_FIFO_TARGET + AUDIO_FIFO_BAND) return period + period / 128u;
-    if (queued + AUDIO_FIFO_BAND < AUDIO_FIFO_TARGET) return period - period / 128u;
+    if (queued > AUDIO_FIFO_TARGET + band) return period + period / 128u;
+    if (queued + band < AUDIO_FIFO_TARGET) return period - period / 128u;
     return period;
 }
 
@@ -203,17 +257,18 @@ static inline uint64_t AudioFifo_PacePeriod(uint32_t queued, uint64_t period, in
  * `*next` (the real time of the coming VBlank) at `now`, a VBlank `period`
  * us long. A stall (more than 100 ms late) starts the grid again at `now`;
  * with `by_fifo` the period is AudioFifo_PacePeriod's for the `queued`
- * frames, and a VBlank already late, with the sound queued, does not come
- * back to back. Returns the real time to wait until before the VBlank, and
- * moves `*next` on by the period. Reads and writes no FIFO: when the host
- * sleeps, never what the game sees. */
-static inline uint64_t AudioFifo_PaceGrid(uint64_t *next, uint64_t now, uint64_t period, int by_fifo, uint32_t queued)
+ * frames and the device's `burst`, and a VBlank already late, with the sound
+ * queued, does not come back to back. Returns the real time to wait until
+ * before the VBlank, and moves `*next` on by the period. Reads and writes no
+ * FIFO: when the host sleeps, never what the game sees. */
+static inline uint64_t AudioFifo_PaceGrid(uint64_t *next, uint64_t now, uint64_t period, int by_fifo, uint32_t queued,
+                                          uint32_t burst)
 {
     uint64_t wake;
     if (!*next || now > *next + 100000u) *next = now;
     if (by_fifo) {
         int catch_up;
-        period = AudioFifo_PacePeriod(queued, period, &catch_up);
+        period = AudioFifo_PacePeriod(queued, burst, period, &catch_up);
         if (!catch_up && *next < now) *next = now;
     }
     wake = *next;

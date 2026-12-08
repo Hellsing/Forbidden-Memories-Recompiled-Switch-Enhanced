@@ -13,6 +13,7 @@
 #include "pc/platform/mods_window.h"
 #include "pc/debug/recorder.h"
 #include "pc/mods/mods.h"
+#include "pc/cards/card_art_cache.h"
 #include "pc/mods/exports.h"
 #include "pc/platform/game_files.h"
 #include "pc/platform/update_check.h"
@@ -59,17 +60,48 @@ static void restart_environment(void)
     free(copy);
 }
 
+/* The next restart keeps the control channel, on this port (Platform_RestartKeepsControl): a replay's jump before its
+ * first checkpoint, whose client follows the restart (notes/agent-control.md, `seek`). The port is the one bound, so a
+ * MEMORIES_CONTROL=0 (any free port) listens again where the client is. Taken by the restart that comes, or given up when
+ * it fails. */
+static unsigned restart_control_port;
+void Platform_RestartKeepsControl(unsigned port) { restart_control_port = port; }
+
+#ifndef __ANDROID__
+/* The kept port, given up at the start of the restart that takes it: one that fails early leaves no later restart a port. */
+static unsigned take_control_port(void)
+{
+    const unsigned port = restart_control_port;
+    restart_control_port = 0;
+    return port;
+}
+
+/* MEMORIES_CONTROL for the new game: the kept port, or none (no client follows a restart; MEMORIES_RESTART_ENV may name
+ * one). */
+static void restart_control(unsigned port)
+{
+    char text[16];
+    if (port) {
+        snprintf(text, sizeof(text), "%u", port);
+        setenv("MEMORIES_CONTROL", text, 1);
+    } else {
+        unsetenv("MEMORIES_CONTROL");
+    }
+}
+#endif
+
 #ifdef _WIN32
 #include "pc/platform/win32.h"
 #include <fcntl.h>
 
 int Platform_RestartGame(void)
 {
+    const unsigned port = take_control_port();
     Recorder_BeforeRestart(); /* TerminateProcess skips atexit: the recording's E line and its file */
     ModsWindow_StopJobs(); /* TerminateProcess skips atexit: no cut-off export is left behind */
-    unsetenv("MEMORIES_CONTROL"); /* no client follows a restart (MEMORIES_RESTART_ENV may name one) */
+    restart_control(port);
     restart_environment();
-    return Win32_Restart();
+    return Win32_Restart(port);
 }
 #else
 #include <signal.h>
@@ -89,6 +121,13 @@ static char **launch_argv;
 int Platform_RestartGame(void)
 {
     Result result;
+    /* The kept port lives in this process, and a Switch restart cannot carry
+     * it: a client that asked a replay to seek would wait for a channel the
+     * next process does not open. Fail the restart instead. */
+    if (take_control_port()) {
+        fprintf(stderr, "memories-pc: restart: the control channel cannot follow a Switch restart\n");
+        return -1;
+    }
     if (!launch_argv || !launch_argv[0] || !*launch_argv[0]) {
         fprintf(stderr, "memories-pc: restart: the loader gave no path to this .nro\n");
         return -1;
@@ -112,6 +151,7 @@ int Platform_RestartGame(void)
 #if !defined(_WIN32) && !defined(__ANDROID__) && !defined(__SWITCH__) /* android.c: an app cannot re-execute itself */
 int Platform_RestartGame(void)
 {
+    const unsigned control_port = take_control_port();
  #ifdef __APPLE__
     uint32_t capacity = 1024;
     char *path = malloc(capacity);
@@ -133,7 +173,7 @@ int Platform_RestartGame(void)
     sigemptyset(&ignored.sa_mask);
     sigaction(SIGALRM, &ignored, &old_action);
     setitimer(ITIMER_REAL, &stopped, &previous);
-    unsetenv("MEMORIES_CONTROL"); /* no client follows a restart (MEMORIES_RESTART_ENV may name one) */
+    restart_control(control_port);
     restart_environment();
     /* A restart must boot the game, not auto-load an old launch state. */
     unsetenv("MEMORIES_LOAD_STATE");
@@ -244,6 +284,21 @@ int main(int argc, char **argv)
 }
 static int memories_main(int argc, char **argv)
 #else
+extern const char Memories_Version[];
+
+/* `memories-pc --version`: the version, and nothing started. Without this the
+ * argument was taken for a disc image's path and the game said it could not
+ * open it. */
+static int print_version(void)
+{
+#ifdef _WIN32
+    if (Memories_ParentConsole()) return 0;
+#endif
+    printf("YFM Re-Decomp %s\n", Memories_Version[0] ? Memories_Version : "development build");
+    fflush(stdout);
+    return 0;
+}
+
 int main(int argc, char **argv)
 #endif
 {
@@ -267,6 +322,7 @@ int main(int argc, char **argv)
     const char *exe = NULL;
 #else
     const char *exe = argc > 1 ? argv[1] : NULL;
+    if (exe && !strcmp(exe, "--version")) return print_version();
 #endif
     launch_argv = argv;
     if (getenv("MEMORIES_MOD_EXPORTS")) {
@@ -315,6 +371,10 @@ int main(int argc, char **argv)
     /* Platform_Open begins the loading screen once its window is open, before
      * it reads the mods (loading.h). */
     Loading_SetQuit(quit_while_loading);
+    /* A mod refused for memory as it is applied restarts the game once without it (mods.h), but not a start
+     * that took a replay to play: the restart would lose it, so the mod goes off in place. A recording from boot
+     * is asked for again by the restart (recorder.h). */
+    Mods_SetRestart(Recorder_RestartForMods, Memories_StateBuildId());
     if (Platform_Open("Yu-Gi-Oh! Forbidden Memories") != 0) {
         return 1;
     }
@@ -324,6 +384,15 @@ int main(int argc, char **argv)
     Loading_Step("Text and fonts", 0, 0);
     Text_Build();   /* the mods' translations and fonts, which the cards' names may use */
     Cards_Build();
+    /* A mod that went off in place left what it added (its cards): a recording from boot of this start
+     * could not be played back, so it is not made. */
+    if (Mods_RefusedInPlace()) Recorder_ModsRefusedInPlace();
+    Mods_Applied();
+    {
+        char folder[1024];
+        if (Paths_User(folder, sizeof(folder), "cache/card-art")) folder[0] = 0;
+        ArtCache_Start(folder, Memories_StateBuildId(), Platform_InInterrupt);
+    }
     Loading_Step("Sorting cards", 0, 0);
     Text_SortCards();
     Loading_Step("Starting the game", 0, 0);

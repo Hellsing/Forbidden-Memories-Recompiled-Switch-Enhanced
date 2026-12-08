@@ -40,6 +40,13 @@ typedef struct GuestRuntimeRegion {
     uint64_t identity;
 } GuestRuntimeRegion;
 void GuestRuntime_RegisterGlobal(void *host, size_t length, uint64_t identity, unsigned flags);
+/* 1 while a code mod registers its globals (ObjectLoader_Load, around
+ * MemoriesModRegisterGlobals), 0 after. Its variables then take tokens from
+ * the base of the arena, first fit, where the heap comes only after a wrap:
+ * the same mods loaded in the same order get the same tokens in every
+ * process, whatever the guest heap held when they loaded, as a save state
+ * needs (it holds them by token; issue #567). On the thread that loads. */
+void GuestRuntime_ModGlobals(int loading);
 /* Bytes of the token arena (where registered host data gets its guest
  * address) not taken yet: a code mod is refused rather than registered
  * past it, which aborts. Fragmentation may leave less in one piece. */
@@ -52,6 +59,11 @@ unsigned GuestRuntime_RegionCount(void);
 const GuestRuntimeRegion *GuestRuntime_Region(unsigned index);
 int GuestRuntime_RegisterAllocationAt(void *host, size_t length, uint32_t guest);
 int GuestRuntime_RegisterMapping(void *host, size_t length, uint32_t guest);
+/* A mapping a state load made where this process had none (translated_state_memory.c) is offered to the first
+ * fixed-address map of the same guest address and length (translated_mman.c), which takes it with the state's bytes,
+ * as a load in the process that made it leaves them: the host pointer, or NULL. The offer goes with the mapping's region (GuestRuntime_UnregisterData). Issue #567 (a code mod's arena). */
+void GuestRuntime_OfferMapping(uint32_t guest, size_t length);
+void *GuestRuntime_ClaimMapping(uint32_t guest, size_t length);
 int GuestRuntime_ReserveRegions(size_t count);
 int GuestRuntime_UnregisterData(void *host);
 /* realloc for a registered heap block: the new block is registered, the old one

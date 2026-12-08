@@ -78,6 +78,7 @@ typedef enum {
     SET_LIBRARY_FOLD_VARIANTS,  /* the Library shows a card and its variants as one entry */
     SET_BUILD_DECK_FOLD_VARIANTS,  /* the Build Deck's chest does too */
     SET_GUARDIAN_STAR_HELPER,   /* View > Guardian star helper: + / - marks in the summon box */
+    SET_AUDIO_REVERB,           /* the SPU's reverb (src/pc/audio/spu_reverb.h) */
     SET_COUNT
 } SettingId;
 

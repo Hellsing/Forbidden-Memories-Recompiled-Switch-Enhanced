@@ -32,7 +32,10 @@ When a recording starts:
   earlier or later changed the game. At 100 % the queue's fill paces the
   game (`pace()`, which calls `AudioFifo_PaceGrid`, the one function the
   pacer test runs too): each VBlank's period is nudged
-  by at most 1/128 toward about 70 ms queued (3072 frames, ±512), and a
+  by at most 1/128 toward about 70 ms queued (3072 frames, ±512, or ± the
+  device's own pull where that is more, up to 1024: `AudioFifo_Burst`, the
+  latest pull that played, 1024 for AAudio on a phone, whose pulls swing
+  the fill a VBlank sees by that much), and a
   frame late after a stall does not catch up while the queue is above
   that, so the latency neither creeps up after stalls nor drifts with a
   device whose clock is a little off. Only when the host sleeps changes:
@@ -54,7 +57,8 @@ When a recording starts:
   it is the consumer's alone (the gate's ordering is unchanged), so the game
   sees the same. The
   HUD's audio line then shows the queue's own numbers: the
-  fill in ms, its underruns and the frames skipped.
+  fill in ms, its underruns and the frames skipped (and `MEMORIES_TRACE=frames`
+  logs them with the frame times, every 120 frames, for a run nobody watches).
 - A **start state** is taken and loaded at once (a short hitch), so the
   recording begins exactly as its playback will, with only what a state
   holds.
@@ -72,8 +76,8 @@ starts from the game as it is (a start state), this one restarts the game and
 records from its first frame, so the file holds **no start state**: nothing of
 the game's RAM, which is the disc's code and data, only what the player
 pressed and their own progress. Choose it when the replay is to be shared.
-It is menu-only (no key, so the Controls list does not grow) and not on
-Android, like the other replay items. It asks first, as Game > Restart game
+It is menu-only (no key, so the Controls list does not grow), on Android too
+(the control channel's `record_boot` works there as well). It asks first, as Game > Restart game
 and File > Stop replay do ("Restart the game and record a replay from its
 first frame? Unsaved progress is lost."; Cancel is the default): a restart
 drops what is not saved; File > Play replay... asks the same once its file is
@@ -110,8 +114,9 @@ closed) has consumed a Play or Record request that, taken at `Recorder_Init`, wo
 have waited out its 120 s for the next start. That is accepted: the player asks
 again, and a request that cannot be honoured is not left to fire at a later,
 unrelated launch. `Recorder_Prepare` runs on Android too (`main()` is the same
-code there): it finds no marker, since nothing on the phone makes one (the
-replay items are off), and reads `MEMORIES_PLAY` only if the environment sets it.
+code there): its markers come from the control channel's `record_boot` (the
+replay items are not in the phone's menus yet), and it reads `MEMORIES_PLAY`
+when `environment.txt` sets it.
 When the restart itself fails,
 the request is taken back (`ReplayFile_DropNextRecord`, `ReplayFile_DropNext`)
 and the player is told: the menu with a notice, the control channel by
@@ -212,6 +217,28 @@ calls `notify`.
   every frame) or packing (its `.partial` grows) right now, and the time is
   long enough that a game that is paused for ten minutes is not taken for
   dead; what is left is 8 MB until the start after the hour.
+- **A recording the game was closed in** (Android). The phone may kill the
+  app while it is in the background, and a recording goes on there (the
+  clock stops, nothing is lost) until that happens. At the next start,
+  before the sweep above, `ReplayFile_Salvage` ends each `<file>.parts`
+  whose `recording.txt` has no `E` line: what follows its last whole `H`
+  line is cut (a line the kill tore, the inputs of a frame that never came),
+  an `E` at that line's VBlank and frame is written, and it is packed into
+  `<file>` on the pack thread. When the pack ends the notice says "Replay
+  recovered: the game was closed while it recorded; the replay was saved up
+  to there, as <file's name>." One that has its `E` line (stopped, and killed while it was
+  packed) is packed as it is, and told as "Replay saved". A salvage whose
+  pack fails (a full disk) is told at that start and marked (a
+  `salvage-failed` file in the folder): the folder is the sweep's after. One
+  whose pack is cut off (the game closed again) is tried again. One with no
+  readable recording, neither an `H` nor an `E` line, or (from here) no
+  `start.state` is left to the sweep, as is one with its `E` line whose
+  `<file>` is there already; one with no `E` line beside a `<file>` is a
+  newer recording to that name: once it is ended the older file is removed,
+  and its pack takes the name. Only on Android, where the app runs one game process at a time
+  (`SDLActivity` is `singleInstance`; Restart and OpenWith run no game): on
+  a desktop a recording with no `E` line may be another game's under way,
+  so the hour's rule alone applies there.
 - **Test knobs**: `MEMORIES_REPLAY_PACK_HOLD_MS` makes every pack's thread
   sleep that long before it reads anything, and `MEMORIES_REPLAY_PACK_WAIT_MS`
   sets the bound of the waits (default 30 s); `player_replay_test.py` uses
@@ -241,7 +268,9 @@ settings and 300 mods is whole.
 it, once asked ("Restart the game and play the replay? Unsaved progress is
 lost."; Cancel is the default), as the other restarts are; in a tower's duel
 it is refused with the tower's notice, as they are. The window and the sound
-are on; the player's pads and keys do not reach the game (the replay's do).
+are on; the player's pads and keys do not reach the game (the replay's do):
+they are the replay's remote instead (jump back and forward, pause, the
+timeline; "Jumping in a replay", "The remote" below, and File > Replay).
 Pause (P), Frame step (`.`) and Turbo (Tab) work. At its end the game pauses
 and says so; **File > Stop replay** goes back to the title (the game
 restarts). Agents and tests play one with `MEMORIES_PLAY=file.yfmreplay`,
@@ -312,6 +341,47 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
   included, and refuses any difference. (`Settings_VisitNamed`, which the signature reads, shows the replay's
   values and not the hidden ones; the files that keep the viewer's own settings, the modpacks' aside file and the
   profiles, read `Settings_VisitStoredNamed`, which never shows the replay's.)
+- **A mod the device has no memory for** ([mods-window.md](mods-window.md#mods-too-big-for-the-machine)): one the
+  replay names that is too big at the scan, or that memory runs out for as it is applied, is off for the play, and
+  the differences say so (`mod X 1: recorded, here it is refused: ...`). A refusal during a play never restarts the
+  game, which would come up without the play (the marker is taken), and writes nothing to `refused-mods.txt`, so
+  the player's own starts are as they were. One during a start that records from boot restarts with
+  `replays/next-record.txt` written again (`Recorder_RestartForMods`), so the recording starts with the mod left
+  out at the scan; when it goes off in place instead, its cards stay in the list, and no recording is made, with
+  a notice (`Recorder_ModsRefusedInPlace`, main.c). For the rest of that session no recording starts at all
+  (F8, Game > Record replay, `MEMORIES_RECORD`), since its mod list would leave out cards the game holds;
+  a restart (or Game > Record replay from boot...) clears it.
+- **A code mod turned on or off in place** (Android, macOS: the translated game). A code mod's variables
+  take their guest tokens in the order this process loaded the mods' code (`GuestRuntime_ModGlobals`,
+  [macos-arm64.md](macos-arm64.md#native-allocation-boundary)); code is never unloaded. A play loads the
+  replay's mods in their load order, equal ones in the order `F mod-set:` lists them, which is the order they
+  went in place. A recording from here (F8, Game > Record replay, the control's `record`) is refused with "A
+  code mod was turned on or off without a restart (<id>): a recording from here could not be played back.
+  Restart the game first." when the code loaded is not that (`Mods_CodeAsAtStart`): a mod turned on in place
+  whose load order puts it ahead of one already loaded, one turned off after its code loaded, or one turned
+  off and on again after other code loaded (it went in place again, last). Its start state would be refused by the play's new process (issue #567). A mod turned on in place
+  with the same load order as the others, or a later one, records as usual. A code mod still on whose object
+  loaded and which then failed to start (broken) is refused with its own sentence, since a restart does the
+  same: "The code mod <id> failed to start: a recording from here could not be played back. Turn it off (or
+  remove it) in the Mods window and restart the game to record from here." Recording from boot restarts, so
+  it is never refused. A code mod's fixed-address memory (3D Monsters' model arenas) is in the start state, and
+  in the play's new process the mod takes the copy the load made when it maps it again; before, it was refused
+  that memory and drew no monster, so a play from here recorded with a 3D monster on the field was out of step
+  on Android ([pc-build.md](pc-build.md), "Fixed requests").
+- **Mod cards' art** (`card_art_cache.c`): a record is the same bytes whether the cache is cold, warm or off, so
+  it changes nothing a play sees. The pictures drawn from a card's PNG above the console's size are known from a
+  card's first sight in the run; a start state carries the last 160 cards shown (`card-art-shown`) and its load
+  makes them again, so a play from here draws them as its recording did, every frame. The pack finds the made
+  pictures in VRAM again (`rediscover`) at the end of the first frame after the load, in the recording and in the
+  play alike, and reads the PNGs that asks for in the same Service (`TexturePack_Service`): the recording's run
+  had read them already, and a play in a fresh process read them one Service later, so the frame after that
+  Service (the second after the load: the first is drawn before any Service, from the console's bytes in every
+  run) drew the hand from the console's bytes, held in the other display buffer through the next, and the play
+  said it was out of step at frame 1 (before December 2026, master too). Other palettes over the same words, which
+  only the scaled picture samples, still arrive one Service later in a fresh process; the frame hashes do not see
+  them. Without the chunk, a duel's hand of
+  such cards differed in 372 of 373 frames of the same play. A start state saved before that chunk existed has
+  none: such a card stays at the console's size until the game reads it again.
 - **Which mods are look-only** (`Mods_LookOnly`, mods.c): no code, no disc data, no roster folder
   (`duelists/`, `decks/`, `drops/`, `portraits/` beside the manifest), and no top-level manifest key but metadata
   (`id`, `name`, `version`, `author`, `description`, `min_api`, `restart`, `enabled`, `legacy_setting`,
@@ -319,10 +389,16 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
   divergence. **A texture pack and named images (`textures`, `assets`) count, and so does the HD pack**, which the
   design had as look-only: they were tested and are not. Played with and without the pack, the repo's
   x64-gate-textures duel replay has 3114 of 4580 frame hashes apart (the hashes cover the framebuffer, which
-  alone would not matter) and, besides, guest RAM apart: 15 bytes at 0x801E006C at 3 of 94 checkpoints
-  (VBlanks 5059 to 5179), where the game reads a picture back with `StoreImage` (the duel's card readback; the model
-  textures' tint and the ritual effect do too), while the same replay played twice differs only in 6 bytes at the
-  first checkpoint (`player_replay_test.py`, `textures_reach_guest_ram`). The repo has no `assets` fixture of its
+  alone would not matter). Guest RAM was found apart too, 15 bytes at 0x801E006C at 3 of 94 checkpoints (VBlanks
+  5059 to 5179), and read as the game's `StoreImage` read-backs. It is attributed instead to 0x801E005C.., the sound
+  driver's copy of a request's words its builder never writes, which held what host code had left on the game
+  stack (`SD_COMMAND_CLEAR`, `src/game/sound.h`: the same leak made two Linux plays of one replay differ under
+  ASLR). With those words cleared, guest RAM is the same with the pack, without it and with it again at all 94
+  checkpoints (a state every 60 VBlanks), while 3114 frame hashes move (`player_replay_test.py`,
+  `textures_do_not_reach_guest_ram`; on Linux the state at VBlank 5120 was the same before the clear too), so a
+  pack counts by its frames alone (the software GPU draws its colours into VRAM; a `StoreImage` of a drawn area
+  would carry them into guest RAM, and this replay has none); whether
+  it should then be look-only is open. The repo has no `assets` fixture of its
   own; they go through the same load code (`TexturePack_LoadAssets`), so they count. A replay made with a pack
   is told to a friend who lacks it (`kind` `data` in `F mod-set`; `replay.py` skips only `look`). **For the
   out-of-step check (the next part):** its frame hashes cover the framebuffer and a pack moves them for the
@@ -343,7 +419,9 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
   installed, not working, waiting for a restart, another version, or on and not in the recording; and the build),
   and the play goes on. The start state that does not load names the first of them in its notice.
   `MEMORIES_REPLAY_STRICT=1` (scripts' gate) turns any difference into a refusal with exit status 3 (a crash
-  report's `_exit(3)` is the same number; the line `replay: refused:` on stderr tells which).
+  report's `_exit(3)` is the same number; the line `replay: refused:` on stderr tells which). The refusal marks
+  itself as the game's own choice (`MonitorShared` `exiting` and `error_shown`), so the crash monitor writes no
+  report for it and does not call it `abort()` on Windows.
 - **`MEMORIES_MODS_DIR` and a locked modpack still decide which folders are read.** The overlay decides which of
   those mods are on: a mod of the replay that is not in the folder read is "not installed here" like any
   other, and a locked pack's other mods are off for the play. The modpack's own bookkeeping (the player's
@@ -690,8 +768,500 @@ state the state's own check relocates it or refuses it by name). A mod's own sto
 name colors, from its ini) plays from the recorder's copy, unless the data was left out (`big`, the
 mod's `replay_data: false`, `changed`), which the play says and the notice gives as a reason if it parts.
 
-Not on Android yet: there are no menu items, and the phone's mixer stays
-on its own thread.
+## Android
+
+Replays record and play on Android as on the desktop, with the stepped
+mixer (the AAudio stream pulls through `Platform_ThreadMix` and the queue,
+1024 frames at a time, which widens the pacer's band to that).
+
+- **Menu rows**, as on the desktop: Game > Record replay (Stop recording while one records) and Record replay from
+  boot... (the same question), File > Play replay... and Stop replay. The Simple touch style's STATES button opens the
+  File menu and MENU the Game menu, so a touch-only player reaches them with no new button. F8 (Record replay) works
+  from a keyboard, or a controller button bound to it in Controls. The control channel's `record`, `record_boot` and
+  `MEMORIES_PLAY` (from `environment.txt`) work. The recorder's notices ("Replay saved", "Replay out of step", "Replay
+  recovered", a refusal such as "Recording not started" after a mod went off in place) are shown: the menu takes them
+  where it is drawn, and a notice waiting makes the window repaint it (`Recorder_NoticeWaiting`), which on a phone
+  nobody touches nothing else did. A notice that is up does not take the title's pad from a replay that records or
+  plays (`Recorder_PadsInReplay`, title_menu.c): the file does not hold whether one was up, and a play from boot with
+  "Replay recovered" up parted at the title (frame 803 on the A22). That held on the desktop too.
+- **The app's folder is out of reach** of the system's picker and of every file manager since Android 11, so the game
+  lists, sends on and takes in replays itself (`src/pc/debug/replay_list.c`, Android only, and its test
+  `pc_replay_list`):
+  - **File > My replays** lists the eight newest `.yfmreplay` of `replays/` and `replays/received/`, each row the
+    file's date and "from boot" or "from here" (whether the zip holds a `start.state`), "received" beside a copy taken
+    in. Never a file a pack is writing or about to replace (a `.parts` folder or a `.partial` beside it, or a pack of
+    it under way) nor a copy not finished (written as `<name>.yfmreplay.partial`). The list is made as the File menu
+    opens. A row asks: **Play**, **Share**, **Save to Downloads** (Android 10 and later), **Cancel**.
+  - **"Replay saved"** names the file (the path did not fit a phone's notice) and has the same **Share** and **Save
+    to Downloads**, then OK.
+  - **Share** is the crash report's (android_report.c, generalized to a path, a type and a subject): `ACTION_SEND` of
+    `content://org.yfmredecomp.game.reports/replays/<name>` (or `.../replays/received/<name>`), `application/zip`,
+    read permission granted to the app the player picks. `ReportProvider` serves the file where it is (no copy): its
+    second root is the external files folder's `replays/`, names ending in `.yfmreplay` only, with the report's name
+    checks (no slash, no `..`, no leading dot); any other path is refused.
+  - **Save to Downloads** copies the file into Downloads through MediaStore, 256 KB at a time, as
+    `application/octet-stream` so that Downloads keeps the `.yfmreplay` name (under `application/zip` MediaStore would
+    add `.zip`); below Android 10 the button is not offered, since the app asks for no storage permission.
+  - **File > Play replay...** opens the system's document picker (`ACTION_OPEN_DOCUMENT`, any type, as for a mod's
+    zip). The document is copied into `replays/received/<its name>.yfmreplay` (a new name when taken; the name cut to
+    plain letters) on a thread of its own, with the mod import's copy (`fetch_document` in android.c, which
+    `Platform_FetchModZip` uses too) and a notice with its progress and Stop: the right to read a picked document does
+    not outlast the app, and a cloud drive may hand over a stream that cannot seek. A document over **64 MB**, or one
+    that is not a zip, is refused during the copy.
+  - Then one funnel for every way in (the picker, My replays' Play, Open with, the Mods import's hand-over),
+    **before** the restart: a file `ReplayFile_Peek` cannot read is "not a replay of this game", and a from-here
+    file whose start cannot load here is refused (`ReplayList_StartRefusal`, which unpacks its `start.state` and reads
+    its chunks): another system's state ("This replay starts from a moment saved on Windows (32-bit), and plays only
+    there. Replays recorded from boot play on every system."), and a translated state whose last region's identity is
+    not this build's `MEMORIES_STATE_REGIONS_FORMAT` (#563 raised it to 3 and #573 to 4, so a from-here file recorded before
+    either no longer loads on Android or macOS): "This replay was recorded by an older version of the game: it starts from a
+    moment saved during play, and such a start does not load in this version. Replays recorded from boot are not
+    affected." A refused copy taken in is removed. Then the desktop's question (the missing mods' sentence included),
+    and the restart through `replays/next.txt`.
+  - **`replays/received/` keeps its newest eight** at each start (`ReplayList_SweepReceived`, after the salvage),
+    never the file this start plays nor the one `next.txt` named, and drops a copy cut short (`.partial`).
+  - **Open with**: a document whose name ends in `.yfmreplay` (OpenWith.java asks the provider for
+    `OpenableColumns.DISPLAY_NAME`) writes `open-replay.txt`, which the game takes as it takes `open-with.txt` (renamed,
+    read, only a `content://` URI): copied into `received/`, then the funnel above. The manifest is unchanged: its zip
+    types let a `.yfmreplay` arrive only while it keeps a zip type, as the game's own Share gives it
+    (`application/zip`). A file saved to Downloads (`application/octet-stream`, so MediaStore keeps the name) or
+    retyped by the app that carried it is not offered the game by Open with: File > Play replay... still takes it. A replay whose
+    provider gives no name reaches the Mods import, which hands a .zip holding `replay.json` and `recording.txt` at
+    its top over to the replay path (`ImportJob_Replay`, `ModsWindow_SetReplayHandOver`) instead of refusing it as one
+    with no mod (notes/mods-window.md, "Open with").
+- **Jumps.** No checkpoint is taken by default, the remote and the strip are
+  off, and the control channel's `seek` answers `err Jumping in a replay is
+  not on Android yet.` even when `MEMORIES_REPLAY_CHECKPOINT_EVERY` turns the
+  checkpoints on (which it may, to measure them).
+- **A restart** (a recording from boot, a language, Apply & restart) ends a
+  recording first and waits for its pack (`Recorder_BeforeRestart`), as on
+  the desktop. The new process reads `environment.txt` again, so a control
+  client listens on the same port after it, and an `adb forward` stays: a
+  client follows it by connecting again
+  (`Game.follow_restart(reconnect_only=True)` in `tools/pc/yfm_control.py`).
+- **The background.** Home stops the game's clock; a recording goes on when
+  the app comes back. A kill meanwhile is recovered at the next start
+  (above).
+- **Memory.** On arm64 a block a `src/pc` unit allocates is in every save
+  state and is rolled back by a load (notes/macos-arm64.md), so the
+  recorder's script and header, the pack thread's buffers and the zip
+  writer's (`recorder.c`, `replay_file.c`, `import.c`) are allocated on the
+  host heap (`HOST_HEAP_UNITS`, tools/pc/build_arm64.py): a play from here
+  loads a start state from another session, whose tokens could meet them.
+  So are the blocks of the session that only statics point at (#573): the
+  window's menu layer and picture (`sdl.c`), the menus' and overlays'
+  glyphs (`menu.c`, `overlay_text.c`), the settings with the replay's hold
+  on them (`settings.c`) and the crash report's text (`android_report.c`);
+  each mod's started settings are in a static pool (`mods.c`). Before, the
+  play's hold on the settings
+  came first on the guest heap, every later token moved, and the start
+  state's load freed 117 live blocks (4.9 MB): the menu layer went on being
+  drawn into and read by GL (a crash in `libGLES_mali.so` in 6 of 20 plays
+  on the A22), and the replay's own mod settings were read from freed
+  memory (a play whose viewer had other values parted from the recording).
+  Now such a play's load frees nothing (no `heap:` line): on the A22, 21 of
+  21 plays from here at the title as recorded with no crash, and the
+  hand-camera replay recorded at turn_speed 100 plays as recorded for a
+  viewer at 20. A from-here replay recorded mid-duel with 3d-monsters on
+  still went out of step then, for two other reasons, both fixed since: the
+  mod was refused its arena (the code mods row above), and the translated
+  arm64 backend's load did not reset the mods nor send `LOAD/AFTER`, as
+  the fixed backend's does (state.c), so the recording, which loads its
+  own start state, went on with the mod's models and animation while the
+  play began them again (frame 0). On the A22 such a replay, a monster
+  in 3D on the field, now plays as recorded 3 times out of 3 (1487
+  frames), and the empty field (1501) and the title (577) twice each.
+
+## Jumping in a replay
+
+Part 3 of #523 lets a player jump to another moment of a replay they are playing. The way is **checkpoints**: while a player's
+replay plays, the game keeps its own whole state in memory every few seconds of game time, and a jump loads the nearest one
+before the target and runs on to it. The checkpoints, the jump on the control channel (`seek F`), the play's files a jump puts
+back (progress and mod-data), the restart for a jump before the first checkpoint of a play from boot, the jump's verification
+and the player's remote (S3: the pad, File > Replay; below, "The remote") are in.
+
+**What is taken, and when** (`src/pc/debug/replay_seek.c`, called from `Recorder_Point`):
+
+- A checkpoint is `Memories_StateSaveToMemory` (state.h): the state a save would write, into memory, with no file, no "state saved"
+  line and no ask of a tower mod, since nothing the viewer does can reach it (no hotkey loads one). It is cut into 4 KiB pages per
+  chunk and a page equal to the one of the checkpoint before is kept once (state_pages.h): after ten seconds 97 to 99 % of the pages
+  of a map or a duel are unchanged.
+- Only while a **player's** replay plays (`player_play && playing`): not while recording, not in a plain `recording.txt` play (agents'
+  `MEMORIES_PLAY` of a recording.txt), not after the play ended or was stopped by a host action. It is the last thing a point does,
+  after the hash check, the `A` and `P` lines and the end test, so a state that resumes in its VSync's caller never runs a
+  point's lines twice.
+- Every `MEMORIES_REPLAY_CHECKPOINT_EVERY` VBlanks: by default **600** (10 s of game time) on the Windows game (i686 and x64)
+  and the Linux game, where the seek's gate runs; **0, off**, on macOS arm64 (untested: a load under the arm64 heap rule has never
+  run there) and Android (until jumps come there; a jump is refused there whatever the number). 0 turns them off anywhere, and with them the seek. The first is taken at the
+  first point that can take one. A point that cannot (below) does not count: the next one is due again.
+- A play **from here** has its start state (`start.state`, unpacked in `.playing/`) as its first checkpoint, read into the store
+  at the play's first point (counted in the budget, never thinned, its pages shared with the next one's) with what the
+  recorder is before that point: the next is due `every` VBlanks after it.
+- After a seek that went back, none is taken until the play has passed the newest kept one by an interval: the list stays in
+  the order of its VBlanks (the thinning and the seek's choice count on it), and the ground in between has its checkpoints
+  already (a play that resumes from one reaches the same states again).
+- **Not** taken:
+  - while the STR movie streams (`LibDs_MovieStreaming`, libds's `st_active`): a state saved during the opening movie did not resume
+    pixel for pixel (agent-control.md);
+  - while the deck slot list is up (`DeckMenu_HoldsPads`): a host screen whose state is only partly in a state; nor while an `A`
+    line has asked for it and it has not opened yet (`DeckMenu_Pending`): a state does not keep the request, so the list of a
+    play put back there would never open;
+  - after the save has failed three times in a row (a build with no state, such as macOS arm64 without the translated
+    backend, or memory that does not come back): each one is left out with a line, then one more line, and no more are
+    tried that play;
+  - when this VSync was called from native code (`Memories_StateSaveToMemory` is -2);
+  - in a play from boot, until the game's mode byte (`D_8009B26C`) is not 0, which it is not until the logos and the movie are over
+    (about frame 600). A play from a start state has no logos to wait out.
+- A play that has **parted** from its recording keeps taking them: a checkpoint is this play's state, matching the file or not.
+
+**What a checkpoint holds** besides the pages of the state. What a seek will put back, captured then, so that nothing is read from
+a later moment:
+
+- the point: its VBlank (counted from the play's start), its frame (the recording's own numbering) and the presented-frame count of
+  the process (a state does not carry it), and the mode byte;
+- the I lines' cursor (`script_at`) and the bits the last VBlank was given (`played`, `played_fixed`);
+- the A and P lines' cursor (`action_at`) and the settings the replay lays over the viewer's (`Settings_Overridden` ones, with their
+  value: about fifteen);
+- the out-of-step check: the second read cursor on recording.txt (its `ftell`, the lines read), the next `H` line it expects, the last
+  line it passed and whether they were in order, the lines it told about, the count of frames checked and skipped, and whether it was
+  on and whether the play had parted, and where;
+- the tests' knobs: which `MEMORIES_REPLAY_SET_AT`, `HOLD_AT` and `SAVE_AT` entries had fired;
+- the safe point the recorder last passed.
+
+- the play's own files: a listing of its progress and mod-data folders (below, "The play's files");
+- what libmcrd keeps of the memory cards outside a state: which card's "new card" the game has acknowledged.
+
+**The budget.** `MEMORIES_REPLAY_CHECKPOINT_MB` counts the unique bytes of the pages (`StatePages_UniqueBytes`), not the images, and
+the bytes of the play's files the listings keep, each file once (`ReplayFolders_Bytes`): 128 MiB
+where a pointer is 32 bits (the same address space holds the picture's buffers), 256 MiB on a 64-bit desktop, 64 MiB on Android.
+When a checkpoint goes over it, the older half is thinned, every second checkpoint of it, oldest first, until it holds, as one pass
+at a time (each pass is the older half of what is left). The first checkpoint is never dropped, nor the newest: a budget under one
+state leaves those two and a line in the log. A checkpoint the store cannot take for want of memory thins the same way, to half
+what it holds, and is tried once more; then it is left out, with a line in the log, and the next one is due `every` VBlanks on. It
+never crashes. The rule is a pure function (`ReplaySeek_Thin`), driven with made-up sizes by `pc_replay_seek_unit`.
+
+Everything the store allocates is allocated in `replay_seek.c`, which is a **host-heap unit** on arm64 (`HOST_HEAP_UNITS`,
+`tools/pc/build_arm64.py`): there every block a `src/pc` unit mallocs is in every save state, and a load that went back to a
+checkpoint would have rolled the list of checkpoints back with it. The recorder keeps pointers to its blocks in statics only. None of
+this is lent to a mod (`NOT_LENT_TO_MODS`).
+
+**Seeing it.** One line when the play stops, only when the checkpoints are on: `replay: checkpoints: N kept of T taken (K thinned, L left
+out), the first at VBlank A and the newest at VBlank B, U MiB unique of M MiB, every E VBlanks; on the game's thread X ms median, Y ms
+longest`. `MEMORIES_TRACE=state` adds one line for each (`replay checkpoint N: VBlank I frame F mode M, ...`, ending with the
+play's files it listed: how many, their bytes and the time; the start state's says `(the start state; ...)`). The control channel's `checkpoints` says how many are kept, their bytes and the newest one's frame
+(agent-control.md). The end of the play keeps them, so that a jump back from there finds them; a host action that ended the
+play, a restart of the game and its exit free them, with the buffer they were serialized in. A play that starts again starts a
+new store.
+
+**The jump** (`seek F` on the control channel, agent-control.md; `Recorder_Seek`, recorder.c). F is a frame of the replay's own
+numbering, the `H` lines'. The reply is `ok frame F vblank V` where it landed, in that numbering: the first point at or after F
+(the longest gap between two points is 5 VBlanks), or the end's frame for a target past the end. The steps:
+
+1. **Refused**, with the reason in the `err`: no player's replay playing (a plain `recording.txt` play included); the play is also
+   recorded (`MEMORIES_RECORD`, `replay.py --update`: the recording would have a hole); a host action stopped it, or its start state
+   did not load ("play it again to jump in it"); the checkpoints are off (`EVERY=0`); the play has not begun (its start state is
+   not in yet); and, in a play from here whose start state could not be kept, a target before the first checkpoint. In a play
+   from boot such a target restarts the play (below, "Before the first checkpoint").
+2. **The source** (`ReplaySeek_Pick`, a pure function `pc_replay_seek_unit` drives): a target ahead runs from here unless the
+   newest checkpoint before it is at least an interval of VBlanks ahead (ground already visited: loading is quicker); a target
+   behind loads the newest checkpoint before it. "Before" is strict: a checkpoint resumes in its VSync's caller, past its own
+   point, so the first point after it is the next frame's; the start state resumes before the play's first point, so it is
+   before every target. A forward jump into ground not yet played never loads, so it is exact with any mod (D5). At the end
+   (paused, the game the viewer's) every target loads.
+3. **The restore**, before the load, which does not return (the recorder's statics are set first, and the game resumes in the
+   checkpoint's VSync caller): the play's files (below), the presented-frame base (`start_frame` = the process's presented count minus the checkpoint's
+   frame: a state does not carry the count); the I lines' cursor, found again by a binary search over the pad changes
+   (`ReplaySeek_FirstAfter`; the record's own cursor is the same, and a difference is said in the log and the record's kept),
+   with the bits the last VBlank was given; the A and P lines' cursor; the settings overlay, laid back through
+   `Settings_Override` with its observers (the sound's volumes, the picture's scale; the aspect moves the window), the ones
+   the record does not hold going back to the viewer's; the test knobs' done flags; and the out-of-step check's cursors, the
+   check file put back at its byte offset (it is read in binary) and opened again if the end had closed it. A jump back before
+   a part clears it and checks again; the out-of-step notice is told at most once a process. The start state as source puts the
+   recorder back to before the play's first point, which begins the counts again where they began. A load that is refused
+   puts every static back as it was and says why; the sound queued before it is gone all the same (the run's drop comes
+   before the load, which does not return), a short fade out and in where the game did not move.
+4. **The run** to the target: the clock uncapped (rate -1), presenting at most at the display's refresh (the existing frame cap),
+   the audio device given none of the frames the game mixes (`Platform_SetFastForward`: what it had queued is dropped,
+   `AudioFifo_Drop`, and it fades out on its dry queue), checkpoints taken on the way, the out-of-step check on. The control
+   channel reads nothing until it lands, as during a `step`: a second `seek` cannot come while one runs, so there is no target
+   to move (D6's coalescing waits for S3's keys). A host action in the window meanwhile (F7's load, a menu row that ends
+   replays, the mods window; a game setting the replay lays over does not) ends the play, and the jump with it where it is (`Recorder_HostAction`): the rate back, the
+   device fed again, and the channel answered that the jump was cut short. A pause or turbo pressed in the window during the
+   run is not kept: the landing puts back the rate the jump was asked at.
+5. **The landing**, at the end of the first point at or after the target (after its check, its lines and its checkpoint) or at the
+   end: the viewer's rate back (paused when it was asked paused: it lands paused), the device fed again (it primes and fades in),
+   the pacer's grid from now (as after a pause). A load already restarted a replacement song (both backends' apply call
+   `AudioReplace_StateLoaded`; the translated arm64 one, Android's and macOS's, included, for F7 too); a run from here kept
+   the one that played on with the game. One line in the log says where it
+   landed, how long it took, what it loaded (with the assembly, the load's checks and its apply) and how many frames it ran.
+   A jump back from the end plays again: the play is on (`playing`), the overlay laid again, the check open again, the mods'
+   "over" undone, and the next end is told as the first.
+
+A jump while the clock is paused in a window (the pause's wait, `serve_paused`) waits for the pause to end, as `step` does: the
+channel answers only what reads the game there.
+
+**What a jump does not restore exactly** (D5): a jump is a state load, so a code mod gets what F7 gives it: its `register_state`
+buffer back, its `reset`, the `LOAD/AFTER` event. A mod whose state that changes the picture or the game is all in its buffer, or
+recomputed from the game, jumps exactly; one that keeps more (animation clocks, caches drawn into the picture) may make the
+frames after a jump differ, which the out-of-step check tells, and the notice says a jump did it (below, "Verification"). A
+forward jump into ground not yet played never loads, so it is exact with any mod. Both backends do this: the translated arm64
+one (Android, macOS) did not reset the mods nor send them `LOAD/AFTER` (or `SAVE/BEFORE` as it saved) before issue #567's fix.
+
+**The play's files** (D4; `src/pc/debug/replay_folders.c`). A play writes its own folders, never the viewer's: its progress
+(`replays/.playing/progress/`: the memory cards, the save slots and what is kept beside them by token) and its code mods' own data
+(`.playing/mod-data/<id>/`, what `open_data` writes). A jump back past a save must find them as they were then, or the next load
+screen reads the future.
+
+- **At each checkpoint** both folders are listed (four folders deep at most, links left out) and every file is read and hashed
+  (FNV-1a, 64 bits, with its size). A listing equal to the newest checkpoint's is that one (shared, a reference more); a file that
+  did not change keeps the bytes the one before kept (refcounted); only the bytes of a changed or new file are new. They count in
+  the budget, and a checkpoint thinned away releases its listing. A play from here lists its folders when it begins (as the game
+  starts, the mods' data unpacked, before any of its code ran), which is its start state's listing. A file that cannot be read is
+  listed with no bytes and never touched by a jump.
+- **On a jump that loads**, before the load (the load does not return, and the game runs between its resume and the next point):
+  the folders as they are now are listed, then put back as the checkpoint's listing has them (a file that is missing or not the
+  same is written back, a file the listing does not have is removed; folders are left), and libmcrd's acknowledgment of each card
+  goes back to the checkpoint's (`LibMcrd_ProgressChanged`: the card image itself is read from its file at every access, so there
+  is no image to drop). The other owners of progress files hold nothing a jump leaves stale: the save slot menu's list and the deck
+  slots' draft are in the state (they are read from the files when the menu opens or a save loads), the packs, the tower, the
+  added cards and duelists read their files when a save loads. A file is written beside its place and renamed over it, so a write
+  that fails part way (a full disk) leaves the file as it was. The common refusal, a jump asked where no state can load (a VSync
+  from native code: "step and try again"), is asked before any file is touched (`Memories_StateAtBoundary`); a load refused after
+  that (out of memory, the checks) puts the folders back as they were before the jump, from that listing, and when the folders
+  could not be listed first (out of memory) a jump leaves them as they are. The log says what was done: `replay: seek: the play's files are put back as the checkpoint at frame F had
+  them: W written, R removed (T ms)`. A jump that runs on (no load) touches no file: the game writes what it writes.
+- **A file that cannot be put back** (Windows refuses to remove a file another holds open, and a mod may hold one from
+  `open_data`; a folder in the way of a file's name) is left as it is, the others are put back, and the jump goes on: refusing it
+  would leave the player unable to jump back past that point for as long as the mod holds the file. The log names the first such
+  file (`..., N could not be (<path> could not be removed (<why>)): the jump goes on, and the play may part where the game reads
+  one`), and the control channel's answer ends ` files_not_put_back N`. If the game reads that file the play parts, and the notice
+  says it came after a jump.
+- **Which shipped mods write mod-data during a play:** only yamyi-mods (its card-name colours write a default
+  `card_name_color.ini` when they load their config and find none; `write_default_ini`). In the battle file's play (§3 case 9)
+  it writes nothing while the play runs straight (nothing asks for its config), but after a jump's load its `reset`
+  (`on_state_loaded`) establishes the config, the first time in that process, and writes the ini,
+  a file the linear play never had; the next jump back removes it (case 9 on yamyi: `0 written, 1 removed`), and the play matches
+  either way. That is the mod-data half's only game test; `pc_replay_seek_unit` is its full one (a changed, a new, a deleted and
+  an unchanged file, one with a name that is not ASCII, a file a folder stands in the way of, and on Windows a file held open).
+- **Costs** (the i686 Windows game's unit test, a cold disk cache aside): the progress folder of a play (a 128 KiB card, the slots
+  and a mod's ini, five files) is listed and hashed in about 3.5 ms (3.2 ms unchanged); with 4 MiB of mod data, nine files, 8.4 ms
+  (6.6 ms unchanged). Most of it is opening each file. In the game's plays (`MEMORIES_TRACE=state`, the play's files at each
+  checkpoint) one or two progress files are listed in about 1 ms. A checkpoint every 10 s makes it about 0.01 to 0.03 % of the
+  game's time.
+
+**Before the first checkpoint** (D6). In a play from here the start state is checkpoint 0. In a play from boot there is no state
+before the first checkpoint (about frame 820, once the game is past the logos and the movie), so a target before it **restarts the
+play**: replays/next.txt names the replay with a third line `seek <frame>` (`ReplayFile_SetNextSeek`), the game restarts as File >
+Play replay... does, and the new game plays the file from boot, runs uncapped to the frame and lands there as any jump does (the
+log: `replay: seek: landed at frame F VBlank V in T ms: the play restarted from boot for it, then ran F frames`), at the viewer's
+rate of the new game (the restart does not carry a pause: a jump asked while paused lands paused only when it needs no restart). It costs a
+process start (2 to 3 s on desktop) and at most about 820 frames. The restart is not refused in a tower's duel as File > Play
+replay...'s is: the play is the replay's, in its own folder, not the player's run. A marker is two lines, or three where the third is exactly
+`seek <decimal>` (under 4,294,967,295); anything else is dropped as a stale one is, and next-record.txt takes no third line.
+`MEMORIES_PLAY` wins over next.txt, as before, unless both name the same file: then the restarted game (which still has
+`MEMORIES_PLAY` in its environment, as the tests start plays) plays it with the jump. The control channel follows the restart
+(agent-control.md, `seek`): the answer is `ok restart frame F`, the client connects again to the new game, which kept
+`MEMORIES_CONTROL`, and asks `seek F` once more. "To the start" (S3's key) is the same restart with no `seek` line
+(`Recorder_SeekRestart(-1, ...)`). The new game is a fresh play: its files are the replay's, as File > Play replay... has them.
+
+**Verification** (D7, the part that was built).
+
+- **The high-water mark** is the highest frame the play has matched (`H` line by `H` line, as the check compares). A frame at or
+  below it was reached once and was as recorded.
+- **A part at or below the mark, after a jump,** is the jump's: what the load did not restore. The play goes on parted (the red
+  mark, `info`'s `replay parted F`), the log says so and names the checkpoint loaded (`replay: seek: the play parted at frame F, at
+  or below the highest frame it had matched (M): the jump caused it (it loaded the checkpoint at frame C)`, with the code mods that
+  registered no state), and the notice gives D5's reason: "From frame F the game no longer matches the recording, after a jump: a
+  mod (<ids of the active code mods that registered no state>) keeps something a jump cannot restore. Play the replay again from
+  its start to see it exactly." With no such mod it says the jump did not resume the game exactly.
+- **A part above the mark** is an ordinary one (the play is on ground it never matched); after a jump in the play the notice adds
+  "after a jump", and the log names the checkpoint the last jump loaded.
+- **When nothing can be verified** (`MEMORIES_REPLAY_CHECK_EVERY=0`, texture packs or images that are not the recording's, `H` lines
+  out of order, a recording with none) jumps work as ever, with no mark, and the log says once, at the first jump: `replay: seek:
+  the jumps are not verified (<why>)`.
+- **Not built** (decided 03/12): D7's retry from the checkpoint before the one used, the dropping of a bad checkpoint, its test knob
+  (`MEMORIES_REPLAY_CHECKPOINT_SPOIL`) and §3's case 7. Every load in the seek's gates resumed exactly on three builds (the i686 and
+  x64 Windows games and the Linux game), nothing in the store lets a checkpoint go bad on its own (its pages are compared and
+  shared, never written after they are kept), and a mod that a load cannot restore ends in the same parted notice with a retry or
+  without one: the retry would only have spent a second jump to say so.
+
+**The remote** (S3; `src/pc/debug/replay_remote.c`). While a player's replay plays, the viewer's pad is the replay's remote
+(its buttons never reach the game, which plays the recording's):
+
+| Pad | Does |
+|---|---|
+| Left / Right | 10 s of game time back / forward (held: again every 0.25 s) |
+| L1 / R1 | 60 s back / forward |
+| L2 | to the start |
+| Start | pause / play, as P |
+| Select | show / hide the timeline strip |
+| Cross, while paused | one frame, as `.` |
+
+- **Which pad.** The window's own devices only, as `ControlsRuntime` reads them: the keyboard and the touch pad as bound,
+  and the controllers (`Platform_DevicePad`, read in the window's event pump right after the host actions). Not the mouse
+  (a click bound to Cross would step a paused window), never `MEMORIES_INPUT` or a control client's `pad`, and nothing in
+  a headless run. A change of the strip makes the window repaint its overlay (a paused window repaints only when told). Not while a menu, a notice or a panel has the pad.
+  Game > Japanese buttons does not apply (the remote reads the controller's own bits). Pause (P), Frame step (`.`), Turbo
+  (Tab), the speed menu and F8 stay as they are.
+- **When.** From the play's start until it is stopped: while it plays (a press before the play's first point, or right
+  after a jump to the start state, waits for that point), and at its end whenever the game is paused there (the end's own
+  pause, or a later one: the game is the viewer's from the end, so while it runs on there the pad is the game's). The buttons
+  the remote acted on stay out of the game while they are held (`ReplayRemote_GameMask`, which `Recorder_Pads` clears from a
+  pad that is the viewer's again): a Start that unpaused the end, a Cross that stepped it, an arrow that jumped do not reach
+  the game as its own presses. A play stopped by a host action or a failed restart has no remote: the pads are the game's
+  again, as before. Off on Android until A3.
+- **File > Replay**: Back 10 s, Forward 10 s, To the start, Show timeline, enabled while the remote is on. They are the
+  remote's presses (`ReplayRemote_Press`), not host actions: none ends the replay or cuts a running jump short.
+- **Seconds are VBlanks, a jump's target is a frame.** "10 s" is 600 VBlanks of the play (60 a second), from the VBlank of the
+  point the play is at. The play's clock gives the frame: its recording's `H` lines carry both the VBlank and the frame, read
+  once at the first press (`Recorder_PlayClock`, kept in `replay_seek.c`, a host-heap unit), and the target is the frame of
+  the first `H` line at or after that VBlank (linear between two `H` lines a file left apart). The jump then lands at the first
+  point at or after that frame, as any `seek`. A recording with no `H` lines, or with them out of order, takes a frame a
+  VBlank (said once in the log); `H` lines whose frame goes back while the VBlank goes on count as out of order. Clamped to
+  the start and the end: Right near the end lands at the end (a recording with no end line and no `H` lines has no end to
+  clamp to: the jump goes as far as asked, and `seek` stops it at the end it finds).
+- **A press is not lost while the remote is on.** It is queued and applied at the next state point (`ReplayRemote_Point`,
+  called at the end of VSync(0) after `Recorder_Point` and the control channel's turn, so a client's jump that landed there is
+  answered before a press waiting for it starts another): a press at a VSync from native code (`Memories_StateAtBoundary`
+  false) waits for the next point (the log: `frame F is not a state point: the jump waits for one`), and while paused the
+  remote frame-steps to it (a pause waits inside a frame, at no state point), so the jump lands paused; a Start pressed with
+  an arrow in the same moment steps too. Presses add up: a second Left before the first is applied makes one jump of 20 s
+  (`(2 presses)` in the log). A press while a jump runs (any jump, the control channel's too) is not a host action and never
+  cuts it short: on a run forward with no load that the remote asked, it moves the target (`its target moves to frame F`),
+  otherwise it is added to the running jump's target and applied after it lands. Start while a jump runs, the channel's too,
+  flips whether it lands paused (the live clock is the run's; the viewer's pause is what they asked for). The queue is in
+  statics: a jump's load does not return, and a press waiting for the landing outlives it. What is queued when the play stops
+  (a host action, a failed restart) is dropped, with a line in the log: the remote is off from then on.
+- **To the start** (L2): a play from boot restarts from boot (`Recorder_SeekRestart(-1, ...)`, D6), as a jump before the
+  first checkpoint does; a play from here jumps to frame 0 (its start state). With no control channel (a player) the new
+  game has none and waits for nobody: it plays from its first frame (a jump before the first checkpoint runs uncapped to its
+  frame and lands there), at the viewer's speed, playing even when the press came paused (a restart does not carry a pause).
+  With `MEMORIES_CONTROL` set the channel's port is kept for the new game (`Platform_RestartKeepsControl`) and the client is
+  let go: it sees the connection end and follows (`yfm_control.Game.follow_restart`, notes/agent-control.md). A restart that
+  fails tells the player why (a notice, "The replay could not restart from its beginning: ...", and a log line); when the
+  process could not start, the play goes on as a stopped one (S2c) and the remote is off.
+- **What each refusal does** (each also logs one line, `replay: remote: <button> refused: <why>`):
+
+| Situation | Left/L1/Right/R1 | L2 | Start/Select/Cross |
+|---|---|---|---|
+| checkpoints off (`MEMORIES_REPLAY_CHECKPOINT_EVERY=0`, macOS arm64's default, or off after 3 failed saves) | one notice a play ("Jumps are off in this play: ..."), then silent | works through the restart for a play from boot; a play from a state: the notice | work |
+| the play is also recorded (`MEMORIES_RECORD`) | one notice a play, then silent | the same notice | work |
+| a stopped play (after a host action or a failed restart) | the remote is off: the pads are the game's again, as before | off | off |
+| parted (out of step) | jump as ever (a jump back before the part checks again, S2b); a refusal of the engine: one notice | works | work |
+| a play from a state, target before its first checkpoint | lands at the earliest frame a jump reaches (the start state when it is kept; else the first checkpoint's next) | lands there too | work |
+| at the end (finished, paused) | Left/L1 work; Right clamps to the end | works | work |
+
+- **The timeline strip** (`replay_strip.c` its layout, hud.c's `draw_strip` its drawing, `src/pc/cards/box_art.c` its art).
+  Shown for 3 s after any press of the remote or any jump (the control channel's too), while a jump runs, and for as long as
+  the play is paused; Select (or File > Replay > Show timeline) hides it while it shows, even paused or while a jump runs (a
+  jump's press shows it again), and keeps it shown while it does not, until Select again. Along the bottom of the game picture, host-drawn in `Hud_Draw` as the out-of-step mark is (which
+  keeps its place at the top right), never in VRAM, so it cannot reach the hash; part of `Hud_OtherSignature`
+  (`ReplayRemote_StripSignature`: it changes when the time does, to the second, or a fill moves a pixel).
+  - **Its art is the game's own text box**: the stone-framed box the campaign's story is told in
+    (`Campaign_CreatePrimaryDisplayObject`, at 0x10, 0xB0 with its 0x120 x 0x30 box), cut as short as one line of text
+    allows, 38 lines: its bottom edge (its 12 drawn lines: the sheet's last 4 are clear, since the game's box reaches past
+    the screen) turned over as the top (the game's own top edge is 24 lines tall), a 14-line band of its middle with the
+    sides, and its bottom edge; as wide as the game's own boxes (the 2D's 320, centred in widescreen), its stone on the
+    picture's last line. Over a story scene it still covers the foot of the game's own box (88 lines with its edges): any
+    strip along the bottom does. A change of the picture's size or place, or of widescreen, while it shows draws it again. It is read off the player's disc the first time: its sprite sheet is the executable's display resource
+    (the tail data at 0x801AC000, which every display object starts with: bank 0, record 0, eleven parts with ten-bit
+    offsets and a palette step), its texels the campaign scene package's first phase (WA sector 0x1E57, 16 sectors to VRAM
+    0x340, 0, page 13) and its palette the package's next sector (256 x 1 at 0x100, 0xF0); the parts are drawn as
+    `DisplayObject_RenderSpriteSheet` draws them, the first on top. The plain text box (`TextBox_Create`'s dark window,
+    `func_800391E4`) is an untextured shaded polygon with no cells to cut, which is why the campaign's box is the one taken
+    (the stone plate of the duel's rank, stretched, is used only on a disc whose box cannot be read, said once in the
+    log). `box_art.c` and `disc_art.c` (which cuts the font's digits and the plate too) are host-heap units on arm64, so a
+    jump's load does not take their pictures back, nor a play from here's start state, whose guest heap is another
+    session's.
+  - The played part is a bar in the font's yellow ramp (the boot package's text color ramps, row 1, its entries 15 to 8 down
+    the bar's six lines); during a jump a second fill at about 40 % shows where it heads (ahead of the played part, or the part
+    a jump back leaves); the time is `<elapsed>/<total>` in the font's white digits (`m:ss`, `h:mm:ss` past an hour; the retail
+    font has `:`, pc_font_art checks its cell), seconds of VBlanks (60 a second). No checkpoints are drawn.
+  - `pc_box_art` cuts it off the real game files (skipped without them) and `pc_replay_remote_unit` checks the layout and its
+    hash. A headless game draws no HUD: the strip is seen in a window only.
+- **Tests** press it with `MEMORIES_REPLAY_REMOTE_AT=<frame>:<button>[,...]` (left, right, l1, r1, l2, start, select,
+  cross; up to 16), at frames of the play's own numbering, in order: each at the first frame at or after its own once the one
+  before it was pressed, at a later frame than that one unless both name the same frame (`12000:l1,12000:left` are pressed
+  together), from `Recorder_Frame` (so a press can come while a jump runs; `1:right` after another presses at the very next
+  frame). It works headless, where it is the only way to press the remote. `MEMORIES_REPLAY_REMOTE_NOT_POINT=<first>-<last>`
+  (tests) has the remote take those frames' points as no state points, as a VSync called from native code is: the base
+  game has none in its plays (`MEMORIES_TRACE=state`'s gaps between state points are frames that take several VBlanks), a
+  code mod's loop may. A game started from replays/next.txt presses none of them: the remote's own restarts (an L2 among
+  them would else restart the play for ever), and also File > Play replay..., which writes the same marker (tests start
+  their plays with `MEMORIES_PLAY`). A pause headless holds
+  nothing (as for a client), so Start and Cross there only say they were pressed.
+
+**Tests.** `tests/pc/replay_seek_test.py` (CTest `pc_replay_seek`), every jump on a play without `MEMORIES_RECORD`, each landing's
+hash and the frames stepped after it compared with the recording's `H` lines by the client's `hash`, and the game's own check on
+through every run: §3's cases 2 and 3 (from frame 2500 back to 1200, forward over visited ground with a load and into new
+ground with none), 4 (back across the save at the shop of a play from here: the play's `progress/` is as it was at the landing,
+the slot the save wrote gone, the save made again, the end as recorded, the viewer's saves untouched), 5 (across an `A` line and
+`P` lines, to the end as recorded), 6 from here (a jump before the first checkpoint taken loads the start state) and from boot
+(the restart, followed by the client, with the crash monitor and on Windows without it: the client owns the new process, and
+`quit` ends it), 8 (16 MiB over the battle file: thinned, the first and the newest kept, the jumps as recorded), 9 (the jumps
+across the battle on each `mod-*` set, a gate), D7's notices (a part above the mark and one under it, after a jump; the check off
+says the jumps are not verified), a jump while paused, back from the end, back before a part (it parts there again, told once),
+a play from here recorded in the opening movie (no checkpoint until the movie is over), each refusal, and the hard gate across a
+duel (`animated_battle_inputs` from boot with no mod, back across the battle and forward again, to the end as recorded).
+`MEMORIES_REPLAY_END_PAUSE=1` (tests) pauses the end as in a window, headless or with a client, so that a client can jump back
+from it. `pc_replay_seek_unit` holds the I lines' search, the source, the ordering rule and the play's files (sharing, the budget,
+putting back); `pc_replay_pack` the marker's third line. `tests/pc/replay_remote_test.py` (CTest `pc_replay_remote`) is the
+remote's, with no client unless said: Left, R1, L1 and Right on the battle file, each landing where the play's clock puts it
+and the play then as recorded to its end; L2 with no client (the restart plays to its end, waiting for nobody), a Left before
+the first checkpoint with no client (the restart lands on the jump's frame by itself), and L2 with one
+(`follow_restart`; on Windows also without the crash monitor); a Right during R1's run moving its target and one during a
+Left's run applied after its landing, two presses at once one jump; a press inside a state point gap waiting for the next
+point; the checkpoints off and the play recorded, each told once, Start, Select and Cross working. `pc_replay_remote_unit`
+holds the press names and `REMOTE_AT`'s parse, the pad's edges and repeat, the clamping and the play's clock.
+
+Case 4's save is in the save slot menu, which the port draws over the picture: the frame hash does not see the slot list, and a
+slot that is there when the menu opens asks the same questions as an empty one, so S2b's game, which put no file back, also
+played that file to its end as recorded. What tells the files put back from not is the play's `progress/` at the landing, which
+S2b's game left with the slot the save had written.
+
+**Why a play with checkpoints and no seek must not change.** The serializer holds the SPU and tells every mod its `SAVE/BEFORE` event: a mod
+whose handler changes its own state would change the play. The control is `MEMORIES_REPLAY_CHECKPOINT_EVERY=60` and no seek:
+`all as recorded`, on a replay from boot to a duel, one from here with a save at the shop, and one recorded from boot with each code
+mod of `tests/pc/replays/mod-*` on. (Those fixtures are not played themselves: they were recorded from a script, and hold a
+`C 1 1 jump duel ...` line, which a player's replay never has and is refused for.) `tests/pc/replay_seek_test.py`
+(CTest `pc_replay_seek`) is that gate and the budget's; `pc_replay_seek_unit` is the thinning's and the failure path's.
+
+**Measured** (2026-12-02, i7-8700K, the i686 Windows game, headless, below-normal priority; a player's replay from boot of 19,499
+frames, which is 5.4 minutes of game time, the campaign's opening and its first duel played on the ritual pads):
+
+| | |
+|---|---|
+| a checkpoint on the game's thread, in a duel (214 taken) | median 3.28 ms, longest 9.98 ms |
+| ...on the map (29 taken, a play from here) | median 3.30 ms, longest 4.05 ms |
+| ...in the campaign's scenes (79 and 88 taken, two plays) | median 3.31 and 3.36 ms, longest 10.36 and 7.01 ms |
+| ...of which the serializer | about 1.3 ms; the rest is cutting the image into pages |
+| every 600 VBlanks (10 s): 30 kept | 24.9 MiB unique after the five minutes |
+| every 60 VBlanks (1 s): 294 kept | 74.6 MiB unique, about 0.23 MiB a checkpoint after the first, 8 MiB |
+| the game's private bytes at the end of that play (frame 19,200), every 60 | 148 MiB (its peak is the same) |
+| a play from here of 8,410 frames, every 60: 140 kept | 42.2 MiB unique; at 16 MiB the older half is thinned, 88 dropped, 52 kept |
+
+The first checkpoint of a play from boot is at frame 823 (the mode byte is 0 until then), and never in the movie. Checkpoints cost
+about 0.3 % of the game's time at one a second, and 0.03 % at one every ten.
+
+**The jump, measured** (2026-12-02, the same machine and game, headless, below-normal priority, `pc_replay_seek`; times from the
+landing line, the command to the landing):
+
+| | |
+|---|---|
+| back from frame 2500 to 1200 (a load of the checkpoint at 823, then 377 frames run) | 830-920 ms |
+| forward over visited ground (a load, 10 frames run) | 32-42 ms |
+| forward 400 frames on new ground (no load) | 0.9-2.2 s |
+| across a duel: back to 6781 (a load, 30 frames run); forward to 19899 (a load, 568 frames run) | 50-160 ms; 1.3-1.6 s |
+| the load itself: the pages put together; the checks; the apply | 1.1-2.6 ms; under 0.01 ms; 1.3-1.9 ms |
+| the load's own copy of the image (`malloc` and `memcpy` of 8.0 MB, cold; a standalone benchmark, not the game) | 2.1 ms (i686), 1.6 ms (x64) |
+| the default interval (600) over the 20,499-frame play from boot to a battle | 32 checkpoints, 26.0 MiB unique, 3.4-5.1 ms median and 9.5-11.8 ms longest |
+
+The run goes at about 400 frames a second headless with the check on, so a jump costs about a second for each 400 frames it runs:
+at most one interval (600 VBlanks) when it loads. The copy the load makes of an assembled image is not avoided: the load is about
+5 to 6 ms with it (put together, copied, applied) and 3 to 4 ms without, a third of the load but a few milliseconds against the
+tens or hundreds of the run; and handing the store's buffer to the load would have the backend free a block of the host's heap
+with the guest's `free` on arm64 (state.h's rule that only the save, the pages and `Memories_StateImageFree` own an image's
+buffer). A window's frames a second during a jump are not measured yet: it cannot be taken headless.
 
 ## Which kind to share
 
