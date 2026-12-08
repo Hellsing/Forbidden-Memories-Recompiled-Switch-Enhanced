@@ -990,8 +990,8 @@ numbering, the `H` lines'. The reply is `ok frame F vblank V` where it landed, i
    run is not kept: the landing puts back the rate the jump was asked at.
 5. **The landing**, at the end of the first point at or after the target (after its check, its lines and its checkpoint) or at the
    end: the viewer's rate back (paused when it was asked paused: it lands paused), the device fed again (it primes and fades in),
-   the pacer's grid from now (as after a pause). On x86 a load already restarted a replacement song (state.c's apply,
-   `AudioReplace_StateLoaded`; the translated arm64 backend's apply does not call it, as for F7 there); a run from here kept
+   the pacer's grid from now (as after a pause). A load already restarted a replacement song (both backends' apply call
+   `AudioReplace_StateLoaded`; the translated arm64 one, Android's and macOS's, included, for F7 too); a run from here kept
    the one that played on with the game. One line in the log says where it
    landed, how long it took, what it loaded (with the assembly, the load's checks and its apply) and how many frames it ran.
    A jump back from the end plays again: the play is on (`playing`), the overlay laid again, the check open again, the mods'

@@ -1326,6 +1326,8 @@ audio: xa 0x8020 starts
 Songs known so far: `0x000` is the title screen and both its menus, `0x010`
 name entry after NEW GAME (`NameEntry_Init`).
 A sound effect the game starts every frame is logged every 60th time.
+A save state's load starts the loaded game's song again from its top, on
+every platform, and logs it as a start.
 
 * **music** is the sound driver's song number, `SD_BGMPlay(0x2D0)` is song
   `0x2D0` (the number is a song package times 16 plus a track in it). A

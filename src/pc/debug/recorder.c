@@ -2153,8 +2153,8 @@ static void seek_run(void)
 }
 
 /* At the target, or the end: the viewer's rate back (paused if it was), the device fed again (it primes and fades
- * in), the pacer's grid from now (Platform_SetFastForward). On x86 a load restarted a replacement song already (state.c's
- * apply: AudioReplace_StateLoaded; the translated arm64 backend's does not, as for F7); a run from here kept the one that
+ * in), the pacer's grid from now (Platform_SetFastForward). A load restarted a replacement song already (both state
+ * backends' apply: AudioReplace_StateLoaded); a run from here kept the one that
  * played on with the game. */
 static void seek_land(unsigned index, unsigned frame)
 {
