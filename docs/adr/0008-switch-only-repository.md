@@ -53,13 +53,15 @@ This repository is a standalone, Switch-only project.
 - One build path, one release workflow, and one artifact to test.
 - Windows users have a documented path (WSL2/CI) instead of a half-working
   native build.
-- Upstream updates are no longer merged automatically or manually; a future
-  import of an upstream change is an ordinary, reviewed port decision.
+- Upstream updates are never merged automatically. An import is an explicit,
+  reviewed sync: a `merge/...` branch and a merge commit, with the PC surface
+  kept deleted ([0013](0013-upstream-sync-and-versioning.md)).
 - Host regression coverage is smaller. The Switch build, package smoke test
   and console acceptance are the primary gates; the portable host tests cover
   the units that are most expensive to debug on hardware.
-- Release tags keep the `vX.Y.Z-switch.N` and `vX.Y.Z-dev.N` formats for
-  continuity with already-published releases.
+- Release tags follow `vX.Y.Z.N` (and `-beta` / `-dev`) from
+  [0013](0013-upstream-sync-and-versioning.md); the older
+  `vX.Y.Z-switch.N` / `vX.Y.Z-dev.N` tags stay as published history.
 - The original authors' MIT notice remains; the port's additions keep their
   own copyright.
 - Source comments may still name the original project's PC tools (for example

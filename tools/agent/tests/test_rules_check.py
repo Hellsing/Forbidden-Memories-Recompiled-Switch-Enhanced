@@ -68,25 +68,26 @@ class SecretScanTests(unittest.TestCase):
 
 class TagTests(unittest.TestCase):
     def test_valid_tags(self) -> None:
-        for tag in ("v0.3.0-switch.1", "v1.2.3-switch.10", "v0.1.0-dev.1", "v0.1.0-dev.10"):
+        for tag in ("v0.3.1.1", "v0.3.1.10-beta", "v0.3.1.2-dev", "v1.2.3.4"):
             self.assertTrue(rc.valid_release_tag(tag), tag)
 
-    def test_tag_families(self) -> None:
-        self.assertEqual(rc.release_kind("v0.3.0-switch.1"), "switch")
-        self.assertEqual(rc.release_kind("v0.1.0-dev.1"), "dev")
+    def test_tag_kinds(self) -> None:
+        self.assertEqual(rc.release_kind("v0.3.1.1"), "release")
+        self.assertEqual(rc.release_kind("v0.3.1.2-beta"), "beta")
+        self.assertEqual(rc.release_kind("v0.3.1.3-dev"), "dev")
         self.assertIsNone(rc.release_kind("v0.1.0"))
+        self.assertIsNone(rc.release_kind("v0.3.0-switch.1"))
 
     def test_invalid_tags(self) -> None:
         for tag in (
             "v0.3.0",
-            "v0.3.0-switch",
-            "v0.3.0-switch.0",
-            "0.3.0-switch.1",
-            "v0.3.0-switch.1-beta",
-            "v0.3-switch.1",
-            "v0.1.0-dev",
-            "v0.1.0-dev.0",
-            "v0.1.0-dev.1-rc",
+            "v0.3.0-switch.1",
+            "v0.1.0-dev.1",
+            "v0.3.1.0",
+            "v0.3.1.01",
+            "0.3.1.1",
+            "v0.3.1.1-beta.1",
+            "v0.3.1.1-rc",
         ):
             self.assertFalse(rc.valid_release_tag(tag), tag)
 

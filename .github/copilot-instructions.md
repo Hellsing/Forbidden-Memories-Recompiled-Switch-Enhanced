@@ -14,9 +14,9 @@ This file remains authoritative for the C conventions used by `src/game/` and
 
 ```sh
 # Switch build (Linux or macOS Apple Silicon; CI on ubuntu-24.04)
-MEMORIES_VERSION=vX.Y.Z-switch.N python3 tools/switch/build.py
-python3 tools/switch/package_switch.py --version vX.Y.Z-switch.N
-python3 tools/switch/test_package.py --version vX.Y.Z-switch.N
+MEMORIES_VERSION=vX.Y.Z.N python3 tools/switch/build.py
+python3 tools/switch/package_switch.py --version vX.Y.Z.N
+python3 tools/switch/test_package.py --version vX.Y.Z.N
 
 # Portable host tests (save, state, mod, memory)
 cmake -S . -B tmp/switch/cmake-test -DBUILD_TESTING=ON

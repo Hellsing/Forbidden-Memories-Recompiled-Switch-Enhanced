@@ -25,6 +25,15 @@ from typing import Iterable, List, Optional, Sequence, Tuple
 
 ROOT = Path(__file__).resolve().parents[2]
 
+sys.path.insert(0, str(ROOT / "tools" / "agent"))
+from versioning import (  # noqa: E402
+    LEGACY_TAG_RE,
+    TAG_RE,
+    parse as parse_version_tag,
+    problems as version_problems,
+    read_base as read_version_base,
+)
+
 FORBIDDEN_PREFIXES = ("game/", "tmp/", "dist/", ".ecc/")
 FORBIDDEN_SUFFIXES = {
     "bin",
@@ -145,9 +154,6 @@ SECRET_PATTERNS: Sequence[Tuple[str, re.Pattern]] = (
     ),
 )
 
-TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)-(switch|dev)\.(\d+)$")
-
-
 # --------------------------------------------------------------------------
 # Pure helpers (unit-tested)
 # --------------------------------------------------------------------------
@@ -183,17 +189,14 @@ def scan_text_for_secrets(text: str) -> List[Tuple[int, str]]:
 
 
 def release_kind(tag: str) -> Optional[str]:
-    """The tag's family: "switch" (a release build) or "dev" (a development
-    milestone pre-release), or None when it is not a release tag."""
-    match = TAG_RE.match(tag)
-    return match.group(4) if match else None
+    """The tag's kind: "release", "beta" or "dev", or None when it is not a
+    current release tag (legacy vX.Y.Z-switch.N tags included)."""
+    parsed = parse_version_tag(tag)
+    return parsed.kind if parsed else None
 
 
 def valid_release_tag(tag: str) -> bool:
-    match = TAG_RE.match(tag)
-    if not match:
-        return False
-    return int(match.group(5)) >= 1
+    return parse_version_tag(tag) is not None
 
 
 def parse_attributes(text: str) -> List[Tuple[str, List[str]]]:
@@ -498,10 +501,12 @@ def check_tag(report: Report, explicit: Optional[str]) -> None:
     if not tag:
         report.add("PASS", "release tag", "no tag context")
         return
-    if valid_release_tag(tag):
-        report.add("PASS", "release tag", tag)
+    base = read_version_base(ROOT)
+    found = version_problems(tag, base)
+    if found:
+        report.add("FAIL", "release tag", "; ".join(found))
     else:
-        report.add("FAIL", "release tag", "%s is not vX.Y.Z-switch.N" % tag)
+        report.add("PASS", "release tag", "%s (base %s)" % (tag, base))
 
 
 # --------------------------------------------------------------------------

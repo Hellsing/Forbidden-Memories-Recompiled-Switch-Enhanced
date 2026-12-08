@@ -109,6 +109,8 @@ if(BUILD_TESTING)
     memories_host_test(mod_budget
         tests/host/mod_budget_test.c src/pc/mods/mod_budget.c)
     memories_host_test(json_oom tests/host/json_oom_test.c)
+    memories_host_test(update_version
+        tests/host/update_version_test.c src/pc/platform/update.c src/pc/mods/json.c)
 
     add_executable(memories_host_mods_refused_test
         tests/host/mods_refused_test.c ${MOD_TEST_SOURCES})

@@ -27,7 +27,7 @@ CORE_STEPS = (
 )
 
 CONSOLE = {
-    "version": "v0.3.0-switch.3",
+    "version": "v0.3.1.1",
     "firmware": "19.0.1",
     "atmosphere": "1.8.0",
     "install_method": "nxlink",
@@ -36,18 +36,19 @@ CONSOLE = {
     "result": "pass",
 }
 
-NOTES = "Switch release v0.3.0-switch.3 on top of v0.3.0.\n"
+NOTES = "Switch release v0.3.1.1 on top of v0.3.0.\n"
 
 
 def passing_facts(**overrides):
     values = dict(
-        tag="v0.3.0-switch.3",
+        tag="v0.3.1.1",
+        base="0.3.1",
         branch="master",
         head="abc1234567890",
         expected_commit="abc1234567890",
         tree_clean=True,
         staged_forbidden=(),
-        existing_tags=("v0.3.0-switch.1", "v0.3.0-switch.2"),
+        existing_tags=(),
         tag_exists=False,
         tag_commit="",
         tag_is_ancestor=False,
@@ -57,7 +58,7 @@ def passing_facts(**overrides):
         verify_steps=CORE_STEPS,
         package_status=gates.PASS,
         package_detail="package smoke test passed",
-        nro_path="dist/yfm-redecomp-v0.3.0-switch.3-switch.nro",
+        nro_path="dist/yfm-redecomp-v0.3.1.1-switch.nro",
         artifact_commit="abc1234567890",
         nro_version_matches=True,
         nro_detail="Memories_Version and Memories_BuildIdentity match",
@@ -71,59 +72,50 @@ def passing_facts(**overrides):
 
 
 class TagTests(unittest.TestCase):
-    def test_parses_a_switch_tag(self) -> None:
-        tag = gates.parse_tag("v0.3.0-switch.2")
+    def test_parses_a_full_release(self) -> None:
+        tag = gates.parse_tag("v0.3.1.1")
         self.assertIsNotNone(tag)
-        self.assertEqual(tag.base, "v0.3.0")
-        self.assertEqual(tag.family, "switch")
-        self.assertEqual(tag.number, 2)
+        self.assertEqual(tag.base, "v0.3.1")
+        self.assertEqual(tag.kind, "release")
+        self.assertEqual(tag.number, 1)
 
-    def test_parses_a_dev_tag(self) -> None:
-        tag = gates.parse_tag("v0.1.0-dev.3")
-        self.assertIsNotNone(tag)
-        self.assertEqual(tag.family, "dev")
-        self.assertEqual(tag.number, 3)
+    def test_parses_a_beta_and_a_dev_tag(self) -> None:
+        beta = gates.parse_tag("v0.3.1.2-beta")
+        self.assertEqual((beta.kind, beta.number), ("beta", 2))
+        dev = gates.parse_tag("v0.3.1.3-dev")
+        self.assertEqual((dev.kind, dev.number), ("dev", 3))
 
     def test_rejects_non_release_tags(self) -> None:
         for text in (
             "v0.3.0",
-            "v0.3.0-switch",
-            "v0.3.0-switch.0",
-            "v0.3.0-switch.2-rc1",
-            "0.3.0-switch.1",
-            "v0.3-switch.1",
-            "v0.3.0-preview.2",
-            "v0.3.0-switch.1\n",
+            "v0.3.0-switch.2",
+            "v0.3.0-dev.2",
+            "v0.3.1.0",
+            "v0.3.1.01",
+            "v0.3.1.2-rc1",
+            "0.3.1.1",
+            "v0.3.1.1\n",
             "",
         ):
             with self.subTest(text=text):
                 self.assertIsNone(gates.parse_tag(text))
 
-    def test_next_number_starts_at_one(self) -> None:
-        self.assertEqual(gates.next_number([], "switch", "v0.4.0"), 1)
-
-    def test_next_number_follows_the_highest(self) -> None:
+    def test_one_counter_for_every_kind(self) -> None:
         existing = [
-            "v0.3.0-switch.1",
-            "v0.3.0-switch.4",
-            "v0.3.0-dev.9",
-            "v0.2.0-switch.7",
+            "v0.3.1.1",
+            "v0.3.1.4-dev",
+            "v0.3.1.9-beta",
+            "v0.3.0.7",
             "v0.1.4-preview.2",
         ]
-        self.assertEqual(gates.next_number(existing, "switch", "v0.3.0"), 5)
+        self.assertEqual(gates.next_tag(existing, "v0.3.1"), "v0.3.1.10")
+        self.assertEqual(gates.next_tag(existing, "v0.3.1", "dev"), "v0.3.1.10-dev")
+        self.assertEqual(gates.next_tag(existing, "v0.3.1", "beta"), "v0.3.1.10-beta")
 
-    def test_next_number_ignores_the_other_family(self) -> None:
-        existing = ["v0.1.0-dev.3", "v0.1.0-dev.4"]
-        self.assertEqual(gates.next_number(existing, "switch", "v0.1.0"), 1)
-
-    def test_next_tag_keeps_the_family(self) -> None:
+    def test_a_new_base_starts_at_one(self) -> None:
         self.assertEqual(
-            gates.next_tag(["v0.3.0-switch.2"], "switch", "v0.3.0"),
-            "v0.3.0-switch.3",
-        )
-        self.assertEqual(
-            gates.next_tag(["v0.1.0-dev.3"], "dev", "v0.1.0"),
-            "v0.1.0-dev.4",
+            gates.next_tag(["v0.3.1.9"], "v0.3.2"),
+            "v0.3.2.1",
         )
 
 
@@ -279,16 +271,18 @@ class TagGateTests(unittest.TestCase):
         self.assertIn("already", gate.detail)
 
     def test_skipping_a_number_fails(self) -> None:
-        gate = gates.gate_tag(passing_facts(tag="v0.3.0-switch.5"))
+        gate = gates.gate_tag(passing_facts(tag="v0.3.1.5"))
         self.assertEqual(gate.status, gates.FAIL)
-        self.assertIn("v0.3.0-switch.3", gate.detail)
+        self.assertIn("v0.3.1.1", gate.detail)
 
     def test_reusing_a_number_fails(self) -> None:
-        gate = gates.gate_tag(passing_facts(tag="v0.3.0-switch.2"))
+        gate = gates.gate_tag(
+            passing_facts(tag="v0.3.1.1", existing_tags=("v0.3.1.1",))
+        )
         self.assertEqual(gate.status, gates.FAIL)
 
     def test_a_leading_zero_is_not_the_next_tag(self) -> None:
-        gate = gates.gate_tag(passing_facts(tag="v0.3.0-switch.03"))
+        gate = gates.gate_tag(passing_facts(tag="v0.3.1.03"))
         self.assertEqual(gate.status, gates.FAIL)
 
     def test_a_broken_git_is_not_a_pass(self) -> None:
@@ -298,7 +292,7 @@ class TagGateTests(unittest.TestCase):
 
     def test_audit_passes_when_the_tag_points_at_the_commit(self) -> None:
         facts = passing_facts(
-            tag="v0.3.0-switch.2",
+            tag="v0.3.1.1",
             audit=True,
             tag_exists=True,
             tag_commit="abc1234567890",
@@ -436,10 +430,10 @@ class NotesGateTests(unittest.TestCase):
     def test_notes_that_do_not_name_the_tag_fail(self) -> None:
         gate = gates.gate_notes(passing_facts(notes_text="Bug fixes.\n"))
         self.assertEqual(gate.status, gates.FAIL)
-        self.assertIn("v0.3.0-switch.3", gate.detail)
+        self.assertIn("v0.3.1.1", gate.detail)
 
     def test_a_longer_tag_is_not_a_match(self) -> None:
-        gate = gates.gate_notes(passing_facts(notes_text="Release v0.3.0-switch.30.\n"))
+        gate = gates.gate_notes(passing_facts(notes_text="Release v0.3.1.10.\n"))
         self.assertEqual(gate.status, gates.FAIL)
 
     def test_no_tag_is_not_a_pass(self) -> None:
@@ -449,13 +443,12 @@ class NotesGateTests(unittest.TestCase):
     def test_a_dev_milestone_must_name_its_base(self) -> None:
         gate = gates.gate_notes(
             passing_facts(
-                tag="v0.1.0-dev.4",
-                existing_tags=("v0.1.0-dev.3",),
-                notes_text="Development milestone v0.1.0-dev.4.\n",
+                tag="v0.3.1.1-dev",
+                notes_text="Development milestone v0.3.1.1-dev.\n",
             )
         )
         self.assertEqual(gate.status, gates.FAIL)
-        self.assertIn("0.1.0", gate.detail)
+        self.assertIn("0.3.1", gate.detail)
 
 
 class RollupTests(unittest.TestCase):

@@ -36,6 +36,11 @@ int Update_ParseVersion(const char *text, UpdateVersion *out)
     if (!read_number(&at, &version.major) || *at++ != '.' || !read_number(&at, &version.minor) ||
         *at++ != '.' || !read_number(&at, &version.patch))
         return 0;
+    /* vX.Y.Z.N carries the Switch release counter; vX.Y.Z keeps 0. */
+    if (*at == '.') {
+        at++;
+        if (!read_number(&at, &version.revision)) return 0;
+    }
     if (*at == '-') {
         at++;
         length = strlen(at);
@@ -95,6 +100,7 @@ int Update_CompareVersions(const UpdateVersion *a, const UpdateVersion *b)
     if (a->major != b->major) return a->major < b->major ? -1 : 1;
     if (a->minor != b->minor) return a->minor < b->minor ? -1 : 1;
     if (a->patch != b->patch) return a->patch < b->patch ? -1 : 1;
+    if (a->revision != b->revision) return a->revision < b->revision ? -1 : 1;
     return compare_pre(a->pre, b->pre);
 }
 

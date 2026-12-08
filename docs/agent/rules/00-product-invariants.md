@@ -59,7 +59,10 @@ A tag names the exact source that produced the artifacts. The workflow builds
 the tag, not a moving branch. Version strings in the `.nro` and the ZIP match the
 tag.
 
-Enforced by: `switch-release.yml`, release checklist.
+The tag is `vX.Y.Z.N` (or `-beta` / `-dev`) and `X.Y.Z` equals `VERSION`;
+`tools/agent/versioning.py` owns that grammar and the shared `N`.
+
+Enforced by: `switch-release.yml`, `rules_check.py`, release checklist.
 
 ## P8. No hidden network or telemetry
 

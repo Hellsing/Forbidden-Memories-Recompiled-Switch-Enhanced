@@ -38,9 +38,9 @@ python3 tools/switch/dist.py --jobs 8
 # copy only dist/ back to the Windows checkout (notes/wsl2.md)
 
 # 4b. Release build (Linux or macOS Apple Silicon; CI on ubuntu-24.04)
-MEMORIES_VERSION=vX.Y.Z-switch.N python3 tools/switch/build.py
-python3 tools/switch/package_switch.py --version vX.Y.Z-switch.N
-python3 tools/switch/test_package.py --version vX.Y.Z-switch.N
+MEMORIES_VERSION=vX.Y.Z.N python3 tools/switch/build.py
+python3 tools/switch/package_switch.py --version vX.Y.Z.N
+python3 tools/switch/test_package.py --version vX.Y.Z.N
 
 # 5. Console
 nxlink -s tmp/switch/memories.nro
@@ -55,7 +55,7 @@ deliberately.
 phase 3 when the toolchain exists; add `--switch-build` on Linux or macOS
 Apple Silicon.
 
-For a release, `python tools/agent/release_preflight.py --version vX.Y.Z-switch.N`
+For a release, `python tools/agent/release_preflight.py --version vX.Y.Z.N`
 composes 0–2, the package smoke test, and the tag, build-label, console and
 notes gates into one `PASS` / `FAIL` / `NOT PERFORMED` report. Exit `2` means
 nothing failed but the tree is not releasable yet.

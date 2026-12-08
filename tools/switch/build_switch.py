@@ -121,7 +121,8 @@ HOST_HEAP_UNITS = {
 # target flags and executable.
 HOST = {"name": "switch", "flags": [], "prefix": "", "executable": "memories.nro"}
 
-VERSION_PATTERN = r"v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?"
+# vX.Y.Z-switch.N (legacy) and vX.Y.Z.N (the current law) both embed a label.
+VERSION_PATTERN = r"v\d+\.\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?"
 
 
 def release_version():

@@ -6,19 +6,25 @@ is not a release. A CI green check is not a console pass.
 ## Version
 
 ```text
-vX.Y.Z-switch.N      a Switch release (full release)
-vX.Y.Z-dev.N         a development milestone (GitHub pre-release; never /releases/latest)
+vX.Y.Z.N        a Switch release (full release)
+vX.Y.Z.N-beta   a beta pre-release
+vX.Y.Z.N-dev    a development milestone (GitHub pre-release; never /releases/latest)
 ```
 
-- `X.Y.Z` is the release line's base version. A `-dev.N` release says what it
-  is based on in its notes.
-- `N` starts at 1 and increments for Switch-only fixes or the next milestone.
+- `X.Y.Z` is the upstream base in `VERSION` (e.g. `0.3.1`). A new upstream
+  base resets `N` to 1.
+- `N` is one counter shared by all three kinds: every published tag takes the
+  next number, so a beta and the release that follows never share one.
+- `tools/agent/versioning.py` owns the grammar and `next`; the validators and
+  CI call it. Legacy `vX.Y.Z-switch.N` / `vX.Y.Z-dev.N` tags are grandfathered
+  and do not feed the counter.
 - No reuse and no moved tags. A published release is immutable; fix forward.
 
 ## Preflight
 
 ```sh
-python tools/agent/release_preflight.py --version vX.Y.Z-switch.N
+python tools/agent/versioning.py next        # the tag this release takes
+python tools/agent/release_preflight.py --version vX.Y.Z.N
 ```
 
 Every gate is reported as `PASS`, `FAIL` or `NOT PERFORMED`, and a gate this
@@ -30,11 +36,11 @@ means the tool itself could not run.
 | --- | --- |
 | G0 Tree | clean `master` (or a detached tag checkout in `--audit`), nothing forbidden staged |
 | G1 Verification | preflight, rules, agent unit tests and the diff check pass |
-| G2 Tag | `vX.Y.Z-switch.N` or `vX.Y.Z-dev.N`, next free `N`, absent before the release |
+| G2 Tag | `vX.Y.Z.N`, `vX.Y.Z.N-beta` or `vX.Y.Z.N-dev`, built on `VERSION`, next free `N`, absent before the release |
 | G3 Package | `tools/switch/test_package.py` passes on `dist/` |
 | G4 Build label | the `.nro` embeds this tag and the artifact commit |
 | G5 Console | a complete record for this version records a pass |
-| G6 Notes | the notes name this tag (and, for `-dev.N`, its base version) |
+| G6 Notes | the notes name this tag (and, for a `-dev` tag, its base version) |
 
 Add `--notes <file>` and `--console-record <file>` when you have them. In
 `--audit` mode the tag already exists and G2 checks where it points instead of
@@ -50,7 +56,7 @@ The manual checks it composes:
 ## Build
 
 ```sh
-export MEMORIES_VERSION=vX.Y.Z-switch.N
+export MEMORIES_VERSION=vX.Y.Z.N
 python3 tools/switch/build.py
 python3 tools/switch/package_switch.py --version "$MEMORIES_VERSION"
 python3 tools/switch/test_package.py --version "$MEMORIES_VERSION"
@@ -95,7 +101,9 @@ complete and for this version; it cannot perform the console run.
 
 ## Publish
 
-Only after the console pass:
+Only after the console pass, unless the owner records an explicit override in
+the release notes and the release commit (AGENTS.md §7); the gate then reports
+G5 `NOT PERFORMED`, and publishing with that gap is the owner's decision:
 
 1. Confirm the draft has the right release kind and its notes describe the
    change.

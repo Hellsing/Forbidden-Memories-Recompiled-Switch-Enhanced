@@ -85,15 +85,18 @@ Merge commits keep their generated message.
 Releases are cut from tags, not from feature branches:
 
 ```text
-vX.Y.Z-switch.N
-vX.Y.Z-dev.N
+vX.Y.Z.N
+vX.Y.Z.N-beta
+vX.Y.Z.N-dev
 ```
 
-`N` starts at 1 for a release line and increments for Switch-only fixes.
-A `-dev.N` tag is a development milestone pre-release and is never the
-`/releases/latest` download.
-A tag run drafts a GitHub release; it is published only after a console pass.
-See `docs/agent/rules/50-release.md`.
+`X.Y.Z` is the upstream base in `VERSION`; a new base resets `N` to 1. `N` is
+shared by all three kinds, so every published tag takes the next number.
+`-beta` and `-dev` tags are pre-releases and are never the `/releases/latest`
+download. A tag run drafts a GitHub release; it is published only after a
+console pass unless the owner records an override.
+See `docs/agent/rules/50-release.md` and
+`docs/adr/0013-upstream-sync-and-versioning.md`.
 
 ## License
 

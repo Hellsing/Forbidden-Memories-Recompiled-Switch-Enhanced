@@ -287,17 +287,19 @@ request; a tag's run also drafts a release with these files.
 This repository ships only the Switch homebrew. The original
 [Yu-Gi-Oh! Forbidden Memories Recompiled](https://github.com/krystalgamer/Yu-Gi-Oh-Forbidden-Memories-Recompiled)
 project is the home of the PC, macOS and Android builds, the FM Editor, the
-mod SDK and the matching tools; this repository does not merge from it.
+mod SDK and the matching tools. A sync from it is explicit and reviewed (a
+`merge/...` branch and a merge commit), never a workflow; the `upstream` remote
+is fetch-only.
 
-- **Tags**: `vX.Y.Z-switch.N`, the base version and the Switch build of it,
-  `.1` first; each is a full release. `vX.Y.Z-dev.N` is a development
-  milestone and a GitHub **pre-release**, never `/releases/latest`. Both are
-  drafted by CI and published only after a console pass.
+- **Tags**: `vX.Y.Z.N` (full release), `vX.Y.Z.N-beta` (beta) and
+  `vX.Y.Z.N-dev` (development milestone, never `/releases/latest`). `X.Y.Z` is
+  the upstream base in `VERSION`; one `N` counter is shared by all three, and a
+  new base resets it to 1. `tools/agent/versioning.py next` prints the tag.
 - **Build host**: `switch-release.yml` builds tags on `ubuntu-24.04` with the
-  pinned LLVM 21 and devkitA64 (ADR 0002, ADR 0005). A macOS Apple Silicon
-  build with the same sources is supported locally.
+  pinned LLVM 21 and devkitA64 (ADR 0002, ADR 0005, ADR 0013). A macOS Apple
+  Silicon build with the same sources is supported locally.
 - **Fixes of the Switch port alone**: commit on `master`, then tag the next
-  `N` (`v0.3.0-switch.2`) and push the tag.
+  `N` (`v0.3.1.2`) and push the tag.
 - **A draft is not a release**: try it on a Switch, then publish. A published
   release is immutable; fix forward with a new `N`.
 - **No native Windows build**: use WSL2 or the `ubuntu-24.04` CI workflow.

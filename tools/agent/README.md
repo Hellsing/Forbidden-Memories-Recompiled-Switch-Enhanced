@@ -18,8 +18,8 @@ python tools/agent/rules_check.py
 python tools/agent/rules_check.py --staged
 python tools/agent/rules_check.py --ci --json
 python tools/agent/verify.py
-python tools/agent/release_preflight.py --version vX.Y.Z-switch.N
-python tools/agent/release_preflight.py --version vX.Y.Z-switch.N --audit
+python tools/agent/release_preflight.py --version vX.Y.Z.N
+python tools/agent/release_preflight.py --version vX.Y.Z.N --audit
 python tools/agent/setup_repo.py
 python -m unittest discover -s tools/agent/tests
 ```
@@ -44,7 +44,8 @@ itself could not run. A gate it cannot evaluate on this machine is
 - workflows avoid `pull_request_target` and `write-all`;
 - the release workflow uses `ubuntu-24.04`, `tools/switch/` and the package
   smoke test;
-- a tag context is `vX.Y.Z-switch.N` or `vX.Y.Z-dev.N`.
+- a tag context is `vX.Y.Z.N`, `vX.Y.Z.N-beta` or `vX.Y.Z.N-dev`, built on
+  `VERSION` (`tools/agent/versioning.py`).
 
 ## Exit codes
 

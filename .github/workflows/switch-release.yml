@@ -2,19 +2,19 @@ name: Switch release
 
 # The repository's only release build (notes/switch.md, "Releases"). Every
 # push to master and every pull request builds the homebrew as a check; a
-# vX.Y.Z-switch.N tag, or a vX.Y.Z-dev.N milestone, also makes a draft release
-# with the .nro and the ZIP, to test on a Switch and publish.
+# vX.Y.Z.N tag, or a vX.Y.Z.N-beta / vX.Y.Z.N-dev pre-release, also makes a
+# draft release with the .nro and the ZIP, to test on a Switch and publish.
 
 on:
   push:
     branches: [master]
-    tags: ['v*-switch.*', 'v*-dev.*']
+    tags: ['v*']
   pull_request:
     branches: [master]
   workflow_dispatch:
     inputs:
       tag:
-        description: An existing vX.Y.Z-switch.N or vX.Y.Z-dev.N tag to build and draft a release for (empty builds only)
+        description: An existing vX.Y.Z.N, vX.Y.Z.N-beta or vX.Y.Z.N-dev tag to build and draft a release for (empty builds only)
         required: false
         type: string
 
@@ -58,12 +58,12 @@ jobs:
           prerelease=false
           if [ -z "$tag" ] && [ "$REF_TYPE" = tag ]; then tag="$REF_NAME"; fi
           if [ -n "$tag" ]; then
-            if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-switch\.[0-9]+$ ]]; then
+            if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
               prerelease=false
-            elif [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$ ]]; then
+            elif [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+-(beta|dev)$ ]]; then
               prerelease=true
             else
-              echo "::error::$tag is not a vX.Y.Z-switch.N or a vX.Y.Z-dev.N tag"
+              echo "::error::$tag is not vX.Y.Z.N, vX.Y.Z.N-beta or vX.Y.Z.N-dev"
               exit 1
             fi
           fi
@@ -76,6 +76,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Check the tag against VERSION
+        if: steps.version.outputs.tag != ''
+        run: python tools/agent/versioning.py check --tag "${{ steps.version.outputs.tag }}"
       - uses: actions/cache@v4
         with:
           path: |
@@ -180,6 +183,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ format('refs/tags/{0}', needs.build.outputs.tag) }}
+          sparse-checkout: |
+            docs/releases
       - uses: actions/download-artifact@v4
         with:
           name: yfm-redecomp-switch
@@ -192,21 +200,29 @@ jobs:
           PRERELEASE: ${{ needs.build.outputs.prerelease }}
         run: |
           case "$RELEASE_TAG" in
-            *-switch.*) kind="release" ;;
-            *-dev.*) kind="development pre-release" ;;
-            *) echo "::error::$RELEASE_TAG has no known family"; exit 1 ;;
+            *-beta) kind="beta pre-release" ;;
+            *-dev) kind="development pre-release" ;;
+            *) kind="release" ;;
           esac
-          cat > notes.md <<EOF
+          # A curated body in docs/releases/<tag>.md wins; the fallback is the
+          # minimal install note, with GitHub's generated list appended.
+          if [ -f "docs/releases/$RELEASE_TAG.md" ]; then
+            cp "docs/releases/$RELEASE_TAG.md" notes.md
+            generated=()
+          else
+            cat > notes.md <<EOF
           Nintendo Switch homebrew ($kind) for \`$RELEASE_TAG\`.
 
           **Install:** unpack \`yfm-redecomp-$RELEASE_TAG-switch.zip\` onto the SD card's root (or copy the \`.nro\` alone into \`sdmc:/switch/\`), put your USA disc's \`.bin\` in \`sdmc:/switch/yfm-redecomp/game/\` and start the homebrew **in place of a game** (hold **R** while starting any game). See the [README](https://github.com/$GH_REPO#readme).
 
           EOF
+            generated=(--generate-notes)
+          fi
           if gh release view "$RELEASE_TAG" --json isDraft > release-state.json; then
             python3 -c 'import json; assert json.load(open("release-state.json"))["isDraft"], "Refusing to replace a published release"'
-            gh release edit "$RELEASE_TAG" --prerelease="$PRERELEASE"
+            gh release edit "$RELEASE_TAG" --prerelease="$PRERELEASE" --notes-file notes.md
           else
             gh release create "$RELEASE_TAG" --verify-tag --draft --prerelease="$PRERELEASE" \
-              --title "$RELEASE_TAG" --notes-file notes.md --generate-notes
+              --title "$RELEASE_TAG" --notes-file notes.md "${generated[@]}"
           fi
           gh release upload "$RELEASE_TAG" release/* --clobber

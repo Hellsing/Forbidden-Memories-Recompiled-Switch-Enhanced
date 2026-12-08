@@ -18,7 +18,7 @@ from pathlib import Path, PurePosixPath
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from rules_check import TAG_RE, valid_release_tag  # noqa: E402
+from versioning import Tag, next_tag, parse as parse_tag  # noqa: E402
 
 PASS = "PASS"
 FAIL = "FAIL"
@@ -65,19 +65,13 @@ class Gate:
             raise ValueError("%s: a not-performed gate must name what is needed" % self.id)
 
 
-@dataclass(frozen=True)
-class Tag:
-    text: str
-    base: str
-    family: str
-    number: int
-
-
 @dataclass
 class Facts:
     """Everything the gates are allowed to know, collected by the caller."""
 
     tag: str = ""
+    # The upstream base from VERSION ("0.3.1"); a tag must be built on it.
+    base: str = ""
     branch: str = ""
     head: str = ""
     expected_commit: str = ""
@@ -110,35 +104,6 @@ class Facts:
 # --------------------------------------------------------------------------
 # Tags
 # --------------------------------------------------------------------------
-
-
-def parse_tag(text: str) -> Optional[Tag]:
-    candidate = text or ""
-    if not valid_release_tag(candidate):
-        return None
-    match = TAG_RE.fullmatch(candidate)
-    if not match:
-        return None
-    return Tag(
-        text=candidate,
-        base="v%s.%s.%s" % (match.group(1), match.group(2), match.group(3)),
-        family=match.group(4),
-        number=int(match.group(5)),
-    )
-
-
-def next_number(tags: Iterable[str], family: str, base: str) -> int:
-    """The next free N for this family and base, starting at 1."""
-    highest = 0
-    for text in tags:
-        parsed = parse_tag(text)
-        if parsed and parsed.family == family and parsed.base == base:
-            highest = max(highest, parsed.number)
-    return highest + 1
-
-
-def next_tag(tags: Iterable[str], family: str, base: str) -> str:
-    return "%s-%s.%d" % (base, family, next_number(tags, family, base))
 
 
 # --------------------------------------------------------------------------
@@ -293,8 +258,24 @@ def gate_tag(facts: Facts) -> Gate:
             "G2",
             "Tag",
             FAIL,
-            detail="%s is not vX.Y.Z-switch.N or vX.Y.Z-dev.N"
+            detail="%s is not vX.Y.Z.N, vX.Y.Z.N-beta or vX.Y.Z.N-dev"
             % (facts.tag or "<empty>"),
+        )
+
+    if not facts.base:
+        return Gate(
+            "G2",
+            "Tag",
+            FAIL,
+            detail="VERSION is missing or is not X.Y.Z; the tag's base cannot be checked",
+        )
+    if tag.base != "v" + facts.base:
+        return Gate(
+            "G2",
+            "Tag",
+            FAIL,
+            detail="%s is based on %s, but VERSION says %s"
+            % (tag.text, tag.base, facts.base),
         )
 
     if facts.audit:
@@ -333,20 +314,20 @@ def gate_tag(facts: Facts) -> Gate:
             detail="tag %s already exists; pick the next N" % tag.text,
         )
 
-    expected = next_tag(facts.existing_tags, tag.family, tag.base)
+    expected = next_tag(facts.existing_tags, tag.base, tag.kind)
     if tag.text != expected:
         return Gate(
             "G2",
             "Tag",
             FAIL,
             detail="next %s tag for %s is %s, not %s"
-            % (tag.family, tag.base, expected, tag.text),
+            % (tag.kind, tag.base, expected, tag.text),
         )
     return Gate(
         "G2",
         "Tag",
         PASS,
-        detail="%s is the next %s tag for %s" % (tag.text, tag.family, tag.base),
+        detail="%s is the next %s tag for %s" % (tag.text, tag.kind, tag.base),
     )
 
 
@@ -481,7 +462,7 @@ def gate_notes(facts: Facts) -> Gate:
         )
 
     tag = parse_tag(facts.tag)
-    if tag and tag.family == "dev":
+    if tag and tag.kind == "dev":
         base_version = tag.base.lstrip("v")
         without_tag = text.replace(facts.tag, "")
         if base_version not in without_tag:

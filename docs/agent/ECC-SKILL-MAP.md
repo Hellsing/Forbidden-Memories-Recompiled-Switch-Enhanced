@@ -11,7 +11,7 @@ Project skills take precedence by ID because they live in `.opencode/skills/`.
 | ID | Use for | Output |
 | --- | --- | --- |
 | `switch-port` | Build, package, deploy, diagnose the `.nro` | Build/console evidence |
-| `switch-release` | Cut and publish `vX.Y.Z-switch.N` | Release checklist + artifacts |
+| `switch-release` | Cut and publish `vX.Y.Z.N` | Release checklist + artifacts |
 | `c-review` | Review C, ABI, memory, libnx | Severity-ranked findings |
 | `evidence-verify` | Verification report | PASS / FAIL / NOT PERFORMED by environment |
 
