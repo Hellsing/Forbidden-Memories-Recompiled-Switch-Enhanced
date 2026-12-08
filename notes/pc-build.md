@@ -7210,6 +7210,21 @@ or 0xC0000000 starts the game all the same.
   (0x9FF00000) go that way, as on macOS; before, on Android they were raw
   fixed mappings that the runtime did not know, so a held range broke the
   translations and the interpreter stack. Linux's own flag value is kept.
+  Such a mapping is in a state (`MEMORIES_REGION_MAPPING`), and a load in a
+  process that had not mapped it makes it there; the code mod that held it
+  (3D Monsters' model arenas, 0x90000000 up) has no variables in the state
+  and maps it again after its reset. The load offers each mapping it made
+  that way (`GuestRuntime_OfferMapping`), and the first fixed request of
+  the same address and length, readable and writable, takes it
+  (`GuestRuntime_ClaimMapping`) with the state's bytes in it, as a load in
+  the process that made it leaves them, so a play from here sees what its
+  recording saw.
+  The offer goes with the mapping's region (an unmap, or a later load
+  that frees it), and a second request or another length is refused, so
+  a clash still fails with `EEXIST`. Before, the
+  mod got `EEXIST` and drew no monster ("no arena at 0x90000000"), and a
+  play from here recorded with a 3D monster on the field was out of step
+  on Android (issue #567).
 - **Unlowered units** (`build_arm64.py` `UNLOWERED`: `audio/spu.c`), in
   both arm64 translated builds, Android and macOS. The guest pass lowers
   every access of a port unit through `GuestRuntime_ResolveData`, which a
