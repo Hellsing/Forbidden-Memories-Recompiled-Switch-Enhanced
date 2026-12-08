@@ -364,7 +364,10 @@ copy and goes nowhere, and `settings.txt` is written from the viewer's own value
   loaded and which then failed to start (broken) is refused with its own sentence, since a restart does the
   same: "The code mod <id> failed to start: a recording from here could not be played back. Turn it off (or
   remove it) in the Mods window and restart the game to record from here." Recording from boot restarts, so
-  it is never refused.
+  it is never refused. A code mod's fixed-address memory (3D Monsters' model arenas) is in the start state, and
+  in the play's new process the mod takes the copy the load made when it maps it again; before, it was refused
+  that memory and drew no monster, so a play from here recorded with a 3D monster on the field was out of step
+  on Android ([pc-build.md](pc-build.md), "Fixed requests").
 - **Mod cards' art** (`card_art_cache.c`): a record is the same bytes whether the cache is cold, warm or off, so
   it changes nothing a play sees. The pictures drawn from a card's PNG above the console's size are known from a
   card's first sight in the run; a start state carries the last 160 cards shown (`card-art-shown`) and its load
@@ -860,7 +863,14 @@ mixer (the AAudio stream pulls through `Platform_ThreadMix` and the queue,
   21 plays from here at the title as recorded with no crash, and the
   hand-camera replay recorded at turn_speed 100 plays as recorded for a
   viewer at 20. A from-here replay recorded mid-duel with 3d-monsters on
-  still parts (at frame 66 now, frame 0 before): not this.
+  still went out of step then, for two other reasons, both fixed since: the
+  mod was refused its arena (the code mods row above), and the translated
+  arm64 backend's load did not reset the mods nor send `LOAD/AFTER`, as
+  the fixed backend's does (state.c), so the recording, which loads its
+  own start state, went on with the mod's models and animation while the
+  play began them again (frame 0). On the A22 such a replay, a monster
+  in 3D on the field, now plays as recorded 3 times out of 3 (1487
+  frames), and the empty field (1501) and the title (577) twice each.
 
 ## Jumping in a replay
 
@@ -994,7 +1004,8 @@ channel answers only what reads the game there.
 buffer back, its `reset`, the `LOAD/AFTER` event. A mod whose state that changes the picture or the game is all in its buffer, or
 recomputed from the game, jumps exactly; one that keeps more (animation clocks, caches drawn into the picture) may make the
 frames after a jump differ, which the out-of-step check tells, and the notice says a jump did it (below, "Verification"). A
-forward jump into ground not yet played never loads, so it is exact with any mod.
+forward jump into ground not yet played never loads, so it is exact with any mod. Both backends do this: the translated arm64
+one (Android, macOS) did not reset the mods nor send them `LOAD/AFTER` (or `SAVE/BEFORE` as it saved) before issue #567's fix.
 
 **The play's files** (D4; `src/pc/debug/replay_folders.c`). A play writes its own folders, never the viewer's: its progress
 (`replays/.playing/progress/`: the memory cards, the save slots and what is kept beside them by token) and its code mods' own data

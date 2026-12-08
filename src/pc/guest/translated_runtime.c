@@ -87,6 +87,10 @@ static unsigned function_count;
 #define REGION_PAGE_COUNT ((EXTERNAL_END - EXTERNAL_BASE + 4095u) >> REGION_PAGE_SHIFT)
 static struct { unsigned index, epoch; } region_pages[REGION_PAGE_COUNT];
 static _Alignas(64) unsigned region_epoch = 1;
+/* GuestRuntime_OfferMapping's mappings, which a load made where this process had none. */
+#define OFFERED_MAPPINGS 64
+static struct { u32 guest; size_t length; } offered[OFFERED_MAPPINGS];
+static unsigned offered_count;
 static void invalidate_region_pages(void)
 {
     if (!++region_epoch) {
@@ -218,6 +222,7 @@ void GuestRuntime_Reset(void)
     unmap_tables();
     automatic_cursor = AUTOMATIC_START;
     mod_globals = 0;
+    offered_count = 0;
 }
 int GuestRuntime_IsBound(void) { return GuestRuntime_ActiveMemory != NULL; }
 MemoriesMemory *GuestRuntime_Memory(void) { return GuestRuntime_ActiveMemory; }
@@ -529,6 +534,60 @@ int GuestRuntime_RegisterMapping(void *host, size_t length, uint32_t guest)
     pthread_mutex_unlock(&registry_lock);
     return slot < 0 ? -1 : 0;
 }
+
+/* Mappings a state load made where this process had none: a code mod's arena
+ * (host->map_fixed, translated_mman.c) that the saving process had mapped. The
+ * mod's variables are not in a state, so after the load it asks for the arena
+ * again; its first ask takes this mapping instead of EEXIST. It is not
+ * cleared: it holds the state's bytes, as the same mapping does after a load
+ * in the process that made it, so a from-here play sees what its recording
+ * saw (a cleared one parted the two on 3d-monsters' data areas). Before, 3d-monsters drew no monster after a from-here
+ * load in a new process ("no arena at 0x90000000"), and the play went out of
+ * step (issue #567). Under registry_lock; `offered` is with the registry's
+ * other statics. An offer lives only while its mapping is registered:
+ * unregister_data withdraws it in the same hold, so an unmap, a later load
+ * that frees it or a load's rollback leaves none behind, and a mapping of the
+ * caller's own can only register where no offer is. */
+static void withdraw_mapping_locked(u32 guest)
+{
+    for (unsigned i = 0; i < offered_count; ++i)
+        if (offered[i].guest == guest) {
+            offered[i] = offered[--offered_count];
+            return;
+        }
+}
+void GuestRuntime_OfferMapping(uint32_t guest, size_t length)
+{
+    pthread_mutex_lock(&registry_lock);
+    withdraw_mapping_locked(guest);
+    if (offered_count < OFFERED_MAPPINGS) {
+        offered[offered_count].guest = guest;
+        offered[offered_count++].length = length;
+    }
+    pthread_mutex_unlock(&registry_lock);
+}
+void *GuestRuntime_ClaimMapping(uint32_t guest, size_t length)
+{
+    void *host = NULL;
+    pthread_mutex_lock(&registry_lock);
+    for (unsigned i = 0; i < offered_count; ++i) {
+        if (offered[i].guest != guest) continue;
+        if (offered[i].length == length) {
+            /* The load's mapping, whole (unregister_data withdraws the offer
+             * with it, so this is a check, not a search for a stale one). */
+            unsigned position = guest_place(region_order, region_count, guest);
+            if (position < region_count) {
+                const GuestRuntimeRegion *region = &regions[region_order[position]];
+                if (region->guest == guest && region->length == length && region->flags == MEMORIES_REGION_MAPPING)
+                    host = (void *)region->host;
+            }
+            if (host) offered[i] = offered[--offered_count];
+        }
+        break;
+    }
+    pthread_mutex_unlock(&registry_lock);
+    return host;
+}
 static int unregister_data(void *host)
 {
     unsigned position, slot;
@@ -543,6 +602,7 @@ static int unregister_data(void *host)
     if (guest >= AUTOMATIC_BASE && guest < automatic_cursor &&
         !(guest < AUTOMATIC_START && (regions[slot].flags & MEMORIES_REGION_GLOBAL)))
         automatic_cursor = guest;
+    if (regions[slot].flags & MEMORIES_REGION_MAPPING) withdraw_mapping_locked(guest);
     change_begin();
     memmove(host_order + position, host_order + position + 1, (region_count - position - 1) * sizeof(*host_order));
     position = guest_place(region_order, region_count, guest);

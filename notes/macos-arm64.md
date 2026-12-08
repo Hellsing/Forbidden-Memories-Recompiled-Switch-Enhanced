@@ -144,7 +144,9 @@ menu layer among them. That hold is on the host heap now (`settings.c`), and suc
 heap as the recording did, for the blocks every session makes as it starts. Guest-heap blocks that only
 statics hold are left where they are allocated later or elsewhere: `mods.c`'s text stamps, the Mods
 window's values (`mods_window.c`), and a code mod's own blocks (a mod's variables are not in a state
-either). A load that frees live blocks, which the `heap:` line says, can still free one of those.
+either). A load that frees live blocks, which the `heap:` line says, can still free one of those. A code
+mod's fixed-address mappings are in a state, and the mod takes one a load made back when it maps it again
+([pc-build.md](pc-build.md), "Fixed requests").
 
 ## Code and test entry points
 

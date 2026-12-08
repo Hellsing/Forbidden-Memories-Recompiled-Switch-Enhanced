@@ -48,6 +48,11 @@ unsigned GuestRuntime_RegionCount(void);
 const GuestRuntimeRegion *GuestRuntime_Region(unsigned index);
 int GuestRuntime_RegisterAllocationAt(void *host, size_t length, uint32_t guest);
 int GuestRuntime_RegisterMapping(void *host, size_t length, uint32_t guest);
+/* A mapping a state load made where this process had none (translated_state_memory.c) is offered to the first
+ * fixed-address map of the same guest address and length (translated_mman.c), which takes it with the state's bytes,
+ * as a load in the process that made it leaves them: the host pointer, or NULL. The offer goes with the mapping's region (GuestRuntime_UnregisterData). Issue #567 (a code mod's arena). */
+void GuestRuntime_OfferMapping(uint32_t guest, size_t length);
+void *GuestRuntime_ClaimMapping(uint32_t guest, size_t length);
 int GuestRuntime_ReserveRegions(size_t count);
 int GuestRuntime_UnregisterData(void *host);
 /* realloc for a registered heap block: the new block is registered, the old one

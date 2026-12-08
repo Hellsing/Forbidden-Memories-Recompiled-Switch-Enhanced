@@ -285,6 +285,10 @@ int Memories_NativeMemoryApply(MemoriesNativeMemoryState *pending)
             ? GuestRuntime_RegisterMapping((void *)pending->current[i], saved->length, saved->guest)
             : GuestRuntime_RegisterAllocationAt((void *)pending->current[i], saved->length, saved->guest);
         if (failed) return -1;
+        /* A mapping this process had not made: its maker asks again
+         * (GuestRuntime_OfferMapping, issue #567). */
+        if (pending->created[i] && (saved->flags & MEMORIES_REGION_MAPPING))
+            GuestRuntime_OfferMapping(saved->guest, saved->length);
         ++placed;
     }
     /* Each block freed here was this process's own, which src/pc statics

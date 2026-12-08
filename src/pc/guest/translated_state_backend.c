@@ -17,6 +17,7 @@
 #include "pc/platform/menu.h"
 #include "pc/debug/crash.h"
 #include "pc/debug/log.h"
+#include "pc/mods/mods.h"
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
@@ -259,6 +260,20 @@ static void apply(void)
     Memories_NativeMemoryFree(pending_memory); pending_memory = NULL;
     Memories_NativeSymbolsClear();
     free(pending_image); pending_image = NULL; pending_size = 0;
+    /* The mods are told as the fixed backend's apply tells them (state.c):
+     * another game, so what they held is not it, then the LOAD/AFTER event.
+     * Before, a load here kept them as they were: a from-here recording, which
+     * loads its own start state, went on with 3D Monsters' models and their
+     * animation, while its play, a new process, began them again, and parted
+     * at frame 0 (issue #567); an F7 load kept a mod's view of the game it
+     * left. The SPU goes on first, as there (a mod's reset may let its
+     * sounds go); the signals stay held until hold(0). */
+    Spu_Hold(0);
+    Mods_Reset();
+    {
+        MemoriesModEvent event = {MEMORIES_EVENT_LOAD, MEMORIES_AFTER, 0, 0, 0, 0, 0};
+        Mods_Dispatch(&event);
+    }
     /* Complete the saved VSync boundary exactly as the fixed backend does;
      * otherwise the CPU sees a stale last_vsync after restoring its turn. */
     extern int LibEtc_StateResumed(void);
@@ -341,6 +356,11 @@ static int write_state(MemoriesState *state, NativeEntry *entry, int *error)
     }
     field = (MemoriesStateField){GuestRuntime_Memory(), sizeof(MemoriesMemory)};
     Memories_StateChunk(state, "memory", &field, 1);
+    {
+        /* As the fixed backend's save (state.c), at the same point. */
+        MemoriesModEvent event = {MEMORIES_EVENT_SAVE, MEMORIES_BEFORE, 0, 0, 0, 0, 0};
+        Mods_Dispatch(&event);
+    }
     failed = Memories_NativeMemorySave(state);
     if (failed) *error = errno ? errno : EIO;
     Memories_StateSubsystems(state);
