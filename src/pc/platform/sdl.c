@@ -531,6 +531,25 @@ int Platform_ChosenReplay(char *path, size_t size, char *why, size_t why_size)
     return 1;
 }
 #endif /* Android's are android.c's: the system's picker, the document copied into replays/received/ */
+#if defined(SDL_PLATFORM_SWITCH)
+/* Replays are a desktop feature: the Switch has no system file picker and no
+ * way to hand another app a .yfmreplay. File > Play replay... says so once
+ * instead of doing nothing. */
+static int replay_choose_refused;
+void Platform_ChooseReplay(void)
+{
+    replay_choose_refused = 1;
+}
+int Platform_ChosenReplay(char *path, size_t size, char *why, size_t why_size)
+{
+    (void)path;
+    (void)size;
+    if (!replay_choose_refused) return 0;
+    replay_choose_refused = 0;
+    if (why && why_size) snprintf(why, why_size, "Replays are not available on the Switch.");
+    return -2;
+}
+#endif
 static int panel_overlay(void);
 static void open_panel(int kind);
 #ifdef SDL_PLATFORM_ANDROID
