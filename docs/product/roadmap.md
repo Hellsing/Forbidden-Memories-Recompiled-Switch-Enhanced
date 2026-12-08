@@ -32,8 +32,12 @@ reduction, not novelty.
   with every gate marked PASS / FAIL / NOT PERFORMED.
 - **Evidence:** 2026-12-07 dry runs — `v0.3.1-switch.1` reports G0–G2 PASS and
   G3–G6 NOT PERFORMED (exit 2); `v0.3.0-switch.2 --audit` pins the tag at
-  `cc0233b`. The all-pass branch is proven on a synthetic fixture only, so a
-  real release still needs its tag build and console record.
+  `cc0233b`. On 2026-12-08 the real `v0.3.1.1` audit reported G0–G4 and G6
+  PASS with G5 NOT PERFORMED (the owner's recorded publish override); the
+  release is
+  [v0.3.1.1](https://github.com/Hellsing/Forbidden-Memories-Recompiled-Switch-Enhanced/releases/tag/v0.3.1.1).
+  The all-pass branch is still proven on a synthetic fixture only: it needs a
+  release whose console record passed.
 
 ### 4. Save-integrity smoke
 
