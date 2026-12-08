@@ -55,6 +55,66 @@ HOST_HEAP_UNITS = {
     "src/pc/mods/json.c",
     "src/pc/mods/overlap.c",
     "src/pc/cards/fusion_table.c",
+    # States kept in memory (a replay's checkpoints): the sink a state is
+    # written into and the pages cut from it. They are the player's own copies
+    # of what a state holds, and a block of the guest heap would be in every
+    # state itself.
+    "src/pc/guest/state_io.c",
+    "src/pc/guest/state_pages.c",
+    # The checkpoints of a replay in play: their store, their records and the
+    # lists of them. A load that goes back to one must not roll the list of
+    # checkpoints back with it, which a block of the guest heap would be.
+    # The recorder keeps pointers to these blocks in statics only.
+    "src/pc/debug/replay_seek.c",
+    # ...and the play's files as each checkpoint had them (D4): the listings and
+    # the bytes of the files, which a seek that loads a checkpoint writes back.
+    "src/pc/debug/replay_folders.c",
+    # ...and the pictures the HUD cuts off the disc once and draws every later frame (disc_art.c's DiscArt_Cut: the
+    # font's digits of the replay strip and the out-of-step mark, the rank's plate; box_art.c's replay strip box): a
+    # jump's load must not take them back with the guest heap it restores, and a play from here's first load, its start
+    # state, brings a guest heap from another session. Only this unit and box_art.c allocate and free them.
+    "src/pc/cards/disc_art.c",
+    "src/pc/cards/box_art.c",
+    # A replay's own blocks, which a play from here must keep across its first
+    # load, the start state, saved in another session whose heap tokens meet
+    # them (that load frees or overwrites a block whose token a saved one
+    # meets): the recorder's script, its C and A lines and the header it plays
+    # with (recorder.c), and the pack thread's buffers, which a load on the
+    # game's thread (a recording from here started as the last pack runs, F7,
+    # the start state of a play while a leftover recording is salvaged) could
+    # take from under it: the header it writes (replay_file.c) and the zip
+    # writer's (import.c, whose readers serve Import mod..., the HD pack and a
+    # play's unpacking too). Each unit frees only blocks it allocated, and
+    # hands none to another to free. None allocates as an ordinary session
+    # starts (only for a replay, an import, the HD pack or what one of those
+    # left behind), so the tokens of the blocks every session makes do not
+    # move: no REGIONS_FORMAT change (a state saved before this was not tried).
+    "src/pc/debug/recorder.c",
+    "src/pc/debug/replay_file.c",
+    "src/pc/mods/import.c",
+    # Everything the thread of card_art_cache.c reaches: it runs while the game saves
+    # and loads states, so no block of its may be a region. art.c decodes, resamples
+    # and quantizes there; libpng and zlib are native libraries, not translated.
+    "src/pc/cards/art.c",
+    "src/pc/cards/card_art_cache.c",
+    # Blocks of the session, not of the game, that only this unit's statics point at
+    # (issue #573). A static of src/pc is not in a state, so a load leaves it as it
+    # was; a block of the guest heap is, so a load in another process (a play from
+    # here's start state) freed the block under it whenever a saved block's token met
+    # it. The window's menu layer (overlay_pixels, 1600x720x4 on a phone), the game's
+    # picture, the Mods and controls canvases and the loading screen (sdl.c), which
+    # GL kept reading and the frame kept writing once freed; the menu font's glyphs
+    # (menu.c; Menu_TextBitmap, lent to mods, still takes the guest heap) and the
+    # overlays' (overlay_text.c); the settings and a replay's hold on them
+    # (settings.c: its first block was what moved every later token of a play); the
+    # crash report's text (android_report.c, which this Switch-only build does not
+    # carry; crash.c writes from a static buffer). Each frees only blocks it allocated and
+    # hands none to another to free. They allocate as every session starts, so the
+    # later tokens moved: REGIONS_FORMAT 4.
+    "src/pc/platform/sdl.c",
+    "src/pc/platform/menu.c",
+    "src/pc/text/overlay_text.c",
+    "src/pc/platform/settings.c",
 }
 
 # The Switch's ELF has no underscore prefix on C symbols. main() fills in the
@@ -127,6 +187,8 @@ UNLOWERED = {
     # cycles on the duel field and 20% in a 3D battle when every access went
     # through GuestRuntime_ResolveData; 2.9% and 7.4% unlowered.
     "src/pc/audio/spu.c",
+    # Its reverb, which the mixer runs for every frame.
+    "src/pc/audio/spu_reverb.c",
 }
 
 

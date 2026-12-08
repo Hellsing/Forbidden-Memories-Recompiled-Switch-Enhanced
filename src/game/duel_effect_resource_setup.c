@@ -28,6 +28,7 @@ FileTransferDescriptor *func_80029164(s32 slot, s32 value)
     /* A new card request starts with no summon origin; the callers that know
      * one (fusion, ritual, viewer, battle) set it after this returns. */
     D_800EA0E8[slot].frame_origin = CARD_ORIGIN_NONE;
+    Cards_PrepareArt(value);
     /* A card past the disc's has its base's artwork (Cards_BaseId). */
     object = File_TryRequestAsyncTransfer(
         0, 0, (Cards_BaseId(value) - 1) * 7 + CARD_COUNT, 7, func_800289BC, 0, 0);

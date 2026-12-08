@@ -3,6 +3,7 @@
 #define _DEFAULT_SOURCE   /* realpath, under -std=c11 on glibc (mods.c asks the same) */
 #include "pc/compat/fs.h"
 #include "replay_file.h"
+#include "replay_folders.h"
 #include "pc/mods/import.h"
 #include "pc/mods/json.h"
 #include "pc/platform/paths.h"
@@ -12,13 +13,13 @@
 #include <limits.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <wchar.h>
-#include <wctype.h>
 #include <unistd.h> /* access, F_OK (compat/fs.h has it on Windows) */
 
 #define RECORDING_MAX (256ul << 20) /* about 50 hours of pad changes and frame hashes */
@@ -91,6 +92,9 @@ static int work_folder(const char *file, char *out, size_t size)
 #ifdef _WIN32
 __declspec(dllimport) unsigned long __stdcall GetFullPathNameW(const wchar_t *, unsigned long, wchar_t *, wchar_t **);
 __declspec(dllimport) unsigned long __stdcall GetLongPathNameW(const wchar_t *, wchar_t *, unsigned long);
+__declspec(dllimport) int __stdcall LCMapStringEx(const wchar_t *, unsigned long, const wchar_t *, int, wchar_t *, int, void *,
+                                                  void *, intptr_t);
+#define REPLAY_LCMAP_UPPERCASE 0x200u /* LCMAP_UPPERCASE */
 #endif
 #define CANON_MAX 1300
 
@@ -162,7 +166,11 @@ static int canonical_file(const char *path, char *out, size_t size)
         while (cut > 3 && full[cut - 1] != L'\\') cut--;
         if (cut > 3) cut--;
     }
-    for (i = 0; full[i]; i++) full[i] = (wchar_t)towlower(full[i] == L'\\' ? L'/' : full[i]);
+    /* One case, as the file system has it: NTFS folds every letter by a table of upper cases (an E with an
+     * acute accent is the small one), which the invariant upper case follows; towlower folds A-Z only. */
+    for (i = 0; full[i]; i++)
+        if (full[i] == L'\\') full[i] = L'/';
+    if (!LCMapStringEx(L"", REPLAY_LCMAP_UPPERCASE, full, -1, full, CANON_MAX, NULL, NULL, 0)) return -1;
     if (!(narrow = Memories_WideToUtf8(full))) return -1;
     length = (unsigned long)snprintf(work, sizeof(work), "%s", narrow);
     free(narrow);
@@ -951,23 +959,12 @@ static int add_one(const char *path, const char *name, void *context)
     return Mods_ZipAddFile(add->zip, entry, path, add->why, add->why_size) ? 0 : -1;
 }
 
-/* Like each_file, and a hidden file is a file (a mod's own folder keeps what it likes: plain_name). */
+/* Like each_file, and a hidden file is a file (a mod's own folder keeps what it likes: plain_name). The walker is
+ * replay_folders.c's, which a seek's listing of the play's folders walks too. */
 static int each_data_file(const char *directory, int (*each)(const char *path, const char *name, void *context),
                           void *context)
 {
-    DIR *listing = opendir(directory);
-    struct dirent *entry;
-    int failed = 0;
-    if (!listing) return 0;
-    while (!failed && (entry = readdir(listing))) {
-        char path[1500];
-        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
-        if (snprintf(path, sizeof(path), "%s/%s", directory, entry->d_name) >= (int)sizeof(path)) continue;
-        if (Mods_ImportIsLink(path) || !is_file(path)) continue;
-        failed = each(path, entry->d_name, context);
-    }
-    closedir(listing);
-    return failed;
+    return ReplayFolders_Each(directory, each, NULL, context);
 }
 
 /* The mods' folders in the working folder, as the entries "mod-data/<id>/<name>". */
@@ -1323,6 +1320,179 @@ int ReplayFile_RemoveLeftovers(const char *keep, unsigned min_age_seconds)
     return removed;
 }
 
+/* --- a recording the game was closed in ----------------------------------- */
+
+#define SALVAGE_FAILED "salvage-failed" /* in a .parts whose salvage's pack failed (ReplayFile_SalvageFailed) */
+
+/* The recording.txt of the working folder `work`, ended at its last H line when it has no E line: what follows that line
+ * is cut (a line the kill tore, the inputs of a VBlank whose frame never came) and "E <index> <frame>" of that H line is
+ * written after it, into a file beside it that then takes its name (rename replaces a file everywhere: compat/fs.h on
+ * Windows). 1 with *size the new length; 2 with *size its length when it has its E line already (stopped, and the game
+ * went while it was packed); -1 when it cannot be packed (unreadable, no start line, no H line and no E line, a recording
+ * from here without its start.state, or the file could not be written: then it is as it was). */
+static int end_at_last_hash(const char *work, unsigned long long *size, int *has_end)
+{
+    char path[1400], temporary[1400], end_line[64];
+    FILE *file;
+    char *text;
+    long length;
+    size_t at, next, cut = 0, written;
+    unsigned index = 0, frame = 0;
+    int boot = 0, started = 0, ended = 0, ok;
+    *has_end = 0;
+    if (snprintf(path, sizeof(path), "%s/recording.txt", work) >= (int)sizeof(path) ||
+        snprintf(temporary, sizeof(temporary), "%s/recording.txt.salvage", work) >= (int)sizeof(temporary) || !is_file(path) ||
+        !(file = fopen(path, "rb")))
+        return -1;
+    if (fseek(file, 0, SEEK_END) || (length = ftell(file)) < 0 || (unsigned long)length > RECORDING_MAX ||
+        fseek(file, 0, SEEK_SET) || !(text = malloc((size_t)length + 1))) {
+        fclose(file);
+        return -1;
+    }
+    ok = fread(text, 1, (size_t)length, file) == (size_t)length;
+    fclose(file);
+    if (!ok) {
+        free(text);
+        return -1;
+    }
+    text[length] = '\0';
+    for (at = 0; at < (size_t)length; at = next) {
+        const char *newline = memchr(text + at, '\n', (size_t)length - at);
+        char line[64];
+        unsigned line_index, line_frame;
+        unsigned long long hash;
+        size_t copied;
+        if (!newline) break; /* a line the kill tore: no line */
+        next = (size_t)(newline - text) + 1;
+        /* A short copy of the line: sscanf on the whole text would measure all of it at every line. */
+        copied = next - at < sizeof(line) - 1 ? next - at : sizeof(line) - 1;
+        memcpy(line, text + at, copied);
+        line[copied] = '\0';
+        line[strcspn(line, "\r\n")] = '\0';   /* a line written with \r\n reads the same */
+        if (!strcmp(line, "start boot")) boot = started = 1;
+        else if (!strncmp(line, "start state ", 12)) started = 1;
+        else if (line[0] == 'E' && line[1] == ' ') ended = 1;
+        else if (line[0] == 'H' && sscanf(line, "H %u %u %llx", &line_index, &line_frame, &hash) == 3) {
+            index = line_index;
+            frame = line_frame;
+            cut = next;
+        }
+    }
+    *has_end = ended;
+    if (!started || (!ended && !cut)) {
+        free(text);
+        return -1;
+    }
+    if (!boot) {
+        char state[1400];
+        if (snprintf(state, sizeof(state), "%s/start.state", work) >= (int)sizeof(state) || !is_file(state)) {
+            free(text);
+            return -1;
+        }
+    }
+    if (ended) {
+        free(text);
+        *size = (unsigned long long)length;
+        return 2;
+    }
+    snprintf(end_line, sizeof(end_line), "E %u %u\n", index, frame);
+    ok = (file = fopen(temporary, "wb")) != NULL;
+    if (ok) {
+        written = fwrite(text, 1, cut, file);
+        ok = written == cut && fputs(end_line, file) >= 0;
+        ok = !fclose(file) && ok;
+    }
+    free(text);
+    if (!ok || rename(temporary, path)) {
+        remove(temporary);
+        return -1;
+    }
+    *size = (unsigned long long)cut + strlen(end_line);
+    return 1;
+}
+
+int ReplayFile_Salvage(const char *keep,
+                       void (*salvaged)(const char *file, unsigned long long recording_size, int had_end, void *context),
+                       void *context)
+{
+    static const char suffix[] = ".yfmreplay.parts";
+    char folder[1100], kept[CANON_MAX];
+    DIR *listing;
+    struct dirent *entry;
+    int count = 0;
+    if (snprintf(folder, sizeof(folder), "%s/replays", Paths_UserDir()) >= (int)sizeof(folder) ||
+        !(listing = opendir(folder)))
+        return 0;
+    kept[0] = '\0';
+    if (keep) {
+        char name[1200];
+        if (snprintf(name, sizeof(name), "%s.parts", keep) < (int)sizeof(name)) identity_of(name, kept, sizeof(kept));
+    }
+    while ((entry = readdir(listing))) {
+        char path[1300], identity[CANON_MAX], file[1300], marker[1400];
+        unsigned long long size = 0;
+        size_t length;
+        int got, has_end;
+        if (!ends_with(entry->d_name, suffix) || snprintf(path, sizeof(path), "%s/%s", folder, entry->d_name) >= (int)sizeof(path))
+            continue;
+        identity_of(path, identity, sizeof(identity));
+        if (kept[0] && !strcmp(identity, kept)) continue;
+        length = strlen(path) - strlen(".parts");
+        memcpy(file, path, length);
+        file[length] = '\0';
+        /* A pack's own folder, and a link or a file of that name: left alone. */
+        if (ReplayFile_PackRunning(file) || Mods_ImportIsLink(path) || !is_directory(path)) continue;
+        if (length >= sizeof(jobs[0].file)) {   /* longer than a pack takes (ReplayFile_PackStart) */
+            fprintf(stderr, "memories-pc: replay: %s cannot be recovered: its path is too long; left to the sweep\n", path);
+            continue;
+        }
+        /* Its salvage's pack failed at an earlier start (a disk full: told then, ReplayFile_SalvageFailed): the sweep's,
+         * not tried at every start. One whose pack was cut off (the game closed again) has no mark, and is tried again. */
+        if (snprintf(marker, sizeof(marker), "%s/" SALVAGE_FAILED, path) >= (int)sizeof(marker) || !access(marker, F_OK)) {
+            fprintf(stderr, "memories-pc: replay: %s could not be packed at an earlier start: left to the sweep\n", path);
+            continue;
+        }
+        got = end_at_last_hash(path, &size, &has_end);
+        /* One with its E line whose .yfmreplay is there (its pack ended, and the game went before it removed the
+         * folder): the sweep's. */
+        if (has_end && !access(file, F_OK)) continue;
+        if (got < 0) {
+            fprintf(stderr, "memories-pc: replay: %s cannot be recovered (no readable recording with a frame or an end in it, "
+                            "or its start state is missing): left to the sweep\n", path);
+            continue;
+        }
+        if (got == 1)
+            fprintf(stderr, "memories-pc: replay: %s had no end: the game was closed while it recorded; ended at its last "
+                            "frame\n", path);
+        else
+            fprintf(stderr, "memories-pc: replay: %s was stopped, but the game was closed while it was packed: packed now\n",
+                    path);
+        /* One that had no E line beside a .yfmreplay is a newer recording to that name: the older file goes now, so a
+         * pack of it that is cut off leaves an ended folder with no file, which the next start packs again (the rule
+         * above would give it to the sweep). */
+        if (got == 1 && !access(file, F_OK)) {
+            if (remove(file))
+                fprintf(stderr, "memories-pc: replay: the older %s could not be removed: the pack replaces it\n", file);
+            else
+                fprintf(stderr, "memories-pc: replay: the older %s was removed: this newer recording takes its name\n", file);
+        }
+        count++;
+        if (salvaged) salvaged(file, size, got == 2, context);
+    }
+    closedir(listing);
+    return count;
+}
+
+void ReplayFile_SalvageFailed(const char *file)
+{
+    char marker[1400];
+    FILE *mark;
+    if (snprintf(marker, sizeof(marker), "%s.parts/" SALVAGE_FAILED, file) >= (int)sizeof(marker) || access(marker, F_OK) == 0)
+        return;
+    if (!(mark = fopen(marker, "wb")) || fclose(mark))
+        fprintf(stderr, "memories-pc: replay: %s cannot be marked: its salvage is tried again at the next start\n", file);
+}
+
 /* --- playing ------------------------------------------------------------ */
 
 int ReplayFile_Open(const char *file, char *recording, size_t recording_size, char *state, size_t state_size,
@@ -1614,15 +1784,32 @@ int ReplayFile_NewName(char *path, size_t size)
 
 /* The name a restart leaves for the next start, in replays/`marker`: its
  * first line is the time it was made (seconds since the epoch), the second
- * the file. */
-static int set_marker(const char *marker, const char *file)
+ * the file, and for a jump the third `seek <frame>` (`seek` < 0: none). */
+static int set_marker(const char *marker, const char *file, long long seek)
 {
     char relative[64], path[1100];
     FILE *out;
     snprintf(relative, sizeof(relative), "replays/%s", marker);
     if (Paths_User(path, sizeof(path), relative) || !(out = fopen(path, "w"))) return -1;
     fprintf(out, "%lld\n%s\n", (long long)time(NULL), file);
+    if (seek >= 0) fprintf(out, "seek %lld\n", seek);
     return fclose(out) ? -1 : 0;
+}
+
+/* The third line of a marker: exactly `seek <decimal>`, the frame under UINT_MAX, its end of line dropped. */
+static int seek_line(const char *line, long long *frame)
+{
+    const char *digits = line + 5;
+    size_t count;
+    unsigned long long value = 0;
+    size_t i;
+    if (strncmp(line, "seek ", 5)) return -1;   /* first: a shorter line has nothing at line + 5 */
+    count = strspn(digits, "0123456789");
+    if (!count || count > 10 || digits[count]) return -1;
+    for (i = 0; i < count; i++) value = value * 10u + (unsigned)(digits[i] - '0');
+    if (value >= UINT_MAX) return -1;
+    *frame = (long long)value;
+    return 0;
 }
 
 /* A restart starts the game within seconds, a slow disk or an antivirus scan
@@ -1639,20 +1826,27 @@ static int set_marker(const char *marker, const char *file)
  * is fresh and removed. A stale one, one of the older format (no time line)
  * and one that cannot be removed (an antivirus holds it, a read-only folder:
  * it would be honoured at every start) are dropped, said on stderr, and never
- * honoured. 0 with `file`; REPLAY_MARKER_NONE (no marker); REPLAY_MARKER_DROPPED
- * (one was there and was not honoured: the caller tells the player). */
-static int take_marker(const char *marker, char *file, size_t size)
+ * honoured. A marker is two lines, or three where the third is exactly
+ * `seek <decimal>` (a jump before the first checkpoint, `seek` not NULL):
+ * anything else is dropped as well. 0 with `file` (and *seek, -1 for none);
+ * REPLAY_MARKER_NONE (no marker); REPLAY_MARKER_DROPPED (one was there and
+ * was not honoured: the caller tells the player). */
+static int take_marker(const char *marker, char *file, size_t size, long long *seek)
 {
-    char path[1100], stamp[40];
+    char path[1100], stamp[40], third[64], fourth[8];
     FILE *in;
     char *end;
-    long long made, now;
+    long long made, now, frame = -1;
+    int has_third, has_fourth;
+    if (seek) *seek = -1;
     /* Asked at every start: no folder is made for it (Paths_User would). */
     if (snprintf(path, sizeof(path), "%s/replays/%s", Paths_UserDir(), marker) >= (int)sizeof(path) ||
         !(in = fopen(path, "r")))
         return REPLAY_MARKER_NONE;
     if (!fgets(stamp, (int)sizeof(stamp), in)) stamp[0] = '\0';
     if (!fgets(file, (int)size, in)) file[0] = '\0';
+    has_third = fgets(third, (int)sizeof(third), in) != NULL;
+    has_fourth = has_third && fgets(fourth, (int)sizeof(fourth), in) != NULL;
     fclose(in);
     file[strcspn(file, "\r\n")] = '\0';
     /* Taken once: a replay that crashes the game does not come back at every start. */
@@ -1667,6 +1861,18 @@ static int take_marker(const char *marker, char *file, size_t size)
                 end == stamp ? 0LL : made, now);
         return REPLAY_MARKER_DROPPED;
     }
+    if (has_third) {
+        int whole = strchr(third, '\n') != NULL || !has_fourth;   /* not a line cut by the buffer */
+        const size_t end = strcspn(third, "\r\n");
+        /* Only the line's own end goes: a CR inside it ("seek 100\rmore") leaves the rest, which seek_line refuses. */
+        if (!strcmp(third + end, "\r\n") || !strcmp(third + end, "\n") || !strcmp(third + end, "\r")) third[end] = '\0';
+        if (!seek || !whole || has_fourth || seek_line(third, &frame)) {
+            fprintf(stderr, "memories-pc: replay: %s has a line after the file that is not `seek <frame>`%s, dropped\n", path,
+                    has_fourth ? " (or more lines)" : "");
+            return REPLAY_MARKER_DROPPED;
+        }
+        *seek = frame;
+    }
     return file[0] ? 0 : REPLAY_MARKER_DROPPED;
 }
 
@@ -1679,9 +1885,10 @@ static void drop_marker(const char *marker)
         fprintf(stderr, "memories-pc: replay: %s cannot be removed\n", path);
 }
 
-int ReplayFile_SetNext(const char *file) { return set_marker("next.txt", file); }
-int ReplayFile_TakeNext(char *file, size_t size) { return take_marker("next.txt", file, size); }
-int ReplayFile_SetNextRecord(const char *file) { return set_marker("next-record.txt", file); }
-int ReplayFile_TakeNextRecord(char *file, size_t size) { return take_marker("next-record.txt", file, size); }
+int ReplayFile_SetNext(const char *file) { return set_marker("next.txt", file, -1); }
+int ReplayFile_SetNextSeek(const char *file, unsigned frame) { return set_marker("next.txt", file, (long long)frame); }
+int ReplayFile_TakeNext(char *file, size_t size, long long *seek) { return take_marker("next.txt", file, size, seek); }
+int ReplayFile_SetNextRecord(const char *file) { return set_marker("next-record.txt", file, -1); }
+int ReplayFile_TakeNextRecord(char *file, size_t size) { return take_marker("next-record.txt", file, size, NULL); }
 void ReplayFile_DropNext(void) { drop_marker("next.txt"); }
 void ReplayFile_DropNextRecord(void) { drop_marker("next-record.txt"); }

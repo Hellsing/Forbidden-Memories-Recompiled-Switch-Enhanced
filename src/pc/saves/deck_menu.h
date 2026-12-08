@@ -24,6 +24,9 @@ void DeckMenu_HostClose(void);
 /* Whether the game's pads read as released: while the screen is open, and
  * until the buttons that closed it are let go. */
 int DeckMenu_HoldsPads(void);
+/* Asked for (the menu item, F6, a replay's A line) and not open yet: it opens at a later frame. A state does not
+ * keep the request, so a replay's checkpoint is not taken meanwhile. */
+int DeckMenu_Pending(void);
 /* Every presented frame (libetc.c): the menu item's state, and
  * MEMORIES_DECKS_AT=N[,N...] requests at frames, for checks. */
 void DeckMenu_Frame(unsigned frame);

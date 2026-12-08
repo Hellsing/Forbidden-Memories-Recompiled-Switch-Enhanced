@@ -1166,7 +1166,7 @@ static void describe_end(int status, char *text, size_t size, int *crashed)
             *crashed = code != 0xCFFFFFFFu;
             snprintf(text, size, "the game crashed: exception 0x%08lx %s", code, exception_name(code));
             if (!*crashed) snprintf(text, size, "the game was closed by Windows while not responding (0x%08lx)", code);
-        } else if (code == 3) {
+        } else if (code == 3 && !shared->exiting) { /* exiting: a status 3 the game chose (MEMORIES_REPLAY_STRICT) */
             *crashed = 1;
             snprintf(text, size, "the game stopped: abort() (exit code 3)");
         } else if (watch.hang_reported && !watch.recovered) {
@@ -1403,8 +1403,15 @@ static int run_monitor(int *status)
                 CloseHandle(game_process);
                 note_session("restart");
                 SetEnvironmentVariableA("MEMORIES_LOAD_STATE", NULL);
-                SetEnvironmentVariableA("MEMORIES_CONTROL", NULL); /* no client follows a restart */
-                shared->restart = 0;
+                /* No client follows a restart, but a replay's jump before its first checkpoint, whose client does. */
+                if (shared->restart_control_port) {
+                    char port[16];
+                    snprintf(port, sizeof(port), "%u", (unsigned)shared->restart_control_port);
+                    SetEnvironmentVariableA("MEMORIES_CONTROL", port);   /* the bound one: MEMORIES_CONTROL=0 too */
+                } else {
+                    SetEnvironmentVariableA("MEMORIES_CONTROL", NULL);
+                }
+                shared->restart = shared->restart_control_port = 0;
                 /* The first game's pipe end is gone with it: a new pipe. */
                 if (reader) {
                     WaitForSingleObject(reader, 1000);

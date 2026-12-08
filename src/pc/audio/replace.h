@@ -110,7 +110,8 @@ void AudioReplace_XaStop(void);
  * replaced clip and should not reach the mix. */
 int AudioReplace_XaSectorMuted(int lba);
 /* A save state was loaded: every replacement channel stops. `music_id` is
- * the song the loaded game is playing, or -1; it starts again from its top. */
+ * the song the loaded game is playing, or -1; it starts again from its top
+ * (logged as the game's own start is). */
 void AudioReplace_Reset(int music_id);
 /* The same, with the song and level read from the loaded game's driver:
  * defined beside SD_ResetMusicState (src/game/func_80049010.c). */

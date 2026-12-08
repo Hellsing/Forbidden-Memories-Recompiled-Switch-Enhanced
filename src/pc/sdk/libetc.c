@@ -34,6 +34,7 @@
 #include "pc/debug/monitor.h"
 #include "pc/debug/control.h"
 #include "pc/debug/recorder.h"
+#include "pc/debug/replay_remote.h"
 #include "pc/mods/mods.h"
 #ifdef _WIN32
 #include "pc/platform/win32.h"
@@ -394,6 +395,14 @@ __attribute__((noinline)) static int vsync(int mode, void *caller)
                     LOG(LOG_FRAMES, "frame interval over %u frames: mean %.0f us, deviation %.0f us, min %u us, max %u us",
                         intervals, mean, spread > 0 ? sqrt(spread) : 0.0, interval_min, interval_max);
                 }
+                {
+                    /* The HUD's audio line while a replay records or plays (the stepped mixer's FIFO), for a run
+                     * nobody watches: the counts are the totals since the FIFO started. */
+                    unsigned queued, dropped, underruns, skipped;
+                    if (Platform_AudioFifoStats(&queued, &dropped, &underruns, &skipped))
+                        LOG(LOG_FRAMES, "audio FIFO %u ms queued, underruns %u, skipped %u frames, dropped %u", queued * 1000u / 44100u,
+                            underruns, skipped, dropped);
+                }
 #ifdef _WIN32
                 {
                     unsigned lost, undone, skipped;
@@ -431,6 +440,9 @@ __attribute__((noinline)) static int vsync(int mode, void *caller)
         Memories_StatePoint(Memories_PresentedFrames());
         Recorder_Point(Memories_PresentedFrames()); /* MEMORIES_RECORD, MEMORIES_PLAY */
         Control_Point(); /* MEMORIES_CONTROL: the client's turn, at the same point */
+        /* The replay remote's presses, at the same point (a jump may load: does not return then). After the channel: a
+         * client's jump that landed at this point is answered first, before a press waiting for it starts another. */
+        ReplayRemote_Point();
     } else if (mode > 1) {
         /* A wait that quit cuts short brings no VBlank: without the second
          * test this spun at full speed from the quit on, never reaching the

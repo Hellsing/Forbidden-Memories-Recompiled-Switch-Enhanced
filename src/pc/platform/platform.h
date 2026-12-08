@@ -83,8 +83,12 @@ void Platform_OpenControls(void);
 int Platform_OpenFolder(const char *path);
 /* Open a web address in the player's browser; 0 on success. */
 int Platform_OpenUrl(const char *url);
-/* Re-exec with the original arguments; returns only on failure. */
+/* Re-exec with the original arguments; returns only on failure. A restart drops MEMORIES_CONTROL (no client follows it),
+ * unless Platform_RestartKeepsControl(port) was called before it: then the new game listens on that port, the one bound
+ * (a replay's jump before its first checkpoint, whose client follows; notes/agent-control.md, `seek`). Desktop only;
+ * Android's restart ignores it. */
 int Platform_RestartGame(void);
+void Platform_RestartKeepsControl(unsigned port);
 /* Show a VRAM rectangle (15-bit, or packed 24-bit RGB bytes) and pump events. */
 void Platform_Present(const uint16_t *vram, int stride, int x, int y, int w, int h, int rgb24);
 /* Nonzero when the window shows a 16:9 picture, which the game then draws
@@ -172,6 +176,31 @@ int Android_OfferStartupReport(const char *title, const char *message, const cha
  * `button` as SDL_ShowMessageBox. */
 struct SDL_MessageBoxData;
 int Android_ShowMessageBox(const struct SDL_MessageBoxData *data, int *button);
+/* android_report.c: a file of the app's replays/ (replays/received/ too) sent on, as the crash report is
+ * (notes/replays.md, "Android"). Android_ShareFile opens the system's share sheet with it attached, through
+ * ReportProvider's replays root (a content:// URI the chosen app is granted to read; no copy is made), `mime` its type
+ * and `subject` the share's subject: 1, or 0 with why. Android_SaveToDownloads copies it into the phone's Downloads
+ * (MediaStore, Android 10 and later: Android_DownloadsOffered says whether this device has it): 1 with the name
+ * Downloads gave it in `saved`, or 0 with why. On the game's thread (the Java calls run on its own stack). */
+int Android_DownloadsOffered(void);
+int Android_ShareFile(const char *path, const char *mime, const char *subject, char *why, size_t why_size);
+int Android_SaveToDownloads(const char *path, const char *mime, char *saved, size_t saved_size, char *why,
+                            size_t why_size);
+/* android.c: a replay taken in from outside the app (notes/replays.md, "Android"): the document File > Play
+ * replay... chose in the system's picker (Platform_ChooseReplay), one opened with the game from another app
+ * (open-replay.txt, Platform_TakeOpenedReplay) or a replay that reached the Mods import (Platform_ReceiveReplayFile,
+ * the copy it made, moved in at once, or copied from another volume). Each is copied into replays/received/ on a
+ * thread of its own, refused past REPLAY_RECEIVED_BYTES; Platform_ChosenReplay then answers with the copy (1), as on
+ * the desktop. While a copy
+ * runs, Platform_ReplayCopying is 1 with its bytes so far and in all (0 when not known), and
+ * Platform_StopReplayCopy stops it (its copy removed). Platform_ReplayPending: the picker has answered, or a copy
+ * runs or has ended, and Platform_ChosenReplay has not taken it yet (sdl.c draws the menu again for it). */
+int Platform_ReplayPending(void);
+int Platform_ReplayCopying(unsigned *done, unsigned *total);
+void Platform_StopReplayCopy(void);
+int Platform_OpenedReplayWaiting(void);
+int Platform_TakeOpenedReplay(char *why, size_t why_size);
+int Platform_ReceiveReplayFile(const char *path, char *why, size_t why_size);
 #endif
 /* PS1 digital pad bits, active high (Select 0x0001 ... Square 0x8000).
  * Async-signal-safe: it only reads a word written by Platform_Present. */
@@ -189,6 +218,10 @@ int Platform_WindowPointer(int *x, int *y, unsigned *buttons);
  * not press: scripted input and, on port 0, the mouse. Game > Japanese
  * buttons leaves these alone (button_layout.h). Async-signal-safe. */
 uint16_t Platform_PadFixedBits(int port);
+/* Port 0's bits from the window's own devices only, as ControlsRuntime reads them (the keyboard and the touch pad as
+ * bound, and the controllers): Platform_Pad(0) without MEMORIES_INPUT and without the mouse. The replay remote's pad
+ * (replay_remote.h). Desktop backends only. Main thread. */
+uint16_t Platform_DevicePad(void);
 /* Controllers (gamepad_evdev.c): polled once a frame on the main thread. */
 void Gamepad_Poll(unsigned frame);
 uint16_t Gamepad_Bits(int port);
@@ -299,6 +332,11 @@ void Platform_SetTickDue(uint64_t real_us);
 unsigned Platform_VBlankCount(void);
 void Platform_SetClockRate(int percent);
 int Platform_ClockRate(void);
+/* A replay's seek runs to its target (recorder.c, Recorder_Seek): on, the audio device is given none of the frames
+ * the game mixes (what it had queued is dropped, and it fades out on its dry queue: fifo.h, AudioFifo_Drop); off, at
+ * the landing, it is fed again (it primes and fades in) and the pacer's grid starts from now, as after a pause, so
+ * it does not try to catch up the time the run took. What the game mixes and sees is the same either way. */
+void Platform_SetFastForward(int on);
 /* Game frames per second at the current speed; 0 when paused or uncapped. */
 float Platform_GameHz(void);
 void Platform_StepFrame(void);
@@ -308,6 +346,10 @@ void Platform_StepFrame(void);
  * the time it waited counts for nothing when it goes on. */
 void Platform_ControlAttach(int attached);
 void Platform_ControlHold(int held);
+/* 1 in the clock's interrupt (MEMORIES_CLOCK=interrupt, MEMORIES_PROFILE), where the
+ * game's interrupt code cuts into anything: no lock, no malloc, no file. Never with the
+ * default clock, whose interrupt work runs where the game calls in. */
+int Platform_InInterrupt(void);
 /* Waiting for a client before one is attached (the watchdog still on):
  * a heartbeat for the freeze watches. */
 void Platform_ControlIdle(void);

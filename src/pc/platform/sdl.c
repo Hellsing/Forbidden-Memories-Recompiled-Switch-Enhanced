@@ -38,6 +38,8 @@
 #include "pc/debug/crash_test.h"
 #include "pc/debug/control.h"
 #include "pc/debug/hud.h"
+#include "pc/debug/recorder.h"
+#include "pc/debug/replay_remote.h"
 #include "pc/guest/state.h"
 #include "save_icon.h"
 #include "touch_pad.h"
@@ -528,16 +530,12 @@ int Platform_ChosenReplay(char *path, size_t size, char *why, size_t why_size)
     snprintf(path, size, "%s", replay_pick.path);
     return 1;
 }
-#else
-void Platform_ChooseReplay(void) {}
-int Platform_ChosenReplay(char *path, size_t size, char *why, size_t why_size)
-{
-    (void)path, (void)size, (void)why, (void)why_size;
-    return 0;
-}
-#endif
+#endif /* Android's are android.c's: the system's picker, the document copied into replays/received/ */
 static int panel_overlay(void);
 static void open_panel(int kind);
+#ifdef SDL_PLATFORM_ANDROID
+static int replay_hand_over(const char *zip, char *why, size_t why_size);
+#endif
 static int mods_read_clipboard(char *out, size_t capacity)
 {
     char *text = SDL_GetClipboardText();
@@ -725,6 +723,7 @@ static void open_panel(int kind)
         /* and HD pack... downloads the release's HD pack into it */
         HdPack_SetNet(Platform_HdNet());
         ModsWindow_SetImport(Platform_PickModZip, Platform_PickedModZip, Platform_FetchModZip);
+        ModsWindow_SetReplayHandOver(replay_hand_over); /* a replay that reaches it is played */
         /* and Mods folder... takes a folder of the phone's storage */
         ModsWindow_SetFolderPicker(Platform_PickModsFolder, Platform_PickedModsFolder);
         ModsWindow_SetFolderAccess(Platform_ModsFolderAccess, Platform_AskModsFolderAccess,
@@ -781,6 +780,16 @@ static void panel_after(int tapped)
 static void pump(void);
 
 #ifdef SDL_PLATFORM_ANDROID
+/* A replay that reached the Mods import (ModsWindow_SetReplayHandOver): copied into replays/received/ as one opened
+ * with the game is, and the panel closes at the end of its tick, for the Play question (menu.c). */
+static int replay_handed_over;
+static int replay_hand_over(const char *zip, char *why, size_t why_size)
+{
+    if (!Platform_ReceiveReplayFile(zip, why, why_size)) return 0;
+    replay_handed_over = 1;
+    return 1;
+}
+
 /* A .zip opened with the game from another app (OpenWith.java; "Open with"
  * or Share): twice a second, whether it left its record, and then the Mods
  * panel opens on the import of that file, which asks before it imports. The
@@ -799,7 +808,19 @@ static void open_with(void)
     int taken, shown = Panel_Shown();
     if (now - checked < 500) return;
     checked = now;
-    if (current_frame < 60 || !Platform_OpenedModWaiting()) return;
+    if (current_frame < 60) return;
+    /* A .yfmreplay opened with the game (OpenWith.java routes it by its name to open-replay.txt): copied into
+     * replays/received/, then the Play question (menu.c), when nothing else is up. */
+    if (Platform_OpenedReplayWaiting()) {
+        if (Menu_NoticeShown() || Menu_IsOpen() || shown) return;
+        if (!Platform_TakeOpenedReplay(why, sizeof(why))) {
+            static const char *const ok[] = {"OK"};
+            Menu_ShowNotice("Replay not played", why, ok, 1, 0, NULL);
+        }
+        menu_dirty = 1;
+        return;
+    }
+    if (!Platform_OpenedModWaiting()) return;
     if (Menu_NoticeShown() || Menu_IsOpen() || shown == PANEL_CONTROLS || ModsWindow_ImportBusy(shown == PANEL_MODS))
         return;
     if (shown != PANEL_MODS) open_panel(PANEL_MODS);
@@ -1506,20 +1527,24 @@ static SDL_AtomicInt audio_underruns; /* the audio thread adds, the HUD reads */
 
 static void SDLCALL feed(void *userdata, SDL_AudioStream *to, int additional, int total)
 {
-    static int16_t buffer[256 * 2];
+    static int16_t buffer[4096 * 2];
     static uint64_t previous_ns;
     static int previous_bytes; /* what the previous callback put: the time the gap since it should be */
     uint64_t now_ns = SDL_GetTicksNS();
+    /* Whole 256-frame steps, as many as cover what was asked (the mixer's own steps: platform_common.c). */
+    size_t frames = additional > 0 ? ((size_t)additional + 256u * sizeof(int16_t) * 2 - 1) / (256u * sizeof(int16_t) * 2) * 256u : 0;
     int put = 0;
     (void)userdata;
     (void)total;
     if (AudioLate_Is(previous_ns, now_ns, previous_bytes)) SDL_AddAtomicInt(&audio_underruns, 1);
     previous_ns = now_ns;
-    while (additional > 0) {
-        Platform_ThreadMix(buffer, 256); /* the mix, or the stepped mixer's frames (platform.h) */
-        SDL_PutAudioStreamData(to, buffer, (int)sizeof(buffer));
-        additional -= (int)sizeof(buffer);
-        put += (int)sizeof(buffer);
+    while (frames) {
+        /* The pull whole, so the stepped mixer's FIFO knows the device's period (fifo.h, AudioFifo_Burst). */
+        const size_t pull = frames < 4096 ? frames : 4096;
+        Platform_ThreadMix(buffer, pull); /* the mix, or the stepped mixer's frames (platform.h) */
+        SDL_PutAudioStreamData(to, buffer, (int)(pull * sizeof(int16_t) * 2));
+        frames -= pull;
+        put += (int)(pull * sizeof(int16_t) * 2);
     }
     previous_bytes = put;
 }
@@ -1532,9 +1557,17 @@ void Platform_AudioStats(int *queued_frames, unsigned *underruns)
 
 int HERE(Platform_StartAudio)(void (*mix)(int16_t *, size_t))
 {
-    const char *dump = getenv("MEMORIES_DUMP_AUDIO");
+    const char *dump = getenv("MEMORIES_DUMP_AUDIO"), *reverb = getenv("MEMORIES_DUMP_REVERB");
     SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, 44100};
     sigset_t previous;
+    if (reverb && *reverb) {
+        char events[1024];
+        FILE *frames = fopen(reverb, "wb"), *changes;
+        snprintf(events, sizeof(events), "%s.txt", reverb);
+        changes = frames ? fopen(events, "w") : NULL;
+        if (changes) Spu_SetReverbDump(frames, changes);
+        else if (frames) fclose(frames);
+    }
     if (dump || getenv("MEMORIES_NO_AUDIO") || getenv("MEMORIES_HEADLESS") || !window) {
         return Platform_StartSilentAudio(mix, dump);
     }
@@ -2792,6 +2825,8 @@ static void pump(void)
     }
     Gamepad_Poll(current_frame);
     if (HostActions_Run(&quit)) menu_dirty = 1;
+    /* While a player's replay plays, the pad is its remote (replay_remote.h), unless a menu, a notice or a panel has it. */
+    if (ReplayRemote_Poll(Menu_IsOpen() || Menu_NoticeShown() || Panel_Shown())) menu_dirty = 1;
     /* A notice answers a controller and keeps the game's input at rest. */
     ControlsRuntime_Hold(Menu_NoticeShown() || (bar_pad && !Panel_Shown()));
     {
@@ -2817,6 +2852,12 @@ static void pump(void)
 #endif
     if (Panel_Shown()) {
         if (Panel_Tick()) menu_dirty = 1;
+#ifdef SDL_PLATFORM_ANDROID
+        /* A replay the Mods import handed over (replay_hand_over): its question is the game's notice, over the
+         * picture, so the panel goes. */
+        if (replay_handed_over && Panel_Shown() == PANEL_MODS) Panel_Close();
+        replay_handed_over = 0;
+#endif
         if (!Panel_Shown()) panel_after(0);
     }
     if(controls_window) {
@@ -3910,6 +3951,12 @@ uint16_t Platform_PadFixedBits(int port)
     return port == 0 ? (uint16_t)((ControlsRuntime_Blocked()?0:(mouse_bits | wheel_now | touch_bits)) | scripted_bits) : scripted_bits2;
 }
 
+uint16_t Platform_DevicePad(void)
+{
+    /* Not the mouse's bits: a click in a paused window would step it (Cross), a wheel jump about. */
+    return (uint16_t)(ControlsRuntime_Keyboard() | (ControlsRuntime_Blocked() ? 0 : touch_bits) | Gamepad_Bits(0));
+}
+
 int Platform_PadConnected(int port) { return port == 0 || Gamepad_Connected(port) || Platform_ScriptedPad2(); }
 
 /* MEMORIES_SDL_SCRIPT="200:click:20:13,260:move:60:69,420:key:escape": events
@@ -4123,6 +4170,13 @@ void HERE(Platform_Frame)(unsigned frame)
     Tower_Frame();
     Update_Frame();
     if (Menu_TakeChanged()) menu_dirty = 1;
+#ifdef __ANDROID__
+    /* The menu takes the recorder's notices where it is drawn, which is only when something asks for it: on a phone
+     * nobody touches (a recording stopped by a control client, one recovered at startup) nothing else would. */
+    if (window && !Menu_NoticeShown() && Recorder_NoticeWaiting()) menu_dirty = 1;
+    /* ...and a replay taken in (android.c): the picker's answer, the copy's progress and its end. */
+    if (window && Platform_ReplayPending()) menu_dirty = 1;
+#endif
     if (window) {
         run_event_script(frame);
     }

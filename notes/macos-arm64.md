@@ -61,7 +61,21 @@ Guest-visible allocations use the registered 32-bit token arena, 512 MiB from
 game's stacks have fixed tokens (`0xE0000000` and `0xE1000000`, 8 MiB each,
 registered after the mods have loaded). Tokens start at `0xD0000000` and only come
 below it after a wrap: a save state holds the globals by token, so they stay
-where older states expect them. A freed span
+where older states expect them. A code mod's variables (`GuestRuntime_ModGlobals`,
+around `MemoriesModRegisterGlobals` in `object_loader.c`) go below it instead, first
+fit from `0xC0000000`: they register when the mod loads, after whatever the guest
+heap took before it, which differs from one start to the next (a play first lays the
+replay's settings over the player's: `Settings_OverrideNamed` and its prefix masks,
+0x6100 bytes the recording did not have), and a state needs them at the tokens it saved, which
+nothing rewrites (issue #567: a from-here replay with the default code mods on was
+refused on Android). The heap comes there only after a wrap, and a mod's variable
+given back does not pull the heap's cursor down to it. The same mods activated in
+the same order get the same tokens, and a play activates a replay's mods in their
+load order, equal ones in the order the recording put them in place. A code mod
+turned on mid-session whose load order puts it ahead of one already loaded, or one
+turned off after its code loaded (code stays), leaves its session's variables where
+a play would not put them: a recording from here is then refused at its start
+([replays.md](replays.md), `Mods_CodeAsAtStart`). A freed span
 can be reused even when a larger temporary allocation moved the cursor above
 it; exhaustion retries from the arena base before failing. The search walks the
 regions in address order, each once, so a big allocation past tens of thousands
@@ -96,8 +110,9 @@ use the generated map's address ordering to search logarithmically, then check
 every equal-address candidate's current overlay residency. No callable target
 is cached across a module switch; the interpreter fallback is unchanged.
 
-Texture-pack tables, resampled pixels and decoded PNG caches are exclusively
-host data with LP64 pointers. Their allocations retain native libc ownership
+Texture-pack tables, resampled pixels, decoded PNG caches, fusion rules and the
+cards' art records and the buffers they are made in (`src/pc/cards/card_art_cache.c`,
+`art.c`) are exclusively host data with LP64 pointers. Their allocations retain native libc ownership
 and consume no guest tokens. They are rebuilt by the renderer rather than
 serialized as guest heaps. A parsed manifest (`src/pc/mods/json.c`) and the overlap
 report (`overlap.c`) are host data too: only `src/pc` reads them, through 64-bit
@@ -108,9 +123,34 @@ state loaded in another session would leave the pointer stale. The translated bu
 renames `malloc` but not `strdup`, so a copy kept in such a block comes from
 `saved_text` (`src/pc/mods/saved_text.inc`). A model's name and path and a starter
 deck's name are copies, and a model's `base` is a card id once the cards are built.
-Statics of `src/pc` are not in a state, so `definitions[]` and the like may. A state from before this (no `REGIONS_FORMAT` in
-its last region) is refused: its heap tokens do not match. Game allocations, guest
+Statics of `src/pc` are not in a state, so `definitions[]` and the like may: their units' variables
+register without the game's flag (`MEMORIES_REGION_GAME`), so a load checks them by identity and leaves
+their values as they were. A block only such statics point at must then not be on the guest heap either
+(#573): a load in another session frees each live block whose token a saved one meets (one with the same
+token and length it keeps and overwrites), and the static goes on pointing at the freed block. So the
+window's menu layer, picture and canvases (`src/pc/platform/sdl.c`), the menu font's glyphs (`menu.c`;
+`Menu_TextBitmap`'s picture, which a mod holds, stays on the guest heap) and the overlays' (`src/pc/text/overlay_text.c`), the settings and a
+replay's hold on them (`settings.c`) and the crash report's text (`android_report.c`) are host-heap units
+too, and each mod's started settings are a static pool in `mods.c`. A state from before this (no `REGIONS_FORMAT` in
+its last region) is refused: its heap tokens do not match. So is one of an earlier
+`REGIONS_FORMAT` (4 since the blocks above left the arena, 3 since the cards' art records did), and with it a `.yfmreplay`
+recorded from here on arm64 by such a build: its start state is that kind of state. Game allocations, guest
 globals, mod storage and callback bridges keep their registered memory contracts.
+The log (stderr, logcat on Android) says which check refused a region table and the regions it was about
+(`ARM64 state: region table refused: saved region N (guest ..., flags ..., identity ...): ...`, with where a
+variable of that identity is registered now), and, for a load that frees live blocks, how much of the live
+heap went (`ARM64 state: heap: K saved blocks kept in place, P put back; F live blocks (B bytes) freed for
+them`; a load in the same session frees none and says nothing). A load that frees live blocks did not start
+from the heap its state was saved over. A play from here did until #573, since its start lays the replay's
+settings over the player's before anything the recording had (the named overlay and the prefix masks, 0x6100
+bytes at first): every later token moved, and the start state's load freed 117 live blocks (4.9 MB), the
+menu layer among them. That hold is on the host heap now (`settings.c`), and such a play starts its guest
+heap as the recording did, for the blocks every session makes as it starts. Guest-heap blocks that only
+statics hold are left where they are allocated later or elsewhere: `mods.c`'s text stamps, the Mods
+window's values (`mods_window.c`), and a code mod's own blocks (a mod's variables are not in a state
+either). A load that frees live blocks, which the `heap:` line says, can still free one of those. A code
+mod's fixed-address mappings are in a state, and the mod takes one a load made back when it maps it again
+([pc-build.md](pc-build.md), "Fixed requests").
 
 ## Code and test entry points
 

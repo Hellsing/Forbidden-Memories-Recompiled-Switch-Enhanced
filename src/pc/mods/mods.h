@@ -309,11 +309,32 @@ const struct JsonValue *Mods_Manifest(int mod);
 long Mods_EachFusion(const char *id, int (*each)(const struct JsonValue *, long, void *), void *context, char *error,
                      size_t error_size);
 unsigned Mods_FusionsHash(int mod); /* 0 with none */
+/* A mod that memory ran out for as it was applied: listed for the next start, which
+ * this makes happen, once (mod_budget.h). The player sees `why` on it in the Mods
+ * window. If there can be no restart it comes back with the mod off, and the game goes
+ * on without it. Mods_SetRestart says how, Mods_Applied that the start got through.
+ * While a replay is held nothing is listed and nothing restarts: the replay's mods are
+ * not the player's. */
+void Mods_RefuseApplying(const char *id, const char *why);
+void Mods_SetRestart(int (*restart)(void), unsigned build);
+void Mods_Applied(void);
+int Mods_Refused(int mod); /* off for this run for lack of memory; its status says why */
+/* How many Mods_RefuseApplying went on without the mod (no restart) in this process: what
+ * they added before the refusal (a mod's cards, when its fusions are refused) stays. */
+int Mods_RefusedInPlace(void);
+/* 1 when this process loaded the code of exactly the mods on now, in the order a play of a recording made now would
+ * load it (their load order; equal ones by when each went in place, as `F mod-set:` lists them). 0 when a code mod
+ * was turned on in place ahead of one loaded before it, or turned off after its code loaded (code is never
+ * unloaded); `which` then names the first mod that differs. -1 when a code mod that is still on loaded its object and
+ * then failed to start (it is broken: every start does the same, and a recording leaves it out); `which` names it.
+ * The translated build keeps a code mod's variables where that order put them (GuestRuntime_ModGlobals), so such a
+ * session's start state cannot load in the play's process. */
+int Mods_CodeAsAtStart(char *which, size_t size);
 /* "cards", also not in the manifest: read for Mods_VisitCards and kept until
  * Mods_CardsRelease, as Cards_Build ends; or a document of them for the caller, which
  * Json_Frees it. */
 unsigned Mods_CardsHash(int mod); /* 0 with none */
-struct JsonDocument *Mods_CardsDocument(int mod);
+struct JsonDocument *Mods_CardsDocument(int mod, int *no_memory); /* NULL, and *no_memory if that is why */
 void Mods_CardsRelease(void);
 long Mods_FusionsSize(int mod); /* bytes in the file, 0 for none */
 const char *Mods_Metadata(int mod, const char *key);
@@ -544,6 +565,8 @@ int Mods_ReplayPosition(int mod);
  * until the game restarts, and what refuses a change says so (Mods_ReplayLockMessage, the text every refusal gives:
  * the Mods window, Mods_Apply, the profile save). */
 void Mods_ReplayOver(void);
+/* A seek back from the end plays the replay again (recorder.c, Recorder_Seek): it is in play, not over. */
+void Mods_ReplayPlaysAgain(void);
 const char *Mods_ReplayLockMessage(void);
 /* The target the code mods' objects are made for ("i386", "x86_64-windows"...): a code fingerprint is compared only
  * between recordings and games of one target. */

@@ -10,6 +10,7 @@
 #include "cards.h"
 #include "game/duel_card_origin.h"
 #include "art.h"
+#include "card_art_cache.h"
 #include "card_layout.h"
 #include "card_layout_art.h"
 #include "card_notes.h"
@@ -375,7 +376,8 @@ static unsigned char own_password[CARD_TABLE_ID_END];
  * parts are the card's own, and the card's own title plate. */
 #define ART_PICTURE 1
 #define ART_THUMBNAIL 2
-static unsigned char *art_records[CARD_TABLE_ID_END];
+static int art_handles[CARD_TABLE_ID_END]; /* card_art_cache.h: read when the card is seen */
+static int art_bigger; /* some PNG is bigger than the console's picture (add_full_picture) */
 static unsigned char art_parts[CARD_TABLE_ID_END];
 static unsigned char *plates[CARD_TABLE_ID_END];
 /* Field-only artwork ("field_art"): a card's picture and CLUT (art.h's
@@ -1633,7 +1635,8 @@ static void add_entry(const char *mod, const char *directory, int index, const J
     const char *setting = Json_String(Json_Member(entry, "count_setting"), NULL);
     const char *description = Json_String(Json_Member(entry, "description"), NULL);
     const JsonValue *password_value = Json_Member(entry, "password");
-    unsigned char *record = NULL, *title = NULL, *named_plate = NULL, *field_art_record = NULL;
+    int art_handle = 0;
+    unsigned char *title = NULL, *named_plate = NULL, *field_art_record = NULL;
     int parts = 0;
     int base = 0, count, n, value, has_password;
     unsigned stats, password = CARD_PASSWORD_NONE, entry_fusion_groups = 0;
@@ -1934,18 +1937,21 @@ static void add_entry(const char *mod, const char *directory, int index, const J
                 if (!title) title = calloc(1, CARD_TITLE_BYTES);
                 ok = title && CardArt_TitleFromImage(path, title, why, sizeof(why));
             } else {
-                if (!record) record = calloc(1, CARD_ART_RECORD);
-                ok = record && (k == 0 ? (see_through ? CardArt_FromImageSeeThrough(path, record, why, sizeof(why))
-                                                      : CardArt_FromImage(path, record, why, sizeof(why)))
-                                       : (see_through ? CardArt_ThumbnailFromImageSeeThrough(path, record, why, sizeof(why))
-                                                      : CardArt_ThumbnailFromImage(path, record, why, sizeof(why))));
+                /* The picture is made when the card is seen; the file is looked at now. */
+                int ignored[6];
+                ok = CardArt_Crop(path, CARD_THUMB_WIDTH, CARD_THUMB_HEIGHT, &ignored[0], &ignored[1], &ignored[2],
+                                  &ignored[3], &ignored[4], &ignored[5]);
+                if (!ok) snprintf(why, sizeof(why), "%s is not a PNG it could read", path);
+                if (ok && (ignored[2] > CARD_THUMB_WIDTH || ignored[3] > CARD_THUMB_HEIGHT)) art_bigger = 1;
                 if (ok) parts |= k == 0 ? ART_PICTURE | ART_THUMBNAIL : ART_THUMBNAIL;
                 if (ok) snprintf(full[k], sizeof(full[k]), "%s", path);
             }
             if (!ok) Mods_Note(mod, "cards[%d]: \"%s\": %s", index, keys[k], why);
         }
-        if (parts & ART_PICTURE) add_full_picture(full[0], record, 0, see_through);
-        if (parts & ART_THUMBNAIL) add_full_picture(full[1][0] ? full[1] : full[0], record, 1, see_through);
+        if (parts) {
+            art_handle = ArtCache_Add(mod, index, full[0][0] ? full[0] : NULL, full[1][0] ? full[1] : NULL, see_through);
+            if (!art_handle) parts = 0;
+        }
     }
     /* Field-only artwork: its own PNG, never shared with "art" and never
      * patched into the card's own record, so only the field cutout ever
@@ -2086,7 +2092,7 @@ static void add_entry(const char *mod, const char *directory, int index, const J
          * the same card without one does not keep an earlier mod's. */
         own_password[id] = (unsigned char)(has_password != 0);
         if (has_password) passwords[id] = password;
-        art_records[id] = parts ? record : NULL;
+        art_handles[id] = parts ? art_handle : 0;
         art_parts[id] = (unsigned char)parts;
         field_art_records[id] = field_art_record;
         if (title) {
@@ -2282,6 +2288,8 @@ void Cards_Build(void)
     /* Nothing goes on pointing into the mods' "cards": they are read once. */
     read_own_fusions();
     Mods_CardsRelease();
+    /* Their pictures come when each card is first seen (own_art). */
+    if (art_bigger) TexturePack_PrepareMade();
 }
 
 /* --- what the game asks -------------------------------------------- */
@@ -2617,11 +2625,108 @@ static void patch(unsigned char *to, const unsigned char *from, size_t bytes)
 
 /* Whose artwork a card shows for `part`: its own, else its base's (a retail
  * card a mod replaced), else none (0). */
+static void art_shown(int id);
+
+/* A card's own art record, which only stays until the next one is asked for; it may
+ * prove to have less than the entry promised (a PNG that does not read). The pictures
+ * bigger than the console's can only be told from the made bytes, so now. */
+static const unsigned char *own_art(int id, int part)
+{
+    int handle = art_handles[id], parts = 0;
+    const char *art, *thumbnail;
+    const unsigned char *record = ArtCache_Record(handle, &parts);
+    if (!record && parts < 0) return NULL; /* not now: see Cards_PrepareArt */
+    if (!record) parts = 0;
+    if (art_parts[id] != (unsigned char)parts) art_parts[id] = (unsigned char)parts;
+    if (!record || !(parts & part)) return NULL;
+    if (ArtCache_FirstSight(handle)) {
+        int see_through = ArtCache_SeeThrough(handle);
+        ArtCache_Paths(handle, &art, &thumbnail);
+        if ((parts & ART_PICTURE) && art) add_full_picture(art, record, 0, see_through);
+        if (thumbnail || art) add_full_picture(thumbnail ? thumbnail : art, record, 1, see_through);
+    }
+    if (art_bigger) art_shown(id);
+    return record;
+}
+
+/* The cards whose records went out last, while some PNG is bigger than the console's
+ * picture: what VRAM may hold of them is drawn from the PNG only once its made bytes
+ * are known (add_full_picture), and those are made when a card is first seen in this
+ * run. A state keeps the list (Cards_ArtShown), so that its load in another run (a
+ * replay from a start state, a state loaded after a restart) knows them again before
+ * the next frame: else those cards stay at the console's size until read again, and a
+ * replay's frames are not the recording's. 80 is the decks the duel copies, the rest
+ * what a screen holds besides. */
+#define ART_SHOWN CARDS_ART_SHOWN
+static unsigned short art_shown_ids[ART_SHOWN];
+static unsigned art_shown_next;
+
+/* A card first drawn in the clock's tick (MEMORIES_CLOCK=interrupt: a signal on this very thread) comes here
+ * too, between any two steps of a call it cut into: the slot is taken in one compare-and-swap, so the two
+ * never take the same one, and the ring skips none. At worst both add the same card, which a load reads twice. */
+static void art_shown(int id)
+{
+    unsigned i, at, next;
+    for (i = 0; i < ART_SHOWN; i++) if (art_shown_ids[i] == id) return;
+    at = __atomic_load_n(&art_shown_next, __ATOMIC_RELAXED);
+    do {
+        next = (at + 1) % ART_SHOWN;
+    } while (!__atomic_compare_exchange_n(&art_shown_next, &at, next, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+    art_shown_ids[at] = (unsigned short)id;
+}
+
+int Cards_ArtShown(unsigned short *ids, int max)
+{
+    int count = 0;
+    unsigned i;
+    /* Oldest first, so a load puts them back in the same order. */
+    for (i = 0; i < ART_SHOWN && count < max; i++) {
+        unsigned short id = art_shown_ids[(art_shown_next + i) % ART_SHOWN];
+        if (id) ids[count++] = id;
+    }
+    return count;
+}
+
+void Cards_ArtShownLoaded(const unsigned short *ids, int count)
+{
+    int i;
+    memset(art_shown_ids, 0, sizeof(art_shown_ids));
+    art_shown_next = 0;
+    for (i = 0; i < count; i++) {
+        int id = ids[i];
+        if (id < 1 || id > gCard_nCount || !art_handles[id]) continue;
+        /* Seen in this run already: its made bytes are known. */
+        if (ArtCache_Seen(art_handles[id])) art_shown(id);
+        else own_art(id, ART_THUMBNAIL);   /* every record has its thumbnail */
+    }
+}
+
 static int art_of(int id, int part)
 {
     if (!Cards_Valid(id)) return 0;
     if (art_parts[id] & part) return id;
     return art_parts[Cards_BaseId(id)] & part ? Cards_BaseId(id) : 0;
+}
+
+void Cards_ArtAhead(const unsigned short *ids, int count)
+{
+    int handles[CARDS_ART_AHEAD], used = 0, i;
+    for (i = 0; i < count && used < CARDS_ART_AHEAD; i++) {
+        int from = art_of((short)ids[i], ART_THUMBNAIL);
+        if (from) handles[used++] = art_handles[from];
+    }
+    if (used) ArtCache_Prefer(handles, used);
+}
+
+static const unsigned char *translated_plate(int id);
+
+void Cards_PrepareArt(int id)
+{
+    int from;
+    if (!Cards_Valid(id)) return;
+    if ((from = art_of(id, ART_PICTURE)) != 0) own_art(from, ART_PICTURE);
+    if ((from = art_of(id, ART_THUMBNAIL)) != 0) own_art(from, ART_THUMBNAIL);
+    if (!names[id]) translated_plate(Cards_BaseId(id)); /* which is set once, and allocates */
 }
 
 /* The plate of a retail card a translation renames (its name, string
@@ -2699,7 +2804,7 @@ int Cards_ArtOverridden(void)
 
 void Cards_PatchArtRecord(int id, unsigned char *record)
 {
-    const unsigned char *translated;
+    const unsigned char *translated, *own;
     int from;
     if (!Cards_Valid(id)) return;
     if (override_id && id == override_id && override_record) {
@@ -2709,7 +2814,8 @@ void Cards_PatchArtRecord(int id, unsigned char *record)
         patch(record, override_record, CARD_THUMB_PIXELS);
         return;
     }
-    if ((from = art_of(id, ART_PICTURE)) != 0) patch(record, art_records[from], CARD_TITLE_PIXELS);
+    if ((from = art_of(id, ART_PICTURE)) != 0 && (own = own_art(from, ART_PICTURE)) != NULL)
+        patch(record, own, CARD_TITLE_PIXELS);
     /* The plate is not reported: it sits in the middle of the sector that
      * also ends the base's palette, and a write inside a delivery drops all
      * of it (texture_dump.c, forget), so a copy with only a name of its own
@@ -2720,8 +2826,8 @@ void Cards_PatchArtRecord(int id, unsigned char *record)
     } else if (!names[id] && (translated = translated_plate(Cards_BaseId(id))) != NULL) {
         memcpy(record + CARD_TITLE_PIXELS, translated, CARD_TITLE_BYTES);
     }
-    if ((from = art_of(id, ART_THUMBNAIL)) != 0) {
-        patch(record + CARD_THUMB_PIXELS, art_records[from] + CARD_THUMB_PIXELS, CARD_THUMB_BLOCK);
+    if ((from = art_of(id, ART_THUMBNAIL)) != 0 && (own = own_art(from, ART_THUMBNAIL)) != NULL) {
+        patch(record + CARD_THUMB_PIXELS, own + CARD_THUMB_PIXELS, CARD_THUMB_BLOCK);
     }
     if (override_id && id == override_id && override_plate) {
         /* A pack shown by its cover card's art: the pack's name on the plate. */
@@ -2734,7 +2840,8 @@ void Cards_PatchArtRecord(int id, unsigned char *record)
 void Cards_PatchThumbnail(int id, unsigned char *block)
 {
     int from = art_of(id, ART_THUMBNAIL);
-    if (from) patch(block, art_records[from] + CARD_THUMB_PIXELS, CARD_THUMB_BLOCK);
+    const unsigned char *own = from ? own_art(from, ART_THUMBNAIL) : NULL;
+    if (own) patch(block, own + CARD_THUMB_PIXELS, CARD_THUMB_BLOCK);
 }
 
 /* The card's own field_art record (picture at CARD_ART_PIXELS, CLUT at

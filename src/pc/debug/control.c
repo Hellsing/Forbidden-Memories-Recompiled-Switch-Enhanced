@@ -4,8 +4,10 @@
 #include "control_net.h"
 #include "control_protocol.h"
 #include "recorder.h"
+#include "replay_seek.h"
 #include "pc/guest/image.h"
 #include "pc/guest/state.h"
+#include "pc/guest/state_pages.h"
 #include "symbols.h"
 #include "pc/platform/platform.h"
 #include "pc/platform/title_jump.h"
@@ -17,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* The scratchpad through the port's view (image.h): something else may
  * hold the retail 0x1F800000 (an Android app's Java heap). */
@@ -25,10 +28,12 @@
 #define WAIT_MS 10            /* how long a blocked wait sleeps before it pumps the window again */
 
 static enum { UNREAD, OFF, ON } channel;
+static unsigned listen_port; /* the port it listens on (start): a restart for a jump that fails listens there again */
 static int attached;      /* a client is connected */
 static int running;       /* a `step` is being run */
 static unsigned target;   /* the VBlank count it runs to */
 static int owed;          /* the "ok" of a `step` or a `load`, sent at the next stop */
+static int seeking;       /* a `seek` runs to its target (Recorder_Seek): its "ok" goes out where it lands */
 static int send_failed;
 static volatile uint16_t pads[2];
 static volatile int pad2_set;
@@ -102,6 +107,21 @@ static void send_stopped(void)
     send_line(reply);
 }
 
+/* A seek's "ok frame F vblank V": where it landed, in the replay's own numbering (the H lines'). */
+static void send_landed(void)
+{
+    unsigned frame = 0, vblank = 0, files_failed = 0;
+    char why[300];
+    if (Recorder_SeekLanded(&frame, &vblank, &files_failed, why, sizeof(why)) < 0) {
+        send_error(why);
+        return;
+    }
+    snprintf(reply, sizeof(reply), "ok frame %u vblank %u", frame, vblank);
+    /* D4: the play's files its load could not put back (left as they were; the log names the first). */
+    if (files_failed) snprintf(reply + strlen(reply), sizeof(reply) - strlen(reply), " files_not_put_back %u", files_failed);
+    send_line(reply);
+}
+
 static void attach(void)
 {
     attached = 1;
@@ -113,7 +133,7 @@ static void attach(void)
 static void detach(const char *why)
 {
     ControlNet_Drop();
-    attached = running = owed = line_held = long_owed = 0;
+    attached = running = owed = seeking = line_held = long_owed = 0;   /* a seek still running lands, with nobody to tell */
     send_failed = pad2_set = 0;
     lines.used = lines.dropping = 0;
     pads[0] = pads[1] = 0; /* nothing held by a client that has gone */
@@ -203,6 +223,7 @@ static void start(void)
         return;
     }
     if (ControlNet_Listen((unsigned)number, &bound)) return;
+    listen_port = bound;
     channel = ON;
     fprintf(stderr, "memories-pc: control: listening on 127.0.0.1:%u\n", bound);
     wait_first(bound);
@@ -337,11 +358,120 @@ int Control_Apply(char *text)
     return -1;
 }
 
+/* The states `savemem` keeps (state.h, state_pages.h): one store, so that a
+ * slot shares what it can with the one saved before it. */
+static StatePages *memory_pages;
+static StateImage *memory_slots[CONTROL_MEMORY_SLOTS];
+static StateImage *memory_last;           /* the slot saved last, which the next shares with */
+static MemoriesStateImage memory_saving;  /* where a state is serialized to, then cut into pages */
+static MemoriesStateImage memory_loading; /* where a slot is put together to load */
+
+static unsigned long long microseconds(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (unsigned long long)now.tv_sec * 1000000ull + (unsigned long long)now.tv_nsec / 1000u;
+}
+
+/* `savemem SLOT`: the reply's numbers are what a seek is sized from (replays.md). */
+static void save_memory(unsigned slot)
+{
+    unsigned long long began;
+    unsigned serialize_us, add_us;
+    size_t pages, shared, before;
+    StateImage *image;
+    int result;
+    if (!memory_pages && !(memory_pages = StatePages_Create())) {
+        send_error("out of memory");
+        return;
+    }
+    result = Memories_StateSaveToMemory(&memory_saving);
+    if (result == -2) {
+        send_error("not at a state point (this VSync was called from native code); step and try again");
+        return;
+    }
+    if (result) {
+        send_error("the state was not saved (out of memory, or the reason is in the log)");
+        return;
+    }
+    Memories_StateLastTimes(&serialize_us, NULL, NULL);
+    before = StatePages_UniqueBytes(memory_pages);
+    began = microseconds();
+    image = StatePages_Add(memory_pages, memory_saving.data, memory_saving.size, memory_last);
+    add_us = (unsigned)(microseconds() - began);
+    if (!image) {
+        send_error("out of memory: the state is dropped, the slot is as it was");
+        return;
+    }
+    StateImage_Pages(image, &pages, &shared);
+    snprintf(reply, sizeof(reply), "ok slot %u bytes %lu pages %lu shared %lu new %lu unique %lu serialize_us %u add_us %u",
+             slot, (unsigned long)memory_saving.size, (unsigned long)pages, (unsigned long)shared,
+             (unsigned long)(StatePages_UniqueBytes(memory_pages) - before),
+             (unsigned long)StatePages_UniqueBytes(memory_pages), serialize_us, add_us);
+    if (memory_slots[slot]) StatePages_Release(memory_pages, memory_slots[slot]);
+    memory_slots[slot] = memory_last = image;
+    send_line(reply);
+}
+
+/* `loadmem SLOT`: as `load`; does not return when the state loads. */
+static void load_memory(unsigned slot)
+{
+    char error[160];
+    const size_t size = StateImage_Size(memory_slots[slot]);
+    StateImage *const before = memory_last;
+    if (!memory_slots[slot]) {
+        snprintf(error, sizeof(error), "memory slot %u is empty", slot);
+        send_error(error);
+        return;
+    }
+    memory_loading.size = StatePages_AssembleInto(memory_slots[slot], &memory_loading.data, &memory_loading.capacity);
+    if (!memory_loading.size && size) {
+        send_error("out of memory");
+        return;
+    }
+    memory_last = memory_slots[slot]; /* the game that goes on from here is this one's: the next save shares with it */
+    Recorder_HostAction("A control client's load");
+    owed = 1;
+    Platform_ControlHold(0);
+    if (Memories_StateLoadFromMemory(&memory_loading, error, sizeof(error)) == -2) {
+        snprintf(error, sizeof(error), "not at a state point (this VSync was called from native code); step and try again");
+    }
+    Platform_ControlHold(1);
+    owed = 0;
+    memory_last = before; /* refused: the game goes on from the state it was in */
+    send_error(error);
+}
+
 /* One command. 1 when the game is to run (step, quit), 0 to read the next. */
+/* The play restarts from boot (Recorder_SeekRestart), `frame` its jump's target (-1: to the start), with the channel kept
+ * for the new game on the port this one bound. This game listens no more first, so a client that connects again reaches
+ * the new game, never this one; then the client is answered `answer`, when there is one, and let go: ControlNet_Drop ends
+ * this side's sending first and waits a moment for the client's close, and the connection left in TIME_WAIT is not the
+ * listening socket, so the new game binds the port at once (the restart tests, on Windows with and without the monitor
+ * and on Linux). With no answer (a restart the client did not ask for: the replay remote's) the client only sees the
+ * connection end, and follows the restart (yfm_control.Game.follow_restart). A restart that fails listens again on the
+ * same port: the client connects again and finds this game. Never returns when the game restarts; -1 with why. */
+static int restart_play(long long frame, const char *answer, char *why, size_t why_size)
+{
+    unsigned bound;
+    if (channel != ON) return Recorder_SeekRestart(frame, 0, why, why_size);
+    ControlNet_StopListening();
+    if (attached) {
+        if (answer) send_line(answer);
+        detach(answer ? "the play restarts for a jump" : "the play restarts (the replay remote)");
+    }
+    if (!Recorder_SeekRestart(frame, listen_port, why, why_size)) return 0;
+    fprintf(stderr, "memories-pc: control: seek: %s\n", why);
+    if (ControlNet_Listen(listen_port, &bound)) channel = OFF;   /* the client connects to this game again */
+    return -1;
+}
+
+int Control_RestartPlay(long long frame, char *why, size_t why_size) { return restart_play(frame, NULL, why, why_size); }
+
 static int handle(char *text)
 {
     ControlCommand command;
-    char error[160];
+    char error[400]; /* a seek's refusal names what stopped the play, or why the load was refused (state.c) */
     /* A poke or a jump changes what the game does next, and the pads alone
      * would not bring it back: a recording keeps the line (recorder.h). The
      * parser cuts the line up, so it is copied first. */
@@ -435,6 +565,61 @@ static int handle(char *text)
         owed = 0;
         send_error(error);
         return 0;
+    case CONTROL_SAVEMEM:
+        save_memory(command.count);
+        return 0;
+    case CONTROL_LOADMEM:
+        load_memory(command.count);
+        return 0;
+    case CONTROL_SEEK:
+        /* No host action: a seek is the replay's own (a load would end the play, Recorder_HostAction). When it loads a
+         * checkpoint it does not return: the game resumes in the checkpoint's VSync caller, `seeking` survives (a
+         * static), and the reply goes out at the point where it lands (Control_Point). */
+        seeking = 1;
+        Platform_ControlHold(0);
+        switch (Recorder_Seek(command.count, error, sizeof(error))) {
+        case 1:
+            return 1;   /* it runs: the game goes on to the target */
+        case 0:
+            Platform_ControlHold(1);
+            seeking = 0;
+            send_landed();
+            return 0;
+        case 2:
+            /* Before the first checkpoint of a play from boot: the play restarts (D6). A restart that works never returns, so
+             * the reply goes out first, `ok restart frame F`, and this client is let go (its end of the socket sees the close
+             * after the line). The new game keeps MEMORIES_CONTROL (Recorder_SeekRestart), listens on the same port and, with
+             * MEMORIES_CONTROL_WAIT, waits there for the client, which connects again and asks `seek F` once more: the answer
+             * is where the jump the restart began lands (notes/agent-control.md). A restart that fails (the marker taken back)
+             * listens again on the same port: the client, let go as record_boot's is, connects again and finds this game. */
+            Platform_ControlHold(1);
+            seeking = 0;
+            {
+                char answer[64];
+                snprintf(answer, sizeof(answer), "ok restart frame %u", Recorder_SeekRestartFrame());
+                restart_play((long long)Recorder_SeekRestartFrame(), answer, error, sizeof(error));
+            }
+            return 1;   /* as quit: the client is gone, so the game runs on (a restart that worked never returns) */
+        default:
+            Platform_ControlHold(1);
+            seeking = 0;
+            send_error(error);
+            return 0;
+        }
+    case CONTROL_CHECKPOINTS:
+        {
+            /* A player's replay in play (replay_seek.h): 0 and no newest when none is kept, or none is asked for. */
+            unsigned frame = 0, vblank = 0;
+            int newest = ReplaySeek_Newest(&frame, &vblank);
+            snprintf(reply, sizeof(reply), "ok checkpoints %llu unique %llu every %u", (unsigned long long)ReplaySeek_Count(),
+                     (unsigned long long)ReplaySeek_UniqueBytes(), ReplaySeek_Every());
+            if (newest) {
+                size_t used = strlen(reply);
+                snprintf(reply + used, sizeof(reply) - used, " newest %u vblank %u", frame, vblank);
+            }
+        }
+        send_line(reply);
+        return 0;
     case CONTROL_INFO:
         {
             unsigned parted_at = 0;
@@ -524,7 +709,7 @@ static int handle(char *text)
          * serve_paused) is told it was cut short before the quit's own "ok",
          * or a client that pipelined them would read that "ok" as the
          * step's. */
-        if (running || owed) send_error("the game quit before that command finished");
+        if (running || owed || seeking) send_error("the game quit before that command finished");
         while (long_owed) { /* the over-long lines that came before the quit */
             long_owed--;
             send_error("line too long");
@@ -595,6 +780,16 @@ void Control_Point(void)
     if (owed) {
         owed = 0;
         send_stopped();
+    }
+    /* A seek reads nothing until it lands (as a step reads nothing until it stops): so no second seek can come while
+     * one runs, and there is no target to move. */
+    if (seeking) {
+        if (!Recorder_SeekRunning()) {
+            seeking = 0;
+            send_landed();
+        } else {
+            return;
+        }
     }
     Platform_ControlHold(1);
     for (;;) {
@@ -669,10 +864,11 @@ static int answerable_paused(const char *text)
     int bad;
     snprintf(probe, sizeof(probe), "%s", text); /* the parser cuts its argument up */
     bad = ControlProtocol_Parse(probe, &command, data, error, sizeof(error));
-    if (running || owed) return !bad && command.kind == CONTROL_QUIT;
+    if (running || owed || seeking) return !bad && command.kind == CONTROL_QUIT;
     if (bad) return 1;
     switch (command.kind) {
     case CONTROL_INFO:
+    case CONTROL_CHECKPOINTS:
     case CONTROL_PEEK:
     case CONTROL_QUIT:
         return 1;
@@ -717,6 +913,12 @@ static void serve_paused(void)
         }
         attach();
     }
+    /* A seek asked paused and cut short by a host action (Recorder_HostAction: the cut puts the rate back to 0 at once,
+     * in the VSync's frame hook, so the game waits here before its Control_Point): the client is told now. */
+    if (seeking && !Recorder_SeekRunning()) {
+        seeking = 0;
+        send_landed();
+    }
     while (!line_held) {
         size_t room;
         char *at;
@@ -733,7 +935,7 @@ static void serve_paused(void)
              * while a step runs) would have it, so the error is owed until
              * the game runs (next_line) or the quit that cuts that step short
              * (handle). Reading goes on: a quit behind it still ends the pause. */
-            if (running || owed) long_owed++;
+            if (running || owed || seeking) long_owed++;
             else send_error("line too long");
             continue;
         }

@@ -81,6 +81,26 @@ void ReplayFile_SetPackHook(void (*hook)(const char *file));
  * recording.txt grows at every frame) or packing one (its .partial grows) right
  * now, and leaves it fresh. Returns how many it removed. */
 int ReplayFile_RemoveLeftovers(const char *keep, unsigned min_age_seconds);
+/* At startup on Android, before ReplayFile_RemoveLeftovers (notes/replays.md, "A recording the game was closed in"): a
+ * "<name>.yfmreplay.parts" of the user directory's replays/ whose recording.txt has no E line is a recording the app was
+ * killed in. It is ended at its last H line (what follows is cut: a line the kill tore, the inputs of a frame that never
+ * came) with an E line at that line's VBlank and frame, and `salvaged` is called with "<name>.yfmreplay" and the
+ * recording's new length, for the caller to pack (ReplayFile_PackStart). One that has its E line (stopped, and the app was
+ * killed while it was packed) is handed over as it is, `had_end` 1. A folder whose salvage's pack failed at an earlier
+ * start (marked by ReplayFile_SalvageFailed) is the sweep's, not tried at every start; one whose pack was cut off (the
+ * game closed again) is tried again. Not that of `keep` (the .yfmreplay this start is about to record, or NULL), nor a
+ * pack's of this process, nor a link, nor one whose path is longer than a pack takes, nor one with its E line whose
+ * .yfmreplay is there already (packed, and the game went before the folder). One with no E line beside a .yfmreplay is a
+ * newer recording to that name: once it is ended the older file is removed, so a pack of it that is cut off leaves an
+ * ended folder with no file, packed at the next start. One with no readable recording, neither an H nor an E line, or
+ * (from here) no start.state is left as it is, to the sweep. Only where one game process at a time uses the folder:
+ * another game's recording under way has no E line either. Returns how many were handed over. */
+int ReplayFile_Salvage(const char *keep,
+                       void (*salvaged)(const char *file, unsigned long long recording_size, int had_end, void *context),
+                       void *context);
+/* The pack of what ReplayFile_Salvage handed over for `file` failed (its folder is kept): marked, so that the next
+ * starts leave the folder to the sweep instead of failing at each one. */
+void ReplayFile_SalvageFailed(const char *file);
 /* Removes the working folder of a recording that did not start (not one a
  * pack is reading). */
 void ReplayFile_Abandon(const char *file);
@@ -187,7 +207,12 @@ int ReplayFile_NewName(char *path, size_t size);
 #define REPLAY_MARKER_NONE (-1)
 #define REPLAY_MARKER_DROPPED 1
 int ReplayFile_SetNext(const char *file);
-int ReplayFile_TakeNext(char *file, size_t size);
+/* A jump to `frame` before the first checkpoint of a play from boot restarts the play (notes/replays.md, "Jumping in a
+ * replay"): the marker gets a third line, `seek <frame>`. TakeNext gives it in *seek (-1 when the marker has two lines);
+ * a third line that is not exactly `seek <decimal>` (under UINT_MAX), or a fourth, drops the marker as a stale one is.
+ * next-record.txt has no third line: one there drops it. */
+int ReplayFile_SetNextSeek(const char *file, unsigned frame);
+int ReplayFile_TakeNext(char *file, size_t size, long long *seek);
 /* Game > Record replay from boot...: the same, for the file the next start
  * records to from its first frame (replays/next-record.txt). */
 int ReplayFile_SetNextRecord(const char *file);

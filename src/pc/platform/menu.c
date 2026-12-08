@@ -39,7 +39,13 @@
 #include "pc/text/language.h"
 #include "pc/debug/recorder.h"
 #include "pc/debug/replay_file.h"
+#include "pc/debug/replay_remote.h"
 #include "host_actions.h"
+#ifdef __ANDROID__
+#include "pc/debug/replay_list.h"             /* File > My replays */
+#include "pc/guest/translated_state_memory.h" /* MEMORIES_STATE_REGIONS_FORMAT */
+#include <time.h>
+#endif
 #ifdef _WIN32
 #include "win32.h"
 #else
@@ -103,7 +109,7 @@ enum {
     SLIDER_MASTER, SLIDER_MUSIC, SLIDER_SFX, CHECK_MUTE,
     CHECK_HUD, CHECK_HUD_FULL, RADIO_STATE_SLOT, ACT_UNLOCK_FREE_DUELISTS, ACT_RESET_COLOR,
     ACT_CHECK_UPDATES, ACT_RELEASES, ACT_VERSION, ACT_SET_STARCHIPS, RADIO_LANGUAGE, ACT_SYSTEM_INFO, ACT_JUMP,
-    ACT_RECORD_REPLAY, ACT_PLAY_REPLAY, ACT_STOP_REPLAY, ACT_RECORD_BOOT,
+    ACT_RECORD_REPLAY, ACT_PLAY_REPLAY, ACT_STOP_REPLAY, ACT_RECORD_BOOT, ACT_REPLAY_REMOTE, ACT_MY_REPLAY,
     CHECK_TRACE = 300  /* value is a LogChannel */
 };
 
@@ -142,7 +148,7 @@ enum { MENU_FILE, MENU_VIDEO, MENU_AUDIO, MENU_GAME, MENU_VIEW, MENU_DEBUG, MENU
 #else
 #define HELP_ITEMS 6
 #endif
-enum { SUB_SCALE, SUB_MENU_SIZE, SUB_SPEED, SUB_FPS, SUB_CHEATS, SUB_TRACE, SUB_SCALING, SUB_ASPECT, SUB_RESOLUTION, SUB_COLOR, SUB_EFFECTS, SUB_JUMP, SUB_ANTIALIAS, SUB_FILTER, SUB_RANK, SUB_LANGUAGE, SUB_PGXP, SUB_TOUCH, SUB_ROTATION, SUB_HD_FAST, SUB_COUNT };
+enum { SUB_SCALE, SUB_MENU_SIZE, SUB_SPEED, SUB_FPS, SUB_CHEATS, SUB_TRACE, SUB_SCALING, SUB_ASPECT, SUB_RESOLUTION, SUB_COLOR, SUB_EFFECTS, SUB_JUMP, SUB_ANTIALIAS, SUB_FILTER, SUB_RANK, SUB_LANGUAGE, SUB_PGXP, SUB_TOUCH, SUB_ROTATION, SUB_HD_FAST, SUB_REPLAY, SUB_MY_REPLAYS, SUB_COUNT };
 #ifdef __ANDROID__
 #define RESOLUTION_ITEMS 3
 #else
@@ -154,15 +160,11 @@ enum { SUB_SCALE, SUB_MENU_SIZE, SUB_SPEED, SUB_FPS, SUB_CHEATS, SUB_TRACE, SUB_
 #else
 #define VIDEO_ITEMS 15
 #endif
-/* Replays (notes/replays.md) are the desktop's: File > Play replay... and
- * Stop replay, Game > Record replay and Record replay from boot... */
-#ifdef __ANDROID__
-#define FILE_ITEMS 10
-#define GAME_ITEMS 11
-#else
-#define FILE_ITEMS 12
+/* Replays (notes/replays.md): File > Play replay... and Stop replay, Game > Record replay and Record replay from
+ * boot..., and File > Replay (the replay remote's rows) on the desktop, File > My replays on Android (the app's own
+ * replays, which no file manager there shows). */
+#define FILE_ITEMS 13
 #define GAME_ITEMS 13
-#endif
 static Menu menus[MENU_COUNT] = {
     {"File", {{"Save state", "F5", ITEM_ACTION, ACT_SAVE_STATE, -1},
               {"Load state", "F7", ITEM_ACTION, ACT_LOAD_STATE, -1},
@@ -170,9 +172,12 @@ static Menu menus[MENU_COUNT] = {
               {"State slot 2", 0, ITEM_RADIO, RADIO_STATE_SLOT, -1, 2},
               {"State slot 3", 0, ITEM_RADIO, RADIO_STATE_SLOT, -1, 3},
               {"State slot 4", 0, ITEM_RADIO, RADIO_STATE_SLOT, -1, 4},
-#ifndef __ANDROID__
               {"Play replay...", 0, ITEM_ACTION, ACT_PLAY_REPLAY, -1, 0, ITEM_GROUP_BREAK},
               {"Stop replay", 0, ITEM_ACTION, ACT_STOP_REPLAY, -1, 0, ITEM_DISABLED},
+#ifdef __ANDROID__
+              {"My replays", 0, ITEM_SUBMENU, 0, -1, SUB_MY_REPLAYS},
+#else
+              {"Replay", 0, ITEM_SUBMENU, 0, -1, SUB_REPLAY, ITEM_DISABLED},
 #endif
               {"Screenshot", "F12", ITEM_ACTION, ACT_SCREENSHOT, -1, 0, ITEM_GROUP_BREAK},
               {"Reload settings", 0, ITEM_ACTION, ACT_RELOAD_SETTINGS, -1},
@@ -203,7 +208,8 @@ static Menu menus[MENU_COUNT] = {
                {"Mute all", "M", ITEM_CHECK, CHECK_MUTE, -1},
                {"Mute on focus loss", 0, ITEM_CHECK, 0, SET_MUTE_ON_FOCUS_LOSS},
                {"Console sound (Gaussian)", 0, ITEM_RADIO, 0, SET_AUDIO_INTERPOLATION, 0, ITEM_GROUP_BREAK},
-               {"Sharper sound (cubic)", 0, ITEM_RADIO, 0, SET_AUDIO_INTERPOLATION, 1}}, 8},
+               {"Sharper sound (cubic)", 0, ITEM_RADIO, 0, SET_AUDIO_INTERPOLATION, 1},
+               {"Reverb", 0, ITEM_CHECK, 0, SET_AUDIO_REVERB, 0, ITEM_GROUP_BREAK}}, 9},
     /* Game speed scales the game clock (music keeps its tempo); the frame
      * rate is how many of those game frames reach the window. Tab holds 400%. */
     {"Game", {{"Controls...", 0, ITEM_ACTION, ACT_CONTROLS, -1},
@@ -216,10 +222,8 @@ static Menu menus[MENU_COUNT] = {
               {"Browse cards with Up/Down", 0, ITEM_CHECK, 0, SET_CARD_BROWSE, 0, ITEM_GROUP_BREAK},
               {"Cheats", 0, ITEM_SUBMENU, 0, -1, SUB_CHEATS, ITEM_GROUP_BREAK},
               {"Language", 0, ITEM_SUBMENU, 0, -1, SUB_LANGUAGE},
-#ifndef __ANDROID__
               {"Record replay", 0, ITEM_ACTION, ACT_RECORD_REPLAY, -1, 0, ITEM_GROUP_BREAK},
               {"Record replay from boot...", 0, ITEM_ACTION, ACT_RECORD_BOOT, -1},
-#endif
               {"Restart game...", 0, ITEM_ACTION, MENU_ITEM_RESTART, -1, 0, ITEM_GROUP_BREAK | ITEM_DISABLED}}, GAME_ITEMS},
     {"View", {{"Fusion helper", 0, ITEM_CHECK, 0, SET_FUSION_HELPER},
               {"Guardian star helper", 0, ITEM_CHECK, 0, SET_GUARDIAN_STAR_HELPER},
@@ -376,6 +380,16 @@ static Menu submenus[SUB_COUNT] = {
     {"Fast HD pack drawing", {{"Off", 0, ITEM_RADIO, 0, SET_HD_FAST, 0},
                               {"On", 0, ITEM_RADIO, 0, SET_HD_FAST, 1},
                               {"Automatic", 0, ITEM_RADIO, 0, SET_HD_FAST, 2}}, 3},
+    /* File > Replay: the replay remote's presses (replay_remote.h), the pad's button beside each; the value is the press.
+     * Enabled while a player's replay plays (update_replay_items). Not host actions: none ends the replay. */
+    {"Replay", {{"Back 10 s", "Left", ITEM_ACTION, ACT_REPLAY_REMOTE, -1, REPLAY_REMOTE_BACK, ITEM_DISABLED},
+                {"Forward 10 s", "Right", ITEM_ACTION, ACT_REPLAY_REMOTE, -1, REPLAY_REMOTE_FORWARD, ITEM_DISABLED},
+                {"To the start", "L2", ITEM_ACTION, ACT_REPLAY_REMOTE, -1, REPLAY_REMOTE_TO_START, ITEM_DISABLED},
+                {"Show timeline", "Select", ITEM_ACTION, ACT_REPLAY_REMOTE, -1, REPLAY_REMOTE_STRIP,
+                 ITEM_DISABLED | ITEM_GROUP_BREAK}}, 4},
+    /* File > My replays (Android): the newest replays of the app's replays/ (received/ too), a row each, made as the
+     * File menu opens (update_my_replays); the value is the row's place in that list. */
+    {"My replays", {{"No replays yet", 0, ITEM_ACTION, ACT_MY_REPLAY, -1, 0, ITEM_DISABLED}}, 1},
 };
 
 static int open_menu = -1, hot_item = -1, hover_bar = -1, grabbed, ready, visible = 1;
@@ -947,6 +961,19 @@ void Menu_DrawTextScaled(MenuCanvas *into, int x, int middle, const char *text, 
     }
 }
 
+/* The picture Menu_TextBitmap hands a mod: on the translated arm64 build this unit's blocks are on the host heap
+ * (HOST_HEAP_UNITS, tools/pc/build_arm64.py), but this one stays on the guest heap, as a mod's own blocks are. A mod may
+ * hand it on to the game, which reaches memory by token, and a block of the host heap has none. */
+#ifdef MEMORIES_TRANSLATED
+void *GuestRuntime_calloc(size_t count, size_t length);
+void GuestRuntime_free(void *pointer);
+#define bitmap_calloc GuestRuntime_calloc
+#define bitmap_free GuestRuntime_free
+#else
+#define bitmap_calloc calloc
+#define bitmap_free free
+#endif
+
 /* The text as a picture: `px` pixels (4 to 512, as MENU_TEXT_PX), white on transparent, straight alpha, a margin of a
  * few pixels all round for what a glyph reaches past its box. *pixels is malloc'ed (Menu_TextBitmapFree); *middle_row
  * is the row of the line's vertical middle (what Menu_DrawTextScaled's `middle` is). For a mod that makes pictures of its own (bank sprites) of text at any size. */
@@ -960,7 +987,7 @@ int Menu_TextBitmap(const char *text, int px, uint32_t **pixels, int *width, int
     pad = px / 4 + 2;
     w = Menu_TextWidthScaled(text, MENU_TEXT_PX(px)) + 2 * pad;
     h = ascent + descent + 2 * pad;
-    if (w < 1 || h < 1 || w > 8192 || !(into.pixels = calloc((size_t)w * (size_t)h, sizeof(uint32_t)))) return 0;
+    if (w < 1 || h < 1 || w > 8192 || !(into.pixels = bitmap_calloc((size_t)w * (size_t)h, sizeof(uint32_t)))) return 0;
     into.stride = w;
     into.width = w;
     into.height = h;
@@ -977,7 +1004,7 @@ int Menu_TextBitmap(const char *text, int px, uint32_t **pixels, int *width, int
 
 void Menu_TextBitmapFree(uint32_t *pixels)
 {
-    free(pixels);
+    bitmap_free(pixels);
 }
 
 void Menu_LoadSettingsWithoutMods(void)
@@ -989,6 +1016,7 @@ void Menu_LoadSettingsWithoutMods(void)
     Spu_SetBusVolume(SPU_BUS_SFX, Settings_Get(SET_SFX_VOLUME));
     Spu_SetBusVolume(SPU_BUS_STREAM, Settings_Get(SET_STREAM_VOLUME));
     Spu_SetInterpolation((SpuInterpolation)Settings_Get(SET_AUDIO_INTERPOLATION));
+    Spu_SetReverbOutput(Settings_Get(SET_AUDIO_REVERB));
     Platform_SetScale(Settings_Get(SET_SCALE));
     Memories_SetInternalScale(Settings_Get(SET_INTERNAL_SCALE));
     Platform_SetClockRate(Settings_Get(SET_SPEED));
@@ -1034,6 +1062,7 @@ static void setting_changed(SettingId id, int value)
     case SET_SFX_VOLUME: Spu_SetBusVolume(SPU_BUS_SFX, value); break;
     case SET_STREAM_VOLUME: Spu_SetBusVolume(SPU_BUS_STREAM, value); break;
     case SET_AUDIO_INTERPOLATION: Spu_SetInterpolation((SpuInterpolation)value); break;
+    case SET_AUDIO_REVERB: Spu_SetReverbOutput(value); break;
     case SET_SCALE: Platform_SetScale(value); break;
     case SET_INTERNAL_SCALE: Memories_SetInternalScale(value); update_hd_items(); break;
     case SET_SPEED: Platform_SetClockRate(value); break;
@@ -2213,7 +2242,6 @@ static const char *replay_breaker(const Item *item)
     return NULL;
 }
 
-#ifndef __ANDROID__
 static void replay_not_played(const char *why)
 {
     static const char *const ok[] = {"OK"};
@@ -2285,14 +2313,205 @@ static void record_boot_chosen(int button, int *quit)
         Menu_ShowNotice("Recording not started", why, ok, 1, 0, NULL);
     }
 }
+
+#ifdef __ANDROID__
+/* --- Android: replays the app keeps, takes in and sends on (notes/replays.md, "Android") ------------------------- */
+
+#ifdef MEMORIES_TRANSLATED
+#define START_TRANSLATED 1 /* the app's arm64 game: its states are the translated build's */
+#else
+#define START_TRANSLATED 0
+#endif
+#define REPLAY_MIME "application/zip"            /* what Share says it is (OpenWith's filters take it back) */
+#define REPLAY_SAVE_MIME "application/octet-stream" /* Downloads keeps a .yfmreplay's name under it */
+
+/* The one way into a play on Android, whatever chose the file (the picker's copy, My replays, Open with, the Mods
+ * import's hand-over): not a replay, or one whose start cannot load here, is refused before the restart; then the
+ * desktop's question. A copy taken in for it (`received`) that is refused goes. */
+static void ignore_mod(const char *id, const char *detail, void *context) { (void)id, (void)detail, (void)context; }
+
+static void android_play_ask(const char *file, int received)
+{
+    char why[sizeof(notice.text)];
+    int language;
+    if (ReplayFile_Peek(file, ignore_mod, NULL, &language)) {
+        fprintf(stderr, "memories-pc: replay: %s is not a replay (no replay.json): not played\n", file);
+        if (received) remove(file);
+        replay_not_played("That file is not a replay of this game, or it is damaged.");
+        return;
+    }
+    if (ReplayList_StartRefusal(file, START_TRANSLATED, "Android", (int)sizeof(void *) * 8,
+                                MEMORIES_STATE_REGIONS_FORMAT, why, sizeof(why)) != REPLAY_START_FINE) {
+        fprintf(stderr, "memories-pc: replay: %s refused before the restart: %s\n", file, why);
+        if (received) remove(file);
+        replay_not_played(why);
+        return;
+    }
+    play_replay_ask(file);
+}
+
+/* The file a notice's Share or Save to Downloads sends (a recording just saved, a row of My replays). */
+static char replay_offered[1100];
+
+static void share_replay(const char *file)
+{
+    static const char *const ok[] = {"OK"};
+    char why[600];
+    if (!Android_ShareFile(file, REPLAY_MIME, "YFM Re-Decomp replay", why, sizeof(why)))
+        Menu_ShowNotice("Replay not shared", why, ok, 1, 0, NULL);
+}
+
+static void save_replay(const char *file)
+{
+    static const char *const ok[] = {"OK"};
+    char why[600], saved[160], text[400];
+    if (!Android_SaveToDownloads(file, REPLAY_SAVE_MIME, saved, sizeof(saved), why, sizeof(why))) {
+        Menu_ShowNotice("Replay not saved to Downloads", why, ok, 1, 0, NULL);
+        return;
+    }
+    snprintf(text, sizeof(text), "It is in your Downloads folder as %s.", saved);
+    Menu_ShowNotice("Saved to Downloads", text, ok, 1, 0, NULL);
+}
+
+static const char *base_name(const char *path)
+{
+    const char *slash = strrchr(path, '/');
+    return slash ? slash + 1 : path;
+}
+
+/* "Replay saved": its file named (the path would not fit a phone's notice), with Share and Save to Downloads. */
+static void saved_chosen(int button, int *quit)
+{
+    (void)quit;
+    if (button == 0) share_replay(replay_offered);
+    else if (button == 1 && Android_DownloadsOffered()) save_replay(replay_offered);
+}
+
+static void show_saved(const char *file)
+{
+    static const char *const with_save[] = {"Share", "Save to Downloads", "OK"}, *const share_only[] = {"Share", "OK"};
+    char text[300];
+    int save = Android_DownloadsOffered();
+    snprintf(replay_offered, sizeof(replay_offered), "%s", file);
+    snprintf(text, sizeof(text), "Saved as %s. File > My replays has it.", base_name(file));
+    Menu_ShowNotice("Replay saved", text, save ? with_save : share_only, save ? 3 : 2, save ? 2 : 1, saved_chosen);
+}
+
+/* File > My replays: the list as the File menu last opened (replay_list.h), and its rows' labels. */
+static ReplayListed my_replays[REPLAY_LIST_MAX];
+static int my_replay_count;
+static char my_labels[REPLAY_LIST_MAX][64];
+
+static void update_my_replays(void)
+{
+    Menu *menu = &submenus[SUB_MY_REPLAYS];
+    int i;
+    my_replay_count = ReplayList_Take(my_replays, REPLAY_LIST_MAX);
+    for (i = 0; i < my_replay_count; i++) {
+        Item *item = &menu->items[i];
+        time_t when = (time_t)my_replays[i].modified;
+        struct tm local;
+        char date[32] = "?";
+        int boot = ReplayList_FromBoot(my_replays[i].path);
+        if (localtime_r(&when, &local)) strftime(date, sizeof(date), "%Y-%m-%d %H:%M", &local);
+        snprintf(my_labels[i], sizeof(my_labels[i]), "%s, %s", date,
+                 boot > 0 ? "from boot" : boot == 0 ? "from here" : "unreadable");
+        memset(item, 0, sizeof(*item));
+        item->label = my_labels[i];
+        item->shortcut = my_replays[i].received ? "received" : NULL;
+        item->kind = ITEM_ACTION;
+        item->id = ACT_MY_REPLAY;
+        item->setting = -1;
+        item->value = i;
+    }
+    if (!my_replay_count) {
+        Item *item = &menu->items[0];
+        memset(item, 0, sizeof(*item));
+        item->label = "No replays yet";
+        item->kind = ITEM_ACTION;
+        item->id = ACT_MY_REPLAY;
+        item->setting = -1;
+        item->flags = ITEM_DISABLED;
+    }
+    menu->count = my_replay_count ? my_replay_count : 1;
+}
+
+static void my_replay_chosen(int button, int *quit)
+{
+    (void)quit;
+    if (button == 0) android_play_ask(replay_offered, 0);
+    else if (button == 1) share_replay(replay_offered);
+    else if (button == 2 && Android_DownloadsOffered()) save_replay(replay_offered);
+}
+
+/* A row of My replays: Play, Share, Save to Downloads (Android 10 and later) or Cancel. */
+static void my_replay_ask(int index)
+{
+    static const char *const with_save[] = {"Play", "Share", "Save to Downloads", "Cancel"},
+                             *const share_only[] = {"Play", "Share", "Cancel"};
+    char text[400];
+    int save = Android_DownloadsOffered();
+    if (index < 0 || index >= my_replay_count) return;
+    snprintf(replay_offered, sizeof(replay_offered), "%s", my_replays[index].path);
+    snprintf(text, sizeof(text), "%s%s, %lld KB, %s.", my_replays[index].name,
+             my_replays[index].received ? " (received)" : "", (my_replays[index].size + 1023) / 1024,
+             my_labels[index]);
+    Menu_ShowNotice("My replays", text, save ? with_save : share_only, save ? 4 : 3, save ? 3 : 2, my_replay_chosen);
+}
+
+/* A replay being copied in (android.c): its progress in a notice of its own, whose Stop ends the copy. */
+#define COPY_TITLE "Copying the replay"
+static int copy_shown = -1; /* the MB the notice says, -1 when it is not up */
+static int copy_stopping;   /* Stop was pressed: nothing shown until the copy has ended */
+
+static void copy_chosen(int button, int *quit)
+{
+    (void)button, (void)quit;
+    copy_shown = -1;
+    copy_stopping = 1;
+    Platform_StopReplayCopy();
+}
+
+static void update_copy(void)
+{
+    static const char *const stop[] = {"Stop"};
+    unsigned done, total;
+    char text[160];
+    if (!Platform_ReplayCopying(&done, &total)) {
+        if (copy_shown >= 0 && notice.shown && !strcmp(notice.title, COPY_TITLE)) Menu_CloseNotice();
+        copy_shown = -1;
+        copy_stopping = 0;
+        return;
+    }
+    if (copy_stopping) return;
+    if (copy_shown == (int)(done >> 20) && notice.shown) return;
+    if (notice.shown && strcmp(notice.title, COPY_TITLE)) return; /* another notice first */
+    copy_shown = (int)(done >> 20);
+    if (total)
+        snprintf(text, sizeof(text), "Into the game's replays: %u of %u MB.", done >> 20, (total + (1u << 20) - 1) >> 20);
+    else
+        snprintf(text, sizeof(text), "Into the game's replays: %u MB.", done >> 20);
+    Menu_ShowNotice(COPY_TITLE, text, stop, 1, 0, copy_chosen);
+}
 #endif
 
 /* The replay rows as the recorder is, and its notices. */
 static void update_replay_items(void)
 {
-#ifndef __ANDROID__
-    char title[64], text[sizeof(notice.text)], chosen[1024];
+    char title[64], text[sizeof(notice.text)];
+    char chosen[1024];
     int recording = Recorder_Recording(), replay = Recorder_PlayingReplay(), m, i;
+#ifdef __ANDROID__
+    static int file_open;
+    /* My replays as the File menu opens (a directory read and each zip's directory: not at every draw). */
+    if ((open_menu == MENU_FILE) != file_open) {
+        file_open = open_menu == MENU_FILE;
+        if (file_open) update_my_replays();
+    }
+    update_copy();
+#else
+    int remote = ReplayRemote_On();
+#endif
     for (m = 0; m < MENU_COUNT; m++)
         for (i = 0; i < menus[m].count; i++) {
             Item *item = &menus[m].items[i];
@@ -2303,18 +2522,36 @@ static void update_replay_items(void)
                 item->flags = (item->flags & ~ITEM_DISABLED) | (replay ? 0 : ITEM_DISABLED);
             } else if (item->id == ACT_RECORD_BOOT) {
                 item->flags = (item->flags & ~ITEM_DISABLED) | (replay || recording ? ITEM_DISABLED : 0);
+#ifndef __ANDROID__
+            } else if (item->kind == ITEM_SUBMENU && item->value == SUB_REPLAY) {
+                item->flags = (item->flags & ~ITEM_DISABLED) | (remote ? 0 : ITEM_DISABLED);
+#endif
             }
         }
+#ifndef __ANDROID__
+    for (i = 0; i < submenus[SUB_REPLAY].count; i++) {
+        Item *item = &submenus[SUB_REPLAY].items[i];
+        item->flags = (item->flags & ~ITEM_DISABLED) | (remote ? 0 : ITEM_DISABLED);
+    }
+#endif
     if (!notice.shown && Recorder_TakeNotice(title, sizeof(title), text, sizeof(text))) {
         static const char *const ok[] = {"OK"};
+#ifdef __ANDROID__
+        /* "Replay saved" names its file (the recorder says the whole path), with Share and Save to Downloads. */
+        if (!strcmp(title, "Replay saved") && ReplayFile_Is(text)) show_saved(text);
+        else
+#endif
         Menu_ShowNotice(title, text, ok, 1, 0, NULL);
     }
     switch (Platform_ChosenReplay(chosen, sizeof(chosen), text, sizeof(text))) {
+#ifdef __ANDROID__
+    case 1: android_play_ask(chosen, 1); break; /* a copy in replays/received/ */
+#else
     case 1: play_replay_ask(chosen); break;
+#endif
     case -2: replay_not_played(text); break;
     default: break;
     }
-#endif
 }
 
 static void activate(const Item *item, int *quit)
@@ -2323,7 +2560,6 @@ static void activate(const Item *item, int *quit)
     if (item_off(item)) return;
     if ((breaker = replay_breaker(item)) != NULL) Recorder_HostAction(breaker);
     switch (item->id) {
-#ifndef __ANDROID__
     case ACT_RECORD_REPLAY: HostActions_ToggleRecording(); break;
     case ACT_PLAY_REPLAY:
         /* A restart: a tower's duel is not left by one, asked before the dialog (and its question). */
@@ -2346,6 +2582,10 @@ static void activate(const Item *item, int *quit)
                         stop_replay_chosen);
         break;
     }
+#ifdef __ANDROID__
+    case ACT_MY_REPLAY: my_replay_ask(item->value); break;
+#else
+    case ACT_REPLAY_REMOTE: ReplayRemote_Press(item->value, "File > Replay"); break;   /* as the pad's button: no host action */
 #endif
     case ACT_MODS: Platform_OpenMods(); break;
     case ACT_CONTROLS: Platform_OpenControls(); break;
