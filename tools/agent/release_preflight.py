@@ -36,7 +36,10 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release_gates as gates  # noqa: E402
+import versioning  # noqa: E402
 from rules_check import is_forbidden_path  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
 from verify import run as run_command  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -345,6 +348,7 @@ def build_facts(args: argparse.Namespace) -> gates.Facts:
 
     return gates.Facts(
         tag=version,
+        base=versioning.read_base(ROOT) or "",
         branch=str(repository["branch"]),
         head=head,
         expected_commit=expected,

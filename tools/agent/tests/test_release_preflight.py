@@ -31,7 +31,8 @@ def completed(cmd, returncode=0, stdout="", stderr=""):
 
 def passing_facts():
     return gates.Facts(
-        tag="v0.0.0-switch.1",
+        tag="v0.0.1.1",
+        base="0.0.1",
         branch="master",
         head="abc1234567890",
         expected_commit="abc1234567890",
@@ -53,7 +54,7 @@ def passing_facts():
         nro_version_matches=True,
         nro_detail="matches",
         console={
-            "version": "v0.0.0-switch.1",
+            "version": "v0.0.1.1",
             "firmware": "19.0.1",
             "atmosphere": "1.8.0",
             "install_method": "nxlink",
@@ -61,7 +62,7 @@ def passing_facts():
             "build_id": "abc1234",
             "result": "pass",
         },
-        notes_text="Release v0.0.0-switch.1.\n",
+        notes_text="Release v0.0.1.1.\n",
     )
 
 
@@ -427,7 +428,7 @@ class MainExitCodeTests(unittest.TestCase):
         preflight.print_report = lambda *args, **kwargs: None
         try:
             return preflight.main(
-                ["--version", facts.tag or "v0.0.0-switch.1", "--no-verify", "--json", str(self.report)]
+                ["--version", facts.tag or "v0.0.1.1", "--no-verify", "--json", str(self.report)]
             )
         finally:
             preflight.build_facts = original_build
@@ -437,7 +438,7 @@ class MainExitCodeTests(unittest.TestCase):
         self.assertEqual(self.run_main(passing_facts()), 0)
 
     def test_a_failure_exits_one(self) -> None:
-        self.assertEqual(self.run_main(gates.Facts(tag="v0.0.0-switch.1", tree_clean=False)), 1)
+        self.assertEqual(self.run_main(gates.Facts(tag="v0.0.1.1", tree_clean=False)), 1)
 
     def test_missing_evidence_exits_two(self) -> None:
         facts = passing_facts()
@@ -448,7 +449,7 @@ class MainExitCodeTests(unittest.TestCase):
         original_build = preflight.build_facts
         preflight.build_facts = lambda args: (_ for _ in ()).throw(RuntimeError("boom"))
         try:
-            code = preflight.main(["--version", "v0.0.0-switch.1", "--no-verify"])
+            code = preflight.main(["--version", "v0.0.1.1", "--no-verify"])
         finally:
             preflight.build_facts = original_build
         self.assertEqual(code, 3)

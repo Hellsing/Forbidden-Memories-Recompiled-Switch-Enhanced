@@ -10,6 +10,8 @@
 /* vMAJOR.MINOR.PATCH with an optional -PRE (v0.2.0, v0.2.0-preview.1). */
 typedef struct {
     long major, minor, patch;
+    /* vX.Y.Z.N: the Switch release counter, 0 for a tag without one. */
+    long revision;
     char pre[64];
 } UpdateVersion;
 
