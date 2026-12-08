@@ -119,9 +119,17 @@ state loaded in another session would leave the pointer stale. The translated bu
 renames `malloc` but not `strdup`, so a copy kept in such a block comes from
 `saved_text` (`src/pc/mods/saved_text.inc`). A model's name and path and a starter
 deck's name are copies, and a model's `base` is a card id once the cards are built.
-Statics of `src/pc` are not in a state, so `definitions[]` and the like may. A state from before this (no `REGIONS_FORMAT` in
+Statics of `src/pc` are not in a state, so `definitions[]` and the like may: their units' variables
+register without the game's flag (`MEMORIES_REGION_GAME`), so a load checks them by identity and leaves
+their values as they were. A block only such statics point at must then not be on the guest heap either
+(#573): a load in another session frees each live block whose token a saved one meets (one with the same
+token and length it keeps and overwrites), and the static goes on pointing at the freed block. So the
+window's menu layer, picture and canvases (`src/pc/platform/sdl.c`), the menu font's glyphs (`menu.c`;
+`Menu_TextBitmap`'s picture, which a mod holds, stays on the guest heap) and the overlays' (`src/pc/text/overlay_text.c`), the settings and a
+replay's hold on them (`settings.c`) and the crash report's text (`android_report.c`) are host-heap units
+too, and each mod's started settings are a static pool in `mods.c`. A state from before this (no `REGIONS_FORMAT` in
 its last region) is refused: its heap tokens do not match. So is one of an earlier
-`REGIONS_FORMAT` (3 since the cards' art records left the arena), and with it a `.yfmreplay`
+`REGIONS_FORMAT` (4 since the blocks above left the arena, 3 since the cards' art records did), and with it a `.yfmreplay`
 recorded from here on arm64 by such a build: its start state is that kind of state. Game allocations, guest
 globals, mod storage and callback bridges keep their registered memory contracts.
 The log (stderr, logcat on Android) says which check refused a region table and the regions it was about
@@ -129,11 +137,14 @@ The log (stderr, logcat on Android) says which check refused a region table and 
 variable of that identity is registered now), and, for a load that frees live blocks, how much of the live
 heap went (`ARM64 state: heap: K saved blocks kept in place, P put back; F live blocks (B bytes) freed for
 them`; a load in the same session frees none and says nothing). A load that frees live blocks did not start
-from the heap its state was saved over: a play from here does, since its start lays the replay's settings
-over the player's before anything the recording had: the named overlay, 64 × 260 bytes at first, and the
-prefix masks, 32 × 256 at first, 0x6100 bytes together. Their first sizes do not depend on how many mods
-there are; they double only past 64 named settings or 32 mods held, and with no mod held there are no
-masks.
+from the heap its state was saved over. A play from here did until #573, since its start lays the replay's
+settings over the player's before anything the recording had (the named overlay and the prefix masks, 0x6100
+bytes at first): every later token moved, and the start state's load freed 117 live blocks (4.9 MB), the
+menu layer among them. That hold is on the host heap now (`settings.c`), and such a play starts its guest
+heap as the recording did, for the blocks every session makes as it starts. Guest-heap blocks that only
+statics hold are left where they are allocated later or elsewhere: `mods.c`'s text stamps, the Mods
+window's values (`mods_window.c`), and a code mod's own blocks (a mod's variables are not in a state
+either). A load that frees live blocks, which the `heap:` line says, can still free one of those.
 
 ## Code and test entry points
 

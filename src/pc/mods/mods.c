@@ -182,6 +182,14 @@ static int disc_file_count, disc_layout_frozen, preparing_data;
 
 static Mod mods[MODS_MAX];
 static int mod_count;
+/* Each mod's settings as it was started with (Mods_RuntimeOption), taken once and kept. Here and not on the heap: on
+ * arm64 a heap block is in every save state, and a play from here's start state, saved in another process, freed the
+ * block under mods[] when a saved block's token met it (issue #573). For the whole session, every mod started in it:
+ * twice the settings a replay carries (REPLAY_OPTIONS_MAX); a mod past it fails to start, as when the block's malloc
+ * failed. */
+#define RUNTIME_OPTIONS_MAX 8192
+static int runtime_option_pool[RUNTIME_OPTIONS_MAX];
+static int runtime_options_used;
 static unsigned activation_sequence;
 static unsigned change_count;   /* Mods_Changes */
 static int scanned;
@@ -4824,10 +4832,11 @@ static void activate_once(int index, int on)
     if (on) {
         int option_count = Mods_OptionCount(index);
         if (option_count && !mod->runtime_options) {
-            mod->runtime_options = malloc((size_t)option_count * sizeof(int));
-            if (!mod->runtime_options) {
+            if (option_count > RUNTIME_OPTIONS_MAX - runtime_options_used) {
                 mod->failed = 1; note(mod, "out of memory for settings"); drop_overrides(index); return;
             }
+            mod->runtime_options = runtime_option_pool + runtime_options_used;
+            runtime_options_used += option_count;
         }
 #ifdef MEMORIES_NO_CODE_MODS
         /* A game built without code mods (none is now: the arm64 game links

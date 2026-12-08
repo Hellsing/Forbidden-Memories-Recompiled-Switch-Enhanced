@@ -1343,6 +1343,16 @@ if(BUILD_TESTING)
             find_package(Threads REQUIRED)
             target_link_libraries(memories_state_mod_globals_test PRIVATE Threads::Threads)
             add_test(NAME pc_state_mod_globals COMMAND memories_state_mod_globals_test)
+            # A start state from another process frees no block only a static
+            # holds, once those blocks are on the host heap (issue #573).
+            add_executable(memories_state_host_heap_test tests/pc/state_host_heap_test.c
+                src/pc/guest/translated_state_memory.c src/pc/guest/translated_state_symbols.c
+                src/pc/guest/translated_runtime.c src/pc/guest/state_io.c src/pc/memory.c)
+            target_include_directories(memories_state_host_heap_test PRIVATE src)
+            target_compile_definitions(memories_state_host_heap_test PRIVATE _DEFAULT_SOURCE)
+            target_compile_options(memories_state_host_heap_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+            target_link_libraries(memories_state_host_heap_test PRIVATE Threads::Threads)
+            add_test(NAME pc_state_host_heap COMMAND memories_state_host_heap_test)
         endif()
         # The registry from several threads, as Import and the picture reader
         # use it beside the game: this file natively, with no game around it.

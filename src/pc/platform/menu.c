@@ -960,6 +960,19 @@ void Menu_DrawTextScaled(MenuCanvas *into, int x, int middle, const char *text, 
     }
 }
 
+/* The picture Menu_TextBitmap hands a mod: on the translated arm64 build this unit's blocks are on the host heap
+ * (HOST_HEAP_UNITS, tools/pc/build_arm64.py), but this one stays on the guest heap, as a mod's own blocks are. A mod may
+ * hand it on to the game, which reaches memory by token, and a block of the host heap has none. */
+#ifdef MEMORIES_TRANSLATED
+void *GuestRuntime_calloc(size_t count, size_t length);
+void GuestRuntime_free(void *pointer);
+#define bitmap_calloc GuestRuntime_calloc
+#define bitmap_free GuestRuntime_free
+#else
+#define bitmap_calloc calloc
+#define bitmap_free free
+#endif
+
 /* The text as a picture: `px` pixels (4 to 512, as MENU_TEXT_PX), white on transparent, straight alpha, a margin of a
  * few pixels all round for what a glyph reaches past its box. *pixels is malloc'ed (Menu_TextBitmapFree); *middle_row
  * is the row of the line's vertical middle (what Menu_DrawTextScaled's `middle` is). For a mod that makes pictures of its own (bank sprites) of text at any size. */
@@ -973,7 +986,7 @@ int Menu_TextBitmap(const char *text, int px, uint32_t **pixels, int *width, int
     pad = px / 4 + 2;
     w = Menu_TextWidthScaled(text, MENU_TEXT_PX(px)) + 2 * pad;
     h = ascent + descent + 2 * pad;
-    if (w < 1 || h < 1 || w > 8192 || !(into.pixels = calloc((size_t)w * (size_t)h, sizeof(uint32_t)))) return 0;
+    if (w < 1 || h < 1 || w > 8192 || !(into.pixels = bitmap_calloc((size_t)w * (size_t)h, sizeof(uint32_t)))) return 0;
     into.stride = w;
     into.width = w;
     into.height = h;
@@ -990,7 +1003,7 @@ int Menu_TextBitmap(const char *text, int px, uint32_t **pixels, int *width, int
 
 void Menu_TextBitmapFree(uint32_t *pixels)
 {
-    free(pixels);
+    bitmap_free(pixels);
 }
 
 void Menu_LoadSettingsWithoutMods(void)

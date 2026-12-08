@@ -101,6 +101,24 @@ HOST_HEAP_UNITS = {
     # and quantizes there; libpng and zlib are native libraries, not translated.
     "src/pc/cards/art.c",
     "src/pc/cards/card_art_cache.c",
+    # Blocks of the session, not of the game, that only this unit's statics point at
+    # (issue #573). A static of src/pc is not in a state, so a load leaves it as it
+    # was; a block of the guest heap is, so a load in another process (a play from
+    # here's start state) freed the block under it whenever a saved block's token met
+    # it. The window's menu layer (overlay_pixels, 1600x720x4 on a phone), the game's
+    # picture, the Mods and controls canvases and the loading screen (sdl.c), which
+    # GL kept reading and the frame kept writing once freed; the menu font's glyphs
+    # (menu.c; Menu_TextBitmap, lent to mods, still takes the guest heap) and the
+    # overlays' (overlay_text.c); the settings and a replay's hold on them
+    # (settings.c: its first block was what moved every later token of a play); the
+    # crash report's text (android_report.c). Each frees only blocks it allocated and
+    # hands none to another to free. They allocate as every session starts, so the
+    # later tokens moved: REGIONS_FORMAT 4.
+    "src/pc/platform/sdl.c",
+    "src/pc/platform/menu.c",
+    "src/pc/text/overlay_text.c",
+    "src/pc/platform/settings.c",
+    "src/pc/platform/android_report.c",
 }
 
 

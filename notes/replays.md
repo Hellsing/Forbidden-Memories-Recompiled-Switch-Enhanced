@@ -810,8 +810,8 @@ mixer (the AAudio stream pulls through `Platform_ThreadMix` and the queue,
     file whose start cannot load here is refused (`ReplayList_StartRefusal`, which unpacks its `start.state` and reads
     its chunks): another system's state ("This replay starts from a moment saved on Windows (32-bit), and plays only
     there. Replays recorded from boot play on every system."), and a translated state whose last region's identity is
-    not this build's `MEMORIES_STATE_REGIONS_FORMAT` (#563 raised it to 3, so a from-here file recorded before it no
-    longer loads on Android or macOS): "This replay was recorded by an older version of the game: it starts from a
+    not this build's `MEMORIES_STATE_REGIONS_FORMAT` (#563 raised it to 3 and #573 to 4, so a from-here file recorded before
+    either no longer loads on Android or macOS): "This replay was recorded by an older version of the game: it starts from a
     moment saved during play, and such a start does not load in this version. Replays recorded from boot are not
     affected." A refused copy taken in is removed. Then the desktop's question (the missing mods' sentence included),
     and the restart through `replays/next.txt`.
@@ -845,6 +845,22 @@ mixer (the AAudio stream pulls through `Platform_ThreadMix` and the queue,
   writer's (`recorder.c`, `replay_file.c`, `import.c`) are allocated on the
   host heap (`HOST_HEAP_UNITS`, tools/pc/build_arm64.py): a play from here
   loads a start state from another session, whose tokens could meet them.
+  So are the blocks of the session that only statics point at (#573): the
+  window's menu layer and picture (`sdl.c`), the menus' and overlays'
+  glyphs (`menu.c`, `overlay_text.c`), the settings with the replay's hold
+  on them (`settings.c`) and the crash report's text (`android_report.c`);
+  each mod's started settings are in a static pool (`mods.c`). Before, the
+  play's hold on the settings
+  came first on the guest heap, every later token moved, and the start
+  state's load freed 117 live blocks (4.9 MB): the menu layer went on being
+  drawn into and read by GL (a crash in `libGLES_mali.so` in 6 of 20 plays
+  on the A22), and the replay's own mod settings were read from freed
+  memory (a play whose viewer had other values parted from the recording).
+  Now such a play's load frees nothing (no `heap:` line): on the A22, 21 of
+  21 plays from here at the title as recorded with no crash, and the
+  hand-camera replay recorded at turn_speed 100 plays as recorded for a
+  viewer at 20. A from-here replay recorded mid-duel with 3d-monsters on
+  still parts (at frame 66 now, frame 0 before): not this.
 
 ## Jumping in a replay
 
