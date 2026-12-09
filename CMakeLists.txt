@@ -59,6 +59,9 @@ if(BUILD_TESTING)
     target_link_libraries(memories_host_core_test PRIVATE memories_host_core)
     add_test(NAME host_core COMMAND memories_host_core_test)
 
+    # The frame-interval histogram behind MEMORIES_TRACE=frames' percentiles.
+    memories_host_test(frame_histogram tests/host/frame_histogram_test.c)
+
     # Save files and menus.
     memories_host_test(save_slots
         tests/host/save_slots_test.c src/pc/saves/save_slots.c src/pc/platform/paths.c)

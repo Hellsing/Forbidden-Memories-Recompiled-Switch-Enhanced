@@ -43,6 +43,19 @@ int GlPicture_TakeRefusedScale(int *why);
  * and it should be replayed before it overflows, which would draw the next
  * frame from VRAM at 1x. */
 int GlPicture_Behind(void);
+/* What the pass has done since the process started, for the frame log's
+ * attribution (libetc.c): monotonic, so a window is the difference between
+ * two reads. replay_us is the replay's own CPU time; the rest are counted
+ * where they happen. Zeros when the pass never ran. */
+typedef struct GlPictureTotals {
+    unsigned long long replay_us;
+    unsigned long long draws, resolves, vram_uploads, map_uploads, patches;
+    /* GPU time of the replays, from EXT_disjoint_timer_query: nanoseconds,
+     * and how many results made it in. Both stay 0 when the driver has no
+     * such extension (the frame log says so once at start). */
+    unsigned long long gpu_ns, gpu_samples;
+} GlPictureTotals;
+void GlPicture_Totals(GlPictureTotals *out);
 /* Pixels x,y,w,h of the picture as 0x00RRGGBB, after a Replay. Returns 0
  * when the pass is off. */
 int GlPicture_Read(int x, int y, int w, int h, uint32_t *out);

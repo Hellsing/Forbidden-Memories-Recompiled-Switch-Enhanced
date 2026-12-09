@@ -93,6 +93,14 @@ static void draw_stats(MenuCanvas *canvas)
     snprintf(line, sizeof(line), "game %u us (max %u), present %u us (max %u)", stats->game_us,
              stats->game_max_us, stats->present_us, stats->present_max_us);
     text(canvas, bounds.x + 10 * s, &y, line);
+    if (stats->frame_p50_us) {
+        snprintf(line, sizeof(line), "frame p50 %u, p95 %u, p99 %u, p99.9 %u, max %u us; %u past 16.7 ms",
+                 stats->frame_p50_us, stats->frame_p95_us, stats->frame_p99_us, stats->frame_p999_us,
+                 stats->frame_max_us, stats->late_frames);
+    } else {
+        snprintf(line, sizeof(line), "frame percentiles after the first 120 frames");
+    }
+    text(canvas, bounds.x + 10 * s, &y, line);
     snprintf(line, sizeof(line), "missed VBlanks %u/120; DrawOTag %u words, %u us; present cap %d (%u us)",
              stats->missed_vblanks, stats->draw_words, stats->draw_us, Platform_PresentCap(),
              Platform_PresentPeriodUs());

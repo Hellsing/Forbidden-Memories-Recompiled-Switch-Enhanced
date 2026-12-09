@@ -93,6 +93,30 @@
 #define DECLARE(type, name) static type gl_##name;
 GL_FUNCTIONS(DECLARE)
 #undef DECLARE
+#ifndef GL_TIME_ELAPSED_EXT
+#define GL_TIME_ELAPSED_EXT 0x88BF
+#endif
+#ifndef GL_GPU_DISJOINT_EXT
+#define GL_GPU_DISJOINT_EXT 0x8FBB
+#endif
+#ifndef GL_QUERY_RESULT
+#define GL_QUERY_RESULT 0x8866
+#endif
+#ifndef GL_QUERY_RESULT_AVAILABLE
+#define GL_QUERY_RESULT_AVAILABLE 0x8867
+#endif
+/* GPU time per replay, when the driver has EXT_disjoint_timer_query (the
+ * Mesa build on the Switch does not always): one query a replay, read two
+ * replays later, before its slot is used again, so nothing here waits for
+ * the GPU. The extension's result is in nanoseconds. A disjoint event (the
+ * GPU was reset or clocked) discards that result instead of reporting it. */
+static PFNGLGENQUERIESPROC glGenQueries_;
+static PFNGLDELETEQUERIESPROC glDeleteQueries_;
+static PFNGLBEGINQUERYPROC glBeginQuery_;
+static PFNGLENDQUERYPROC glEndQuery_;
+static PFNGLGETQUERYOBJECTUIVPROC glGetQueryObjectuiv_;
+static int timer_available, timer_running, timer_slot, timer_issued[2];
+static GLuint timer_query[2];
 static PFNGLGENVERTEXARRAYSPROC glGenVertexArrays_; /* optional: a core profile needs one bound */
 static PFNGLBINDVERTEXARRAYPROC glBindVertexArray_;
 static PFNGLDELETEVERTEXARRAYSPROC glDeleteVertexArrays_;
@@ -235,6 +259,9 @@ static struct {
     unsigned resolves, blits, copies, quads, draws, vram_uploads, map_uploads, patches;
     double resolve_px, blit_px, copy_px, quad_px;
 } stats;
+/* The same, since the process started: the frame log's attribution over a
+ * window is one read minus the last (GlPicture_Totals). */
+static GlPictureTotals totals;
 static int scale;                 /* of the picture in the framebuffer, 0 before the first resync */
 static GLuint vram_texture, vram_scratch, vram_fbo, vram_scratch_fbo;
 static GLuint picture_texture, picture_scratch, picture_fbo, picture_scratch_fbo;
@@ -989,6 +1016,7 @@ static void resolve(GLuint from, GLuint to, int x, int y, int w, int h)
     gl_BlitFramebuffer(x, y, x + w, y + h, x, y, x + w, y + h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     stats.resolves++;
     stats.resolve_px += (double)w * h * samples;
+    totals.resolves++;
     gl_BindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
@@ -1150,6 +1178,11 @@ static int make_picture(int wanted)
     return 1;
 }
 
+void GlPicture_Totals(GlPictureTotals *out)
+{
+    if (out) *out = totals;
+}
+
 int GlPicture_TakeRefusedScale(int *why)
 {
     int refused = refused_scale;
@@ -1170,6 +1203,80 @@ static int has_extension(const char *name)
         if ((at == all || at[-1] == ' ') && (at[length] == ' ' || !at[length])) return 1;
     }
     return 0;
+}
+
+/* Once, at start: is there GPU timing, and are its entry points there? The
+ * extension's own names end in EXT; a desktop driver also has the core ones.
+ * Whatever the answer, say it once: a missing measurement is never a zero. */
+static void probe_timer(void)
+{
+    timer_available = has_extension("GL_EXT_disjoint_timer_query") ||
+                      has_extension("GL_EXT_disjoint_timer_query_es");
+    if (!timer_available) {
+        fprintf(stderr, "memories-pc: GPU timing not available on this driver (no EXT_disjoint_timer_query): "
+                        "GPU time is not measured\n");
+        return;
+    }
+#define LOAD_TIMER(pointer, type, name)                                                            \
+    pointer = (type)SDL_GL_GetProcAddress("gl" #name "EXT");                                       \
+    if (!pointer) pointer = (type)SDL_GL_GetProcAddress("gl" #name);
+    LOAD_TIMER(glGenQueries_, PFNGLGENQUERIESPROC, GenQueries)
+    LOAD_TIMER(glDeleteQueries_, PFNGLDELETEQUERIESPROC, DeleteQueries)
+    LOAD_TIMER(glBeginQuery_, PFNGLBEGINQUERYPROC, BeginQuery)
+    LOAD_TIMER(glEndQuery_, PFNGLENDQUERYPROC, EndQuery)
+    LOAD_TIMER(glGetQueryObjectuiv_, PFNGLGETQUERYOBJECTUIVPROC, GetQueryObjectuiv)
+#undef LOAD_TIMER
+    if (!glGenQueries_ || !glDeleteQueries_ || !glBeginQuery_ || !glEndQuery_ || !glGetQueryObjectuiv_) {
+        timer_available = 0;
+        fprintf(stderr, "memories-pc: GPU timing: EXT_disjoint_timer_query is named but its functions are "
+                        "missing: GPU time is not measured\n");
+        return;
+    }
+    fprintf(stderr, "memories-pc: GPU timing on (EXT_disjoint_timer_query, one query a replay)\n");
+}
+
+/* The slot's result from two replays ago, if it is there. Never waits: a
+ * result that is not ready by then is dropped, not the frame's time with it. */
+static void read_timer_query(int slot)
+{
+    GLuint ready = 0, value = 0;
+    GLint disjoint = 0;
+    if (!timer_issued[slot]) return;
+    timer_issued[slot] = 0;
+    glGetQueryObjectuiv_(timer_query[slot], GL_QUERY_RESULT_AVAILABLE, &ready);
+    if (!ready) return;
+    glGetIntegerv(GL_GPU_DISJOINT_EXT, &disjoint);
+    if (disjoint) return; /* the GPU's clock was reset: the result means nothing */
+    glGetQueryObjectuiv_(timer_query[slot], GL_QUERY_RESULT, &value);
+    totals.gpu_ns += value;
+    totals.gpu_samples++;
+}
+
+static void begin_timer_query(void)
+{
+    int slot;
+    if (!timer_available) return;
+    if (!timer_query[0]) {
+        glGenQueries_(2, timer_query);
+        if (!timer_query[0] || !timer_query[1]) {
+            timer_available = 0;
+            fprintf(stderr, "memories-pc: GPU timing: glGenQueries returned no query: GPU time is not measured\n");
+            return;
+        }
+    }
+    slot = timer_slot ^ 1; /* the one that is not holding the last replay's query */
+    read_timer_query(slot);
+    timer_slot = slot;
+    glBeginQuery_(GL_TIME_ELAPSED_EXT, timer_query[slot]);
+    timer_issued[slot] = 1;
+    timer_running = 1;
+}
+
+static void end_timer_query(void)
+{
+    if (!timer_running) return;
+    glEndQuery_(GL_TIME_ELAPSED_EXT);
+    timer_running = 0;
 }
 
 /* A start that failed half way: what it made deleted, nothing held. */
@@ -1199,6 +1306,7 @@ int GlPicture_Init(void)
         return 0;
     }
     if (!load_functions()) return 0;
+    probe_timer();
     /* On ES the context is SDL's renderer's: without a vertex array of the
      * pass's own, unbind_attributes would turn off the attributes SDL's
      * draws use in the one there is (the menu and overlays would vanish). */
@@ -2280,6 +2388,7 @@ static void sync_pack(void)
                     place_map);
     gl_ActiveTexture(GL_TEXTURE0);
     stats.map_uploads++;
+    totals.map_uploads++;
 }
 
 /* An image side as the texture has it: the driver's largest at most. */
@@ -2797,7 +2906,10 @@ static void lean_draw(size_t r)
         }
         stretches++;
     }
-    if (stretches > 1) stats.draws += (unsigned)(stretches - 1);
+    if (stretches > 1) {
+        stats.draws += (unsigned)(stretches - 1);
+        totals.draws += (unsigned)(stretches - 1);
+    }
 }
 
 /* Whether this replay draws the pack's images with lean_program: the
@@ -2963,6 +3075,7 @@ static void flush_runs(void)
     bind_attributes();
     gl_BufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(vertex_count * sizeof(GlVertex)), vertices, GL_STREAM_DRAW);
     stats.draws += (unsigned)run_count;
+    totals.draws += (unsigned)run_count;
     for (i = 0; i < run_count; i++) {
         const Run *run = &runs[i];
         if (i == 0 || run->wide != runs[i - 1].wide) {
@@ -3300,6 +3413,7 @@ static void upload_vram(void)
     sigprocmask(SIG_SETMASK, &previous, NULL);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     stats.vram_uploads++;
+    totals.vram_uploads++;
 }
 
 /* A patch (soft_gpu.h, SoftGpu_CopyPatches): words x,y,w,h of VRAM's
@@ -3318,6 +3432,7 @@ static void apply_patch(int x, int y, int w, int h, const uint16_t *words)
     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     stats.patches++;
+    totals.patches++;
 }
 
 /* The state words, then VRAM whole into its texture and the picture. At a
@@ -3415,6 +3530,7 @@ int GlPicture_Replay(void)
     sigprocmask(SIG_SETMASK, &previous, NULL);
     if (!taken) return 0;
     if (!count && !overflow && !wanted_resync && scale < 2) return 0; /* 1x: nothing recorded, nothing to draw */
+    begin_timer_query();
     if (vertex_array) glBindVertexArray_(vertex_array);
     gl_ActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, vram_texture);
@@ -3546,11 +3662,15 @@ int GlPicture_Replay(void)
         }
     }
     if (!SoftGpu_Widescreen() && wide[0].fbo + wide[1].fbo + wide[2].fbo + wide[3].fbo) wide_free();
+    end_timer_query();
     {
         static unsigned replays, total_us;
         struct timespec t1;
+        unsigned elapsed;
         clock_gettime(CLOCK_MONOTONIC, &t1);
-        total_us += (unsigned)((t1.tv_sec - t0.tv_sec) * 1000000 + (t1.tv_nsec - t0.tv_nsec) / 1000);
+        elapsed = (unsigned)((t1.tv_sec - t0.tv_sec) * 1000000 + (t1.tv_nsec - t0.tv_nsec) / 1000);
+        total_us += elapsed;
+        totals.replay_us += elapsed;
         if (++replays == 120) {
             if (fetch_program) LOG(LOG_FRAMES, "OpenGL picture: %u flushes drawn with framebuffer fetch", fetch_flushes);
             fetch_flushes = 0;
@@ -3850,6 +3970,7 @@ static void delete_names(void)
     if (shown_fbo) gl_DeleteFramebuffers(1, &shown_fbo);
     if (shown_texture) glDeleteTextures(1, &shown_texture);
     if (copy_fbo) gl_DeleteFramebuffers(1, &copy_fbo);
+    if (timer_query[0] && glDeleteQueries_) glDeleteQueries_(2, timer_query);
 }
 
 /* Every name the pass holds forgotten (deleted or not), and what was made
@@ -3886,6 +4007,9 @@ static void forget_names(void)
     bank_generation = ~0u;
     pack_generation = map_generation = ~0u;
     capture_texture = 0;
+    timer_query[0] = timer_query[1] = 0;
+    timer_issued[0] = timer_issued[1] = 0;
+    timer_slot = timer_running = timer_available = 0; /* the next Init probes the new context */
     capture_w = capture_h = 0;
     memset(capture_rect, 0, sizeof(capture_rect));
     glyphs_texture = 0;

@@ -22,8 +22,10 @@
 #include "pc/platform/title_jump.h"
 #include "pc/saves/deck_menu.h"
 #include "pc/render/soft_gpu.h"
+#include "pc/render/gl_picture.h"
 #include "pc/sdk/disc.h"
 #include "pc/sdk/display.h"
+#include "pc/sdk/frame_histogram.h"
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -49,6 +51,15 @@ static unsigned char *pad_buffer[2];
 static unsigned last_vsync;
 static volatile unsigned counter_calls; /* MEMORIES_TRACE_FRAMES: sequencer ticks delivered */
 static FrameStats frame_stats;
+static FrameHistogram frame_intervals; /* the window's intervals, for its percentiles */
+static unsigned late_intervals;         /* of them, past one 60 Hz VBlank */
+/* MEMORIES_TRACE=frames' attribution: what the window cost, from the
+ * monotonic totals (GlPicture_Totals, SoftGpu_DeferredStats). */
+static struct {
+    unsigned long long replay_us, draws, resolves, vram_uploads, map_uploads, patches;
+    unsigned long long settle_us, settle_outside_us;
+    unsigned long long gpu_ns, gpu_samples;
+} capture_then, capture_window;
 
 const FrameStats *Memories_FrameStats(void) { return &frame_stats; }
 void Memories_SetDrawStats(unsigned words, unsigned us)
@@ -375,11 +386,43 @@ __attribute__((noinline)) static int vsync(int mode, void *caller)
             frame_stats.present_us = present_us / 120;
             frame_stats.game_max_us = game_max;
             frame_stats.present_max_us = present_max;
+            frame_stats.frame_p50_us = FrameHistogram_Percentile(&frame_intervals, 500);
+            frame_stats.frame_p95_us = FrameHistogram_Percentile(&frame_intervals, 950);
+            frame_stats.frame_p99_us = FrameHistogram_Percentile(&frame_intervals, 990);
+            frame_stats.frame_p999_us = FrameHistogram_Percentile(&frame_intervals, 999);
+            frame_stats.frame_max_us = interval_max;
+            frame_stats.late_frames = late_intervals;
             frame_stats.missed_vblanks = late;
             frame_stats.fps_tenths = seconds > 0 ? (unsigned)(1200.0 / seconds + 0.5) : 0;
             frame_stats.shown_tenths =
                 seconds > 0 ? (unsigned)((Memories_ShownFrames() - shown_then) * 10.0 / seconds + 0.5) : 0;
             frame_stats.windows++;
+            {
+                GlPictureTotals capture;
+                SoftGpuDeferredStats raster;
+                GlPicture_Totals(&capture);
+                SoftGpu_DeferredStats(&raster);
+                capture_window.replay_us = capture.replay_us - capture_then.replay_us;
+                capture_window.draws = capture.draws - capture_then.draws;
+                capture_window.resolves = capture.resolves - capture_then.resolves;
+                capture_window.vram_uploads = capture.vram_uploads - capture_then.vram_uploads;
+                capture_window.map_uploads = capture.map_uploads - capture_then.map_uploads;
+                capture_window.patches = capture.patches - capture_then.patches;
+                capture_window.settle_us = raster.settle_us - capture_then.settle_us;
+                capture_window.settle_outside_us = raster.settle_outside_us - capture_then.settle_outside_us;
+                capture_window.gpu_ns = capture.gpu_ns - capture_then.gpu_ns;
+                capture_window.gpu_samples = capture.gpu_samples - capture_then.gpu_samples;
+                capture_then.replay_us = capture.replay_us;
+                capture_then.draws = capture.draws;
+                capture_then.resolves = capture.resolves;
+                capture_then.vram_uploads = capture.vram_uploads;
+                capture_then.map_uploads = capture.map_uploads;
+                capture_then.patches = capture.patches;
+                capture_then.settle_us = raster.settle_us;
+                capture_then.settle_outside_us = raster.settle_outside_us;
+                capture_then.gpu_ns = capture.gpu_ns;
+                capture_then.gpu_samples = capture.gpu_samples;
+            }
             if (Log_Enabled(LOG_FRAMES)) {
                 LOG(LOG_FRAMES, "game %u us, present %u us per frame (max %u, %u); %u VBlanks missed in 120 frames",
                     game_us / 120, present_us / 120, game_max, present_max, late);
@@ -392,9 +435,26 @@ __attribute__((noinline)) static int vsync(int mode, void *caller)
                 if (intervals) {
                     double mean = interval_sum / intervals;
                     double spread = interval_squares / intervals - mean * mean;
-                    LOG(LOG_FRAMES, "frame interval over %u frames: mean %.0f us, deviation %.0f us, min %u us, max %u us",
-                        intervals, mean, spread > 0 ? sqrt(spread) : 0.0, interval_min, interval_max);
+                    LOG(LOG_FRAMES,
+                        "frame interval over %u frames: mean %.0f us, deviation %.0f us, min %u us, p50 %u, "
+                        "p95 %u, p99 %u, p99.9 %u, max %u us; %u past 16.7 ms",
+                        intervals, mean, spread > 0 ? sqrt(spread) : 0.0, interval_min, frame_stats.frame_p50_us,
+                        frame_stats.frame_p95_us, frame_stats.frame_p99_us, frame_stats.frame_p999_us, interval_max,
+                        late_intervals);
                 }
+                /* One machine-parsable line per 120 frames: the window's share of every stage, for
+                 * tools/agent/perf_report.py (the human lines above keep their wording). */
+                LOG(LOG_FRAMES,
+                    "perf frame %u game_us=%u present_us=%u p50_us=%u p95_us=%u p99_us=%u p999_us=%u max_us=%u "
+                    "late=%u missed_vblanks=%u replay_us=%llu settle_us=%llu settle_outside_us=%llu draws=%llu "
+                    "resolves=%llu patches=%llu vram_uploads=%llu map_uploads=%llu gpu_us=%llu gpu_samples=%llu",
+                    Memories_PresentedFrames(), frame_stats.game_us, frame_stats.present_us, frame_stats.frame_p50_us,
+                    frame_stats.frame_p95_us, frame_stats.frame_p99_us, frame_stats.frame_p999_us,
+                    frame_stats.frame_max_us, frame_stats.late_frames, frame_stats.missed_vblanks,
+                    capture_window.replay_us, capture_window.settle_us, capture_window.settle_outside_us,
+                    capture_window.draws, capture_window.resolves, capture_window.patches,
+                    capture_window.vram_uploads, capture_window.map_uploads, capture_window.gpu_ns / 1000u,
+                    capture_window.gpu_samples);
                 {
                     /* The HUD's audio line while a replay records or plays (the stepped mixer's FIFO), for a run
                      * nobody watches: the counts are the totals since the FIFO started. */
@@ -420,6 +480,8 @@ __attribute__((noinline)) static int vsync(int mode, void *caller)
             intervals = interval_max = 0;
             interval_min = ~0u;
             interval_sum = interval_squares = 0;
+            FrameHistogram_Reset(&frame_intervals);
+            late_intervals = 0;
         }
         Platform_WaitVBlank(now);
         Platform_LimitVBlanks(-1);
@@ -435,6 +497,8 @@ __attribute__((noinline)) static int vsync(int mode, void *caller)
                 interval_squares += (double)interval * interval;
                 interval_min = interval < interval_min ? interval : interval_min;
                 interval_max = interval > interval_max ? interval : interval_max;
+                FrameHistogram_Add(&frame_intervals, interval);
+                if (interval > 16667) late_intervals++;
             }
         }
         Memories_StatePoint(Memories_PresentedFrames());

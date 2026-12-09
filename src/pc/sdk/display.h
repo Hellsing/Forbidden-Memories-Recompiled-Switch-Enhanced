@@ -13,6 +13,11 @@ typedef struct FrameStats {
     unsigned fps_tenths;       /* game frames per second */
     unsigned shown_tenths;     /* presented frames per second */
     unsigned game_us, present_us, game_max_us, present_max_us;
+    /* The frame interval (VSync(0) return to return) over the window: the
+     * mean is not the number to judge 60 Hz by, so the tail is kept too
+     * (frame_histogram.h; exact to 32 ms, 1 ms low above). */
+    unsigned frame_p50_us, frame_p95_us, frame_p99_us, frame_p999_us, frame_max_us;
+    unsigned late_frames;      /* intervals past one 60 Hz VBlank (16667 us) */
     unsigned missed_vblanks;
     unsigned draw_words, draw_us;
     unsigned windows;          /* how many times these were counted (every 120 frames) */
