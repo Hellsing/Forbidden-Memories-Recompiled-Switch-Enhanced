@@ -8,6 +8,7 @@ Dependency-free Python scripts that make the repository rules executable.
 | `rules_check.py` | Checks repository invariants | No |
 | `verify.py` | Runs supported verification phases, writes `.ecc/reports/` | Writes a report only |
 | `release_preflight.py` | One PASS / FAIL / NOT PERFORMED report for a release | Writes a report only |
+| `perf_report.py` | Parses `perf frame` lines into a JSON report and compares two runs | Writes a report only |
 | `setup_repo.py` | Configures this clone's hooks and pull strategy | Local git config only |
 
 ## Usage
@@ -20,6 +21,8 @@ python tools/agent/rules_check.py --ci --json
 python tools/agent/verify.py
 python tools/agent/release_preflight.py --version vX.Y.Z.N
 python tools/agent/release_preflight.py --version vX.Y.Z.N --audit
+python tools/agent/perf_report.py parse log.txt --out tmp/perf/report.json
+python tools/agent/perf_report.py compare base.json candidate.json --tolerance 2
 python tools/agent/setup_repo.py
 python -m unittest discover -s tools/agent/tests
 ```
