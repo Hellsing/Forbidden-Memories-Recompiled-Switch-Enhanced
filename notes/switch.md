@@ -98,6 +98,10 @@ slot** choosing the slot. A state is tied to the exact `.nro` that made it
   per second (`clocks: rate 400, ...`), the software GPU's `draws: ... us
   per DrawOTag` and, at 2x and up, `OpenGL picture: ... us per replay`.
   **View > Show HUD** with **Full stats** shows the same numbers on screen.
+  Each window also logs its frame percentiles and one machine-parsable
+  `perf frame ...` line, and `MEMORIES_SHOWN_HASHES=<file>` writes a hash of
+  the shown picture per frame for a rendering gate. How to take and compare a
+  baseline: [switch-perf.md](switch-perf.md).
 - A restart (after the credits, **Apply & restart**) asks the loader to start
   the same `.nro` again, then ends the way quitting does: the clock and the mods
   stop first.

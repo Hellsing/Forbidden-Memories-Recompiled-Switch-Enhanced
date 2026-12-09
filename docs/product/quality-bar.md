@@ -42,10 +42,16 @@ numbers requires measured runs, not guesses.
 - 1x, 2x (and 4x if requested) at 16:9 and 4:3.
 - HD pack behaves as documented at the chosen internal resolution.
 - Text is legible; no missing or corrupted assets.
-- `MEMORIES_TRACE=frames` and the HUD Full stats are used to record frame time.
-- Compare the same scene and hardware against the previous release; flag any
-  regression and investigate before publishing.
-- Evidence: resolution/mode, trace excerpt, comparison.
+- `MEMORIES_TRACE=frames` and the HUD Full stats are used to record frame time,
+  including the window's p50/p95/p99/p99.9 and the `perf frame` attribution.
+- The same replay and settings produce the same `MEMORIES_SHOWN_HASHES` lines
+  as the previous release (HUD off, hash mode separate from timing runs).
+- Compare the same scene and hardware against the previous release with
+  `tools/agent/perf_report.py compare`; flag any metric beyond the tolerance
+  and investigate before publishing.
+- Evidence: resolution/mode, build ID, trace excerpt, report and hashes,
+  comparison. `notes/switch-perf.md` is the runbook; a run without a console
+  is NOT PERFORMED, never a pass.
 
 ## Gate 6 — Save states and mods
 
