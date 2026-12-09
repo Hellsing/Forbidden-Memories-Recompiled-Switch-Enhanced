@@ -78,6 +78,7 @@
 #include "pc/render/gl_picture.h"
 #include "pc/render/overlay_gl.h"
 #include "pc/render/texture_pack.h"
+#include "pc/sdk/display.h"
 #include "pc/compat/signal.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -1157,6 +1158,71 @@ static void save_pass_picture(void)
     free(pixels);
 }
 
+/* MEMORIES_SHOWN_HASHES=<file>: one line per shown frame, the frame number
+ * and an FNV-1a hash of the window's pixels as they go up (the back buffer
+ * before the swap, or SDL's renderer read back the same way): the picture
+ * with the menu, the HUD and the present pass, which a rendering change has
+ * to leave alone. The read-back costs a frame's bandwidth, so this is a
+ * gate for two runs to compare, not a timing mode; measure with it off.
+ * MEMORIES_SHOWN_HASHES_EVERY=<n> hashes every n-th frame only. */
+static FILE *shown_out;
+static int shown_opened;
+static unsigned shown_every = 1;
+static uint8_t *shown_pixels;
+static size_t shown_room;
+
+static int shown_hash_wanted(void)
+{
+    if (!shown_opened) {
+        const char *path = getenv("MEMORIES_SHOWN_HASHES"), *step = getenv("MEMORIES_SHOWN_HASHES_EVERY");
+        shown_opened = 1;
+        shown_out = path && *path ? fopen(path, "w") : NULL;
+        if (step && atoi(step) > 1) shown_every = (unsigned)atoi(step);
+    }
+    return shown_out && !((unsigned)Memories_PresentedFrames() % shown_every);
+}
+
+static void shown_hash_write(const void *pixels, size_t bytes)
+{
+    const uint8_t *at = pixels;
+    uint64_t hash = 1469598103934665603ull;
+    size_t i;
+    /* RGB only: a window without an alpha channel may leave the fourth byte
+     * to the driver, and the alpha is not what is shown. */
+    for (i = 0; i + 3 < bytes; i += 4) {
+        hash = (hash ^ at[i]) * 1099511628211ull;
+        hash = (hash ^ at[i + 1]) * 1099511628211ull;
+        hash = (hash ^ at[i + 2]) * 1099511628211ull;
+    }
+    fprintf(shown_out, "%u %016llx\n", Memories_PresentedFrames(), (unsigned long long)hash);
+    fflush(shown_out);
+}
+
+static void shown_hash_window(int w, int h)
+{
+    size_t bytes;
+    if (w <= 0 || h <= 0 || !shown_hash_wanted()) return;
+    bytes = (size_t)w * (size_t)h * 4u;
+    if (bytes > shown_room) {
+        uint8_t *grown = realloc(shown_pixels, bytes);
+        if (!grown) return;
+        shown_pixels = grown;
+        shown_room = bytes;
+    }
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, shown_pixels);
+    shown_hash_write(shown_pixels, bytes);
+}
+
+static void shown_hash_renderer(void)
+{
+    SDL_Surface *surface;
+    if (!shown_hash_wanted()) return;
+    surface = SDL_RenderReadPixels(renderer, NULL);
+    if (!surface) return;
+    shown_hash_write(surface->pixels, (size_t)surface->pitch * (size_t)surface->h);
+    SDL_DestroySurface(surface);
+}
+
 void Platform_Screenshot(int window_image)
 {
     SDL_Surface *surface;
@@ -2078,6 +2144,7 @@ static void show(void)
             window_shot_pending = 0;
             save_window_image(); /* the back buffer holds this frame until the swap */
         }
+        shown_hash_window(output_w, output_h); /* before the swap, as the shot is */
         apply_swap_interval();
         {
             uint64_t started = phase_start();
@@ -2109,6 +2176,7 @@ static void show(void)
         window_shot_pending = 0;
         if (screenshot_path(path, sizeof(path), "bmp")) save_surface(SDL_RenderReadPixels(renderer, NULL), path);
     }
+    shown_hash_renderer();
     apply_swap_interval();
     {
         uint64_t started = phase_start();
